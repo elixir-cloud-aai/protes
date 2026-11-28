@@ -718,6 +718,32 @@ def test_final_states_disagree_tracked_elsewhere(
     assert document["task"]["state"] == "QUEUED"
 
 
+def test_final_states_disagree_after_other_delivery(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+) -> None:
+    """A poll doesn't poll again once another delivery stored a final state.
+
+    E.g., a delivery of the same poll running concurrently, whose views agreed;
+    a further poll might store an unfinished state over it.
+    """
+    client_class.full_state = "RUNNING"
+
+    def store_final() -> None:
+        """Store a final state, as another delivery of the poll."""
+        tasks.update_one(
+            {"worker_id": ARGS["worker_id"]}, {"$set": {"task.state": "COMPLETE"}}
+        )
+
+    client_class.on_full = store_final
+    run()
+    assert not scheduled
+    document = tasks.find_one({"worker_id": ARGS["worker_id"]})
+    assert document is not None
+    assert "disagreements" not in document.get("tracking", {})
+
+
 def test_disagreements_reset_when_unfinished(
     tasks: Collection[dict[str, Any]],
     client_class: type[FakeClient],

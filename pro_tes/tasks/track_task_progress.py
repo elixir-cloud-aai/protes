@@ -85,8 +85,9 @@ MAX_DOUBLINGS = 32
 DISAGREEMENTS_FIELD = "tracking.disagreements"
 # Field of stored tasks with the identifier of the poll that counted last
 DISAGREED_POLL_FIELD = "tracking.disagreed_poll"
-# Polls again after a final state that the view `FULL` contradicts; then the
-# final state of the last poll is stored, so that the task still finishes
+# Times a task is polled again after final states that the view `FULL`
+# contradicts (so up to one more contradicted poll); then the final state of
+# the last poll is stored, so that the task still finishes
 MAX_DISAGREEMENTS = 5
 # Error codes of MongoDB for documents above its size limit
 TOO_LARGE_CODES = frozenset({10334, 17419})
@@ -326,12 +327,17 @@ def _repoll_on_disagreement(
 
     Returns:
         Whether the poll ends without storing a state: the task is polled
-        again, or another poll tracks it now; `False` once the limit is
-        reached.
+        again, or another poll tracks it now, or another delivery of the
+        poll has stored a final state; `False` once the limit is reached.
     """
     worker_id = kwargs["worker_id"]
     document = collection.find_one_and_update(
-        {"worker_id": worker_id, POLL_FIELD: kwargs["poll"]},
+        {
+            "worker_id": worker_id,
+            POLL_FIELD: kwargs["poll"],
+            # not once another delivery of the poll has stored a final state
+            "task.state": {"$nin": States.FINISHED},
+        },
         {
             "$inc": {DISAGREEMENTS_FIELD: 1},
             "$set": {DISAGREED_POLL_FIELD: kwargs["poll"]},
