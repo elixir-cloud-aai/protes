@@ -15,6 +15,7 @@ from pro_tes.config_models import Tes
 from pro_tes.ga4gh.tes.backends import CLIENT_ID_ENV, CLIENT_SECRET_ENV
 from pro_tes.security import check_backends
 from tests.conftest import ADMIN_GROUP, USER_GROUP, reset_gateway, set_overlays
+from tests.ga4gh.tes.test_access_control import PERMISSIONS_API_OVERLAY
 
 ROOT = Path(__file__).parents[1]
 CONFIG = ROOT / "pro_tes" / "config.yaml"
@@ -63,6 +64,33 @@ def test_default_config() -> None:
     assert "userinfo_claims" not in security["auth"]
     assert "claim_groups" not in security["access_control"]
     assert "group_mapping" not in security["access_control"]
+
+
+def test_permissions_api_off(app_env: None, capsys: pytest.CaptureFixture[str]) -> None:
+    """The permissions API is off by default, without a warning."""
+    init_app()
+    assert not get_config().security.access_control.api_enabled
+    assert "The permissions API is on" not in capsys.readouterr().err
+
+
+def test_permissions_api_on_warns(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    app_env: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Turning the permissions API on logs a warning naming the risk."""
+    overlay = write_overlay(tmp_path / "overlay.yaml", PERMISSIONS_API_OVERLAY)
+    set_overlays(monkeypatch, overlay)
+    init_app()
+    # FOCA configures logging to stderr
+    lines = [
+        line
+        for line in capsys.readouterr().err.splitlines()
+        if "The permissions API is on" in line
+    ]
+    assert len(lines) == 1
+    assert "owners of the tasks of others" in lines[0]
 
 
 def test_no_issuers(
@@ -158,8 +186,15 @@ def test_groups_logged(app_env: None, capsys: pytest.CaptureFixture[str]) -> Non
 @pytest.mark.parametrize(
     "access_control",
     [
-        # FOCA refuses `require_admin` without access control itself
-        {"enabled": False, "enforce": False, "policies": None, "require_admin": False},
+        # FOCA refuses `require_admin` and `api_enabled: false` (the base
+        # config's) without access control itself
+        {
+            "enabled": False,
+            "enforce": False,
+            "policies": None,
+            "require_admin": False,
+            "api_enabled": True,
+        },
         {"enforce": False},
     ],
 )

@@ -953,7 +953,9 @@ issuers, the audience and the groups are deployment settings without
 defaults. Service clients, which create and own tasks with their own tokens,
 are off by default (`security.auth.service_clients` and
 `security.access_control.client_mapping`, see [Service
-clients](access-control.md#service-clients)). See [Access
+clients](access-control.md#service-clients)). FOCA's permissions API is
+off (`security.access_control.api_enabled`, see [Permissions
+API](access-control.md#permissions-api)). See [Access
 control](access-control.md).
 
 ## Request size limit

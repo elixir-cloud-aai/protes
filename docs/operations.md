@@ -111,14 +111,14 @@ db.tasks.find(
 
 Tasks created before owners were recorded have no owner, so nobody can see
 them through the API. To give such a task to a user, add the two owner roles
-via the [permissions API](access-control.md#permissions-api), as an admin:
+in the database (the [permissions API](access-control.md#permissions-api) is
+off), and restart proTES (see below):
 
-```bash
-for resource in "/ga4gh/tes/v1/tasks/<id>" "/ga4gh/tes/v1/tasks/<id>:cancel"; do
-  curl -X POST "http://localhost:8080/admin/access-control/permissions" \
-    -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
-    -d "{\"policy_type\": \"g2\", \"rule\": {\"v0\": \"user:<sub>\", \"v1\": \"owner\", \"v2\": \"${resource}\"}}"
-done
+```js
+db.policy_rules.insertMany([
+  { ptype: "g2", v0: "user:<sub>", v1: "owner", v2: "/ga4gh/tes/v1/tasks/<id>" },
+  { ptype: "g2", v0: "user:<sub>", v1: "owner", v2: "/ga4gh/tes/v1/tasks/<id>:cancel" },
+])
 ```
 
 and set `user_id` of the task to the user's `<sub>` in the database. To purge
@@ -139,7 +139,7 @@ tasks (`deleted_at: { $exists: false }`), as above.
 Owner roles left by deleted tasks don't give access to other tasks (their
 owners get `404 Not Found`, and their identifiers are not used for new
 tasks), but are kept in memory by each instance of proTES; delete them
-together with the documents, via the permissions API, or in the database
+together with the documents, in the database
 (`db.policy_rules.deleteMany({ ptype: "g2", v2: { $in: [...] } })`, with the
 paths of the deleted tasks, and those ending in `:cancel`).
 
@@ -147,7 +147,8 @@ Rules of access control changed in the database directly (e.g., with
 `mongosh`) apply only once proTES is restarted (all instances; e.g.,
 `kubectl rollout restart deployment/<app>` with the Helm chart, `<app>` as in its README, Names and labels), as
 proTES keeps the rules in memory and notices only the changes made through
-FOCA, e.g., via the permissions API (see FOCA's [migration guide to
+FOCA, e.g., via its permissions API if turned on (see FOCA's [migration
+guide to
 0.18](https://foca.readthedocs.io/en/latest/migration-0.18/#rules-changed-in-the-database-directly)).
 
 ## Abusive tasks

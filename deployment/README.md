@@ -479,10 +479,11 @@ into the values (see the library chart's documentation, linked above, for
 examples).
 
 All of them route all paths (`/`) to the app, including FOCA's permissions
-API (`/admin/access-control/`, for admins only; see [Permissions
+API (`/admin/access-control/`) if a config overlay turns it on (it is off
+by default; see [Permissions
 API](https://protes.readthedocs.io/en/latest/access-control/#permissions-api)).
-To keep that API off the internet, block `/admin/` in the proxy in front of
-the cluster, or disable the chart's Ingress (and, on OpenShift, its Route:
+To keep that API off the internet then, block `/admin/` in the proxy in
+front of the cluster, or disable the chart's Ingress (and, on OpenShift, its Route:
 `protes.route.enabled: false`) and create one of your own that routes only
 `/ga4gh/tes/v1/` to the app's Service (port `http`).
 

@@ -13,6 +13,51 @@ images tagged by date, on FOCA 0.12 ([From versions before
 
 ## To version 0.8.0
 
+**Permissions API off (behaviour change, rules removed):** FOCA's
+permissions API (`/admin/access-control/permissions`) is now off
+(`security.access_control.api_enabled: false`), and the rules
+`admins-list-add-permissions` and `admins-manage-permissions` are removed
+from the base config: the API accepts any rule, so admins could make
+themselves owners of the tasks of others and read and cancel them. Its
+paths now get `404 Not Found`. Admins keep usage, usage reports and the
+provenance of tasks (see [Permissions
+API](access-control.md#permissions-api)). Change rules in the config
+instead. Overlays that remove the two rules (`null`) stop the start:
+drop those entries; to keep the API, turn it on with the overlay
+in [Permissions API](access-control.md#permissions-api) (proTES then warns
+on startup). Scripts that used the API to give tasks without owner to users
+add the owner roles in the database instead (see
+[Operations](operations.md#task-owners)).
+
+Rules added through the API earlier stay in the database (collection
+`policy_rules`) and in effect. Before upgrading, check them in the
+database (e.g., with `mongosh`): owner roles (`g2` rules) whose subject
+isn't the owner of the task (`user:` and `user_id` of its document, or
+`client:<client ID>` for [service clients](access-control.md#service-clients)),
+
+```js
+db.policy_rules.find({ ptype: "g2", v1: "owner" }).forEach((rule) => {
+  const id = rule.v2.replace(/:cancel$/, "").split("/").pop();
+  const task = db.tasks.findOne({ "task.id": id }, { user_id: 1 });
+  const owner = task?.user_id?.startsWith("client:")
+    ? task.user_id
+    : `user:${task?.user_id}`;
+  if (rule.v0 !== owner) printjson(rule);
+});
+```
+
+(owner roles of deleted tasks are listed, too: see
+[Operations](operations.md#task-owners)), and the other rules that the base
+config and your overlays don't have, e.g., `p` rules for task paths
+(`/ga4gh/tes/v1/tasks/...`) or `g` rules that give roles to users:
+
+```js
+db.policy_rules.find({ ptype: { $ne: "g2" } })
+```
+
+Delete those you don't want (`db.policy_rules.deleteMany({ id: { $in:
+[...] } })`, with their `id`), then restart all instances of proTES.
+
 **No action needed:** this release adds API keys for TES instances (`auth:
 api_key`), opt-in; configurations, values and stored data of 0.7.0 work
 unchanged. To reach a TES instance that accepts API keys but no tokens of
@@ -979,7 +1024,8 @@ API specifications (`api.specs`) and access control rules
 (the spec `tes`; rules `users-create-list-tasks`,
 `owners-get-cancel-tasks`, `owners-get-provenance`, `admins-get-provenance`,
 `users-list-plugins`, `users-get-plugins`, `admins-list-add-permissions`
-and `admins-manage-permissions`), which overlays change by name (see
+and `admins-manage-permissions`; the last two removed in 0.8.0, see
+[To version 0.8.0](#to-version-080)), which overlays change by name (see
 [Roles](access-control.md#roles)); overlays that give lists still replace
 them. The configured rules replace the stored ones atomically on startup,
 and stored configured rules are removed if an overlay sets no rules. During

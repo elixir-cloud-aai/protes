@@ -43,7 +43,7 @@ options](https://foca.readthedocs.io/en/latest/configuration/auth/)).
 | --- | --- |
 | `user` | create tasks, and list their own (`POST /tasks`, `GET /tasks`) |
 | `owner` (of a task) | read and cancel the task (`GET /tasks/{id}`, `POST /tasks/{id}:cancel`) |
-| `admin` | manage the access control rules ([permissions API](#permissions-api)), and get the resources that tasks used per user ([Usage](api.md#usage)) and as execution reports ([Execution reports](api.md#execution-reports)); not the tasks of others |
+| `admin` | get the resources that tasks used per user ([Usage](api.md#usage)) and as execution reports ([Execution reports](api.md#execution-reports)), and the provenance of tasks ([Provenance](api.md#provenance)); not the tasks of others, nor the access control rules (see [Permissions API](#permissions-api)) |
 
 Roles are given to groups of the identity provider: the values of the claim
 `security.access_control.claim_groups` (from the token, or from the user info
@@ -58,8 +58,8 @@ The roles and their permissions are the policies of
 [FOCA's access control](https://foca.readthedocs.io/en/latest/access-control/)),
 named rules (`users-create-list-tasks`, `owners-get-cancel-tasks`,
 `owners-get-provenance`, `admins-get-provenance`, `admins-get-usage`,
-`admins-get-usage-reports`, `users-list-plugins`, `users-get-plugins`,
-`admins-list-add-permissions` and `admins-manage-permissions`): a config
+`admins-get-usage-reports`, `users-list-plugins` and
+`users-get-plugins`): a config
 overlay adds, changes or removes (`null`) single rules by name, e.g., rules
 that let users only list their tasks, and owners only read them:
 
@@ -100,8 +100,11 @@ claim set in `security.access_control.claim_identity`) becomes its owner:
   and requests without an access token `401 Unauthorized`.
 
 Tasks are not shared with other users, and admins can't read or cancel the
-tasks of others through the API: tasks and their logs may hold sensitive
-data, and users' entitlements to access data can't be passed on to others.
+tasks of others through the API, nor give themselves access (the
+[permissions API](#permissions-api) is off): tasks and their logs may hold
+sensitive data, and users' entitlements to access data can't be passed on
+to others. Operators handle stuck or abusive tasks through the
+infrastructure (see [Abusive tasks](operations.md#abusive-tasks)).
 Owners keep access to their tasks if they lose the role `user`, but can't
 create or list tasks then.
 
@@ -222,21 +225,50 @@ isn't needed for it.
 
 ## Permissions API
 
-Admins can list, add, change and delete access control rules at runtime
-through [FOCA's permissions
-API](https://foca.readthedocs.io/en/latest/access-control/) at
-`/admin/access-control/permissions`; everyone else gets `401` (no token) or
-`403`. The rules are stored in the database (collection `policy_rules` of
-`taskStore`, or of the database in `MONGO_DBNAME` if set); the configured
-policies are restored on each startup. The Helm chart's Ingress (or
-HTTPRoute, or Route) routes all paths to the app, including the permissions
-API; to keep it off the internet, block `/admin/` in front of the cluster
-(see [Exposing the app](deployment.md#exposing-the-app)).
+[FOCA's permissions
+API](https://foca.readthedocs.io/en/latest/access-control/)
+(`/admin/access-control/permissions`), which lists, adds, changes and
+deletes access control rules at runtime, is off
+(`security.access_control.api_enabled: false`; its paths get `404 Not
+Found`, also for admins). It accepts any rule of the model, also owner
+roles on the tasks of others (`g2` rules) and rules for the paths of tasks,
+so whoever may use it could read and cancel any task, with its inputs,
+outputs, environment and logs. The rules come from the config (and its
+overlays) only, which are stored in the database (collection `policy_rules`
+of `taskStore`, or of the database in `MONGO_DBNAME` if set) on each
+startup.
 
-The permissions API can write any rule, also owner roles on tasks (`g2`
-rules), so admins could make themselves owners of the tasks of others. FOCA
-logs each request to it; give the role `admin` only to operators trusted
-with the data of the tasks.
+Admins (the role `admin`) see no task content, only:
+
+- the resources that tasks used, per user (`GET /usage`, see
+  [Usage](api.md#usage));
+- the same as execution reports, without user identifiers (`GET
+  /usage/reports`, see [Execution reports](api.md#execution-reports));
+- the provenance of a task: which plugins and TES instances processed it
+  (`GET /tasks/{id}/provenance`, see [Provenance](api.md#provenance)).
+
+To change rules, change the config (see [Roles](#roles)) and restart
+proTES. Rules stored earlier through the API stay in the database and in
+effect: check them when upgrading (see [Upgrading](upgrading.md#to-version-080)).
+
+If you need the API, turn it on with a config overlay, together with the
+rules that let admins use it:
+
+```yaml
+security:
+  access_control:
+    api_enabled: true
+    policies:
+      admins-list-add-permissions: [p, admin, /admin/access-control/permissions, (GET)|(POST)]
+      admins-manage-permissions: [p, admin, "/admin/access-control/permissions/:id", (GET)|(PUT)|(DELETE)]
+```
+
+proTES then logs a warning on startup, as admins could make themselves
+owners of the tasks of others; FOCA logs each request to the API. Give the
+role `admin` only to operators trusted with the data of the tasks, and keep
+the API off the internet: the Helm chart's Ingress (or HTTPRoute, or Route)
+routes all paths to the app, so block `/admin/` in front of the cluster
+(see [Exposing the app](deployment.md#exposing-the-app)).
 
 ## Deployment settings
 

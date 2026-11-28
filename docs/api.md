@@ -23,10 +23,9 @@ control](access-control.md)).
 
 Only the owner of a task, the user or [service
 client](access-control.md#service-clients) who created it, can read and
-cancel it (see [Task ownership](access-control.md#task-ownership)). Admins can manage
-the access control rules at runtime through FOCA's permissions API at
-`/admin/access-control/permissions` (see [Access
-control](access-control.md#permissions-api)).
+cancel it (see [Task ownership](access-control.md#task-ownership)), not
+admins. FOCA's permissions API (`/admin/access-control/permissions`) is
+off (see [Permissions API](access-control.md#permissions-api)).
 
 `GET /tasks` and `GET /tasks/{id}` return the views `MINIMAL` (the default;
 identifier and state), `BASIC` (without the contents of inputs, the system
