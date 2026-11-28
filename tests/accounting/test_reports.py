@@ -428,15 +428,17 @@ def test_report_backend_url_stripped(
         "https://alice:TOKEN#VALUE@tes.example.org",
         "https://alice:TOKEN?VALUE@tes.example.org",
         "https://tes.example.org/ga4gh?user=alice@example.org",
+        "http://[::1/alice",
+        "http://alice:TOKEN＃VALUE@tes.example.org/",
     ],
 )
 def test_report_backend_ambiguous_url(
     usage: Collection[dict[str, Any]], backend: str
 ) -> None:
-    """URLs with an `@` after their user info name no TES instance.
+    """Malformed URLs and URLs with an `@` after their host name no TES instance.
 
-    Their host can't be told apart from their user info (e.g., a password
-    with an unencoded `/`), so only proTES is named.
+    The host of the latter can't be told apart from user info (e.g., a
+    password with an unencoded `/`), so only proTES is named.
     """
     add(usage, backend=backend)
     (report,) = execution_reports(usage, ExecutionReports())

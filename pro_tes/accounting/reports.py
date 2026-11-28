@@ -116,19 +116,23 @@ def _url_provider(url: str) -> dict[str, Any] | None:
     query, fragment and user info. As a safeguard for records that hold them
     anyway (e.g., imported or edited by hand), as they may hold credentials
     (e.g., an API key or a token), reports leave them out. URLs with an `@`
-    after their user info (e.g., in a password with an unencoded `/`, `?` or
-    `#`), whose host can't be told apart from their user info, name no TES
-    instance.
+    after their host (in path, query or fragment), whose host can't be told
+    apart from user info (e.g., a password with an unencoded `/`, `?` or
+    `#`), and malformed URLs name no TES instance.
 
     Args:
         url: URL of the TES instance, as recorded.
 
     Returns:
         The provider, named by the host of the URL, with the URL (scheme,
-        host, port and path) as identifier; `None` if the URL has no host,
-        or an `@` after its user info.
+        host, port and path) as identifier; `None` if the URL is malformed,
+        has no host, or has an `@` after its host.
     """
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        # e.g., `http://[::1/x`; the message may quote the URL
+        return None
     if not parts.hostname or "@" in parts.path + parts.query + parts.fragment:
         return None
     netloc = parts.netloc.rpartition("@")[2]
