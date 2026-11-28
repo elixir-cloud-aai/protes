@@ -28,7 +28,8 @@ query, fragment and user info, so reports of 0.7.0 held none either. As a
 safeguard for records that hold them anyway (e.g., imported or edited by
 hand), reports now leave out query, fragment and user info, and name no
 TES instance for malformed URLs and URLs with an `@` after their host (list
-such TES instances in `reports.backends` to credit them). This applies
+such TES instances in `reports.backends` to credit them); recorded URLs
+are normalized to find their TES instance in `reports.backends`. This applies
 when reports are made, not when tasks are recorded: stored records are not
 changed, and need no migration.
 

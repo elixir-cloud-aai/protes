@@ -429,6 +429,7 @@ def test_report_backend_url_stripped(
         "https://alice:TOKEN?VALUE@tes.example.org",
         "https://tes.example.org/ga4gh?user=alice@example.org",
         "http://[::1/alice",
+        "//tes.example.org/alice",
         "http://alice:TOKEN\uff03VALUE@tes.example.org/",
     ],
 )
@@ -447,6 +448,38 @@ def test_report_backend_ambiguous_url(
     text = json.dumps(report)
     assert "TOKEN" not in text
     assert "alice" not in text
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        "https://tes.example.org?token=TOKEN_VALUE",
+        "HTTPS://TES.example.org:443/#TOKEN_VALUE",
+        "https://tes.example.org/?",
+    ],
+)
+def test_report_configured_backend_url_normalized(
+    usage: Collection[dict[str, Any]], backend: str
+) -> None:
+    """Recorded URLs are normalized to find their TES instance in `backends`.
+
+    Like the URLs of `backends`, without query and fragment.
+    """
+    add(usage, backend=backend)
+    config = ExecutionReports.model_validate(
+        {
+            "backends": {
+                BACKEND: {
+                    "infra_name": "Example TES",
+                    "infra_identifier": ["https://registry.example.org/tes"],
+                }
+            }
+        }
+    )
+    (report,) = execution_reports(usage, config)
+    validate([report])
+    assert report["infra"][0]["infra_name"] == "Example TES"
+    assert "TOKEN_VALUE" not in json.dumps(report)
 
 
 @pytest.mark.parametrize(
