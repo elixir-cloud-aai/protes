@@ -50,9 +50,10 @@ def finished_at(document: dict[str, Any]) -> datetime:
     times its tracking stored a final state: the last poll
     (`tracking.polled_at`), or recovery (`tracking.finished_at`, e.g., of
     tasks whose creation was cut off). The end times of logs are those of
-    the backend, or, for tasks finished before version 0.8.0, when proTES
-    forwarded the task; with the times of the tracking, tasks that ran longer
-    than the retention time are kept after they finished, too.
+    the backend, or else (e.g., for tasks finished before version 0.8.0)
+    when proTES forwarded the task; with the times of the tracking, tasks
+    that ran longer than the retention time are kept after they finished,
+    too.
 
     Args:
         document: Stored task, with its identifier (`_id`), and its logs,

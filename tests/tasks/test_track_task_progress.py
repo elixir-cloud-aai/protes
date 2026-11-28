@@ -607,7 +607,8 @@ def test_backend_times_stored(
     """The times of a finished task are those of its backend, not of proTES.
 
     proTES stores when it received the task as the start of its log, and when
-    it forwarded it as the end (cf. `TaskRuns`); its metadata is kept.
+    it forwarded it as the end (cf.
+    :py:class:`pro_tes.ga4gh.tes.task_runs.TaskRuns`); its metadata is kept.
     """
     tasks.update_one(
         {"worker_id": ARGS["worker_id"]},
@@ -628,6 +629,23 @@ def test_backend_times_stored(
     assert log["start_time"] == "2026-11-27T10:00:05+00:00"
     assert log["end_time"] == "2026-11-27T10:01:05+00:00"
     assert log["metadata"] == {"key": "value"}
+
+
+@pytest.mark.parametrize(
+    "reported", ["2026-11-27T12:00:05+02:00", "2026-11-27T10:00:05"]
+)
+def test_backend_times_in_utc(
+    tasks: Collection[dict[str, Any]], client_class: type[FakeClient], reported: str
+) -> None:
+    """Times of a backend are stored in UTC; times without offset count as UTC."""
+    client_class.full_logs = {
+        "start_time": reported,
+        "logs": [tes.ExecutorLog(exit_code=0, start_time=reported)],
+    }
+    run()
+    log = stored_log(tasks)
+    assert log["start_time"] == "2026-11-27T10:00:05+00:00"
+    assert log["logs"][0]["start_time"] == "2026-11-27T10:00:05+00:00"
 
 
 def test_backend_without_times(
