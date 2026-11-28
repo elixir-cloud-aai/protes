@@ -109,22 +109,33 @@ def _cores(value: Any) -> int | None:
     return int(value)
 
 
-def reported_url(url: str) -> str:
-    """Get the URL of a TES instance as reports name it.
+def _url_provider(url: str) -> dict[str, Any] | None:
+    """Get a TES instance that is named by its URL, as provider.
 
-    Without query and fragment, which may hold credentials (e.g., an API key
-    or a token), and without user info, which the configuration refuses but
-    records may hold (e.g., of earlier versions of proTES).
+    proTES records the URLs of TES instances normalized (by FOCA), without
+    query, fragment and user info. As a safeguard for records that hold them
+    anyway (e.g., imported or edited by hand), as they may hold credentials
+    (e.g., an API key or a token), reports leave them out. URLs with an `@`
+    after their user info (e.g., in a password with an unencoded `/`, `?` or
+    `#`), whose host can't be told apart from their user info, name no TES
+    instance.
 
     Args:
         url: URL of the TES instance, as recorded.
 
     Returns:
-        The URL, with scheme, host, port and path only.
+        The provider, named by the host of the URL, with the URL (scheme,
+        host, port and path) as identifier; `None` if the URL has no host,
+        or an `@` after its user info.
     """
     parts = urlsplit(url)
+    if not parts.hostname or "@" in parts.path + parts.query + parts.fragment:
+        return None
     netloc = parts.netloc.rpartition("@")[2]
-    return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+    return {
+        "infra_name": parts.hostname,
+        "infra_identifier": [urlunsplit((parts.scheme, netloc, parts.path, "", ""))],
+    }
 
 
 def _backend(
@@ -138,9 +149,8 @@ def _backend(
 
     Returns:
         The provider (as configured in `backends`, or else named by the host
-        of its URL, with the URL without query, fragment and user info as
-        identifier) and the location (that of the TES instance, or else that
-        of all reports), if any.
+        of its URL, cf. :py:func:`_url_provider`) and the location (that of
+        the TES instance, or else that of all reports), if any.
     """
     url = record.get("backend")
     reported = config.backends.get(url) if isinstance(url, str) else None
@@ -149,13 +159,11 @@ def _backend(
     location_fields = (
         location.model_dump(by_alias=True, exclude_none=True) if location else None
     )
+    provider: dict[str, Any] | None
     if reported is not None:
         provider = reported.model_dump(exclude_none=True, exclude={"location"})
-    elif isinstance(url, str) and urlsplit(url).hostname:
-        provider = {
-            "infra_name": urlsplit(url).hostname,
-            "infra_identifier": [reported_url(url)],
-        }
+    elif isinstance(url, str):
+        provider = _url_provider(url)
     else:
         provider = None
     return provider, location_fields

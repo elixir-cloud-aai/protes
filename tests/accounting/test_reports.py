@@ -357,9 +357,13 @@ def test_trusted_images_configured(usage: Collection[dict[str, Any]]) -> None:
     assert report["tool_identifier"][-1] == "docker://registry.example.org/team/bwa"
 
 
-def test_report_without_backend(usage: Collection[dict[str, Any]]) -> None:
+@pytest.mark.parametrize("backend", ["", None, 42])
+def test_report_without_backend(
+    usage: Collection[dict[str, Any]], backend: Any
+) -> None:
     """Records without valid URL of their TES instance name only proTES."""
-    add(usage, task_id="T1", backend="")
+    add(usage, task_id="T1")
+    usage.update_one({}, {"$set": {"backend": backend}})
     (report,) = execution_reports(usage, ExecutionReports())
     validate([report])
     assert [item["infra_name"] for item in report["infra"]] == ["proTES"]
@@ -396,13 +400,14 @@ def test_report_without_backend(usage: Collection[dict[str, Any]]) -> None:
         ),
     ],
 )
-def test_report_backend_without_query(
+def test_report_backend_url_stripped(
     usage: Collection[dict[str, Any]], backend: str, name: str, identifier: str
 ) -> None:
     """TES instances named by URL are reported without query and fragment.
 
-    And without user info, in case a record holds any: they may hold
-    credentials (e.g., an API key in the query), which reports must not.
+    And without user info, in case a record holds any (proTES records
+    normalized URLs, without them): all of them may hold credentials (e.g.,
+    an API key in the query), which reports must not.
     """
     add(usage, backend=backend)
     (report,) = execution_reports(usage, ExecutionReports())
@@ -413,6 +418,32 @@ def test_report_backend_without_query(
     }
     text = json.dumps(report)
     assert "TOKEN_VALUE" not in text
+    assert "alice" not in text
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        "https://alice:TOKEN/VALUE@tes.example.org/x",
+        "https://alice:TOKEN#VALUE@tes.example.org",
+        "https://alice:TOKEN?VALUE@tes.example.org",
+        "https://tes.example.org/ga4gh?user=alice@example.org",
+    ],
+)
+def test_report_backend_ambiguous_url(
+    usage: Collection[dict[str, Any]], backend: str
+) -> None:
+    """URLs with an `@` after their user info name no TES instance.
+
+    Their host can't be told apart from their user info (e.g., a password
+    with an unencoded `/`), so only proTES is named.
+    """
+    add(usage, backend=backend)
+    (report,) = execution_reports(usage, ExecutionReports())
+    validate([report])
+    assert [item["infra_name"] for item in report["infra"]] == ["proTES"]
+    text = json.dumps(report)
+    assert "TOKEN" not in text
     assert "alice" not in text
 
 
