@@ -14,8 +14,13 @@ from pro_tes.app import init_app
 from pro_tes.config_models import Tes
 from pro_tes.ga4gh.tes.backends import CLIENT_ID_ENV, CLIENT_SECRET_ENV
 from pro_tes.security import check_backends
-from tests.conftest import ADMIN_GROUP, USER_GROUP, reset_gateway, set_overlays
-from tests.ga4gh.tes.test_access_control import PERMISSIONS_API_OVERLAY
+from tests.conftest import (
+    ADMIN_GROUP,
+    PERMISSIONS_API_OVERLAY,
+    USER_GROUP,
+    reset_gateway,
+    set_overlays,
+)
 
 ROOT = Path(__file__).parents[1]
 CONFIG = ROOT / "pro_tes" / "config.yaml"

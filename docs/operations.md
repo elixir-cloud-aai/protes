@@ -147,8 +147,8 @@ Rules of access control changed in the database directly (e.g., with
 `mongosh`) apply only once proTES is restarted (all instances; e.g.,
 `kubectl rollout restart deployment/<app>` with the Helm chart, `<app>` as in its README, Names and labels), as
 proTES keeps the rules in memory and notices only the changes made through
-FOCA, e.g., via its permissions API if turned on (see FOCA's [migration
-guide to
+FOCA, e.g., via its permissions API if turned on (see FOCA's
+[migration guide to
 0.18](https://foca.readthedocs.io/en/latest/migration-0.18/#rules-changed-in-the-database-directly)).
 
 ## Abusive tasks

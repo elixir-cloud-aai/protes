@@ -58,9 +58,10 @@ db.policy_rules.find({ ptype: { $ne: "g2" } })
 Delete those you don't want (`db.policy_rules.deleteMany({ id: { $in:
 [...] } })`, with their `id`), then restart all instances of proTES.
 
-**No action needed:** this release adds API keys for TES instances (`auth:
-api_key`), opt-in; configurations, values and stored data of 0.7.0 work
-unchanged. To reach a TES instance that accepts API keys but no tokens of
+**API keys for TES instances (optional):** this release adds API keys for
+TES instances (`auth: api_key`), opt-in; apart from the permissions API
+above, configurations, values and stored data of 0.7.0 work unchanged. To
+reach a TES instance that accepts API keys but no tokens of
 proTES (e.g., Poiesis), see [API keys of TES
 instances](access-control.md#api-keys-of-tes-instances), and with the Helm
 chart its README (`tes.backends`, Secrets).

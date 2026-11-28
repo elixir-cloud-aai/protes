@@ -21,6 +21,7 @@ from tests.conftest import (
     ISSUER,
     OTHER_USER,
     OUTSIDER,
+    PERMISSIONS_API_OVERLAY,
     USER,
     make_headers,
     reset_gateway,
@@ -487,6 +488,28 @@ def test_clients(
     assert response.status_code == status
 
 
+@pytest.mark.parametrize(
+    "rule", ["admins-list-add-permissions", "admins-manage-permissions"]
+)
+def test_removed_rules_null(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, app_env: None, rule: str
+) -> None:
+    """Overlays that remove the rules of the permissions API stop the start.
+
+    The rules are no longer in the base config, and FOCA refuses to remove
+    unknown rules (see the upgrade notes).
+    """
+    overlay = tmp_path / "policies.yaml"
+    overlay.write_text(
+        yaml.safe_dump({"security": {"access_control": {"policies": {rule: None}}}}),
+        encoding="utf-8",
+    )
+    set_overlays(monkeypatch, overlay)
+    reset_gateway()
+    with pytest.raises(ValueError, match=rule):
+        init_app()
+
+
 def test_named_policies(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -527,30 +550,6 @@ def test_public(anonymous_client: FlaskClient) -> None:
 
 
 PERMISSIONS = "/admin/access-control/permissions"
-
-# The overlay of `docs/access-control.md` that turns the permissions API on
-# (also used in `tests/test_security.py`)
-PERMISSIONS_API_OVERLAY: dict[str, Any] = {
-    "security": {
-        "access_control": {
-            "api_enabled": True,
-            "policies": {
-                "admins-list-add-permissions": [
-                    "p",
-                    "admin",
-                    "/admin/access-control/permissions",
-                    "(GET)|(POST)",
-                ],
-                "admins-manage-permissions": [
-                    "p",
-                    "admin",
-                    "/admin/access-control/permissions/:id",
-                    "(GET)|(PUT)|(DELETE)",
-                ],
-            },
-        }
-    }
-}
 
 
 @pytest.fixture
@@ -639,6 +638,7 @@ def test_admin_grants_owner(api_client: FlaskClient) -> None:
     This is why it is off by default: admins could make themselves owners
     of the tasks of others.
     """
+    # created by `USER`, whose token the client sends by default
     response = api_client.post(f"{BASE_PATH}/tasks", json=TASK)
     assert response.status_code == 200
     task_id = response.get_json()["id"]

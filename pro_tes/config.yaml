@@ -62,8 +62,9 @@ security:
   # Access control: users (the role `user`) may create tasks, and list their
   # own; the user creating a task becomes its owner, and only owners may read
   # and cancel a task. Admins (the role `admin`) may only read the provenance
-  # of tasks and the usage per user, not the tasks of others. Roles are given to groups of the identity provider (values of the
-  # claim `claim_groups`) by `group_mapping`, e.g.:
+  # of tasks and the usage per user, not the tasks of others. Roles are given
+  # to groups of the identity provider (values of the claim `claim_groups`)
+  # by `group_mapping`, e.g.:
   # claim_groups: groups
   # group_mapping:
   #   compute-users: user
@@ -84,8 +85,8 @@ security:
     # The app refuses to start unless a group is mapped to the role `admin`
     # (`group_mapping`); set to false to run without admins (FOCA's check)
     require_admin: True
-    # Managed on startup (removed rules are deleted). Named, so that overlays can change, add or remove
-    # single rules by name (`null` removes a rule)
+    # Managed on startup (removed rules are deleted). Named, so that overlays
+    # can change, add or remove single rules by name (`null` removes a rule)
     policies:
       # `GET` lists the tasks of the user only
       users-create-list-tasks: [p, user, /ga4gh/tes/v1/tasks, (GET)|(HEAD)|(POST)]
