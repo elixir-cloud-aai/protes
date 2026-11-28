@@ -910,7 +910,8 @@ custom:
   their own; none by default, then reports have no `location`.
 - `backends`: TES instances by URL, each a provider with an optional
   `location`. TES instances that are not listed (e.g., discovered ones) are
-  named by the host of their URL, with the URL as identifier.
+  named by the host of their URL, with the URL as identifier, without
+  query, fragment and user info (which may hold credentials).
 - `images`: the namespaces of images whose tasks are reported: image
   repositories or their prefixes (whole path components, e.g.,
   `quay.io/biocontainers` for `quay.io/biocontainers/bwa`), with their

@@ -25,7 +25,7 @@ that don't exist, may name users.
 
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from pymongo.collection import Collection
 
@@ -109,6 +109,24 @@ def _cores(value: Any) -> int | None:
     return int(value)
 
 
+def reported_url(url: str) -> str:
+    """Get the URL of a TES instance as reports name it.
+
+    Without query and fragment, which may hold credentials (e.g., an API key
+    or a token), and without user info, which the configuration refuses but
+    records may hold (e.g., of earlier versions of proTES).
+
+    Args:
+        url: URL of the TES instance, as recorded.
+
+    Returns:
+        The URL, with scheme, host, port and path only.
+    """
+    parts = urlsplit(url)
+    netloc = parts.netloc.rpartition("@")[2]
+    return urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+
+
 def _backend(
     record: dict[str, Any], config: ExecutionReports
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
@@ -120,7 +138,8 @@ def _backend(
 
     Returns:
         The provider (as configured in `backends`, or else named by the host
-        of its URL) and the location (that of the TES instance, or else that
+        of its URL, with the URL without query, fragment and user info as
+        identifier) and the location (that of the TES instance, or else that
         of all reports), if any.
     """
     url = record.get("backend")
@@ -133,7 +152,10 @@ def _backend(
     if reported is not None:
         provider = reported.model_dump(exclude_none=True, exclude={"location"})
     elif isinstance(url, str) and urlsplit(url).hostname:
-        provider = {"infra_name": urlsplit(url).hostname, "infra_identifier": [url]}
+        provider = {
+            "infra_name": urlsplit(url).hostname,
+            "infra_identifier": [reported_url(url)],
+        }
     else:
         provider = None
     return provider, location_fields

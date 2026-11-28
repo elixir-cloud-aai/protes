@@ -366,6 +366,57 @@ def test_report_without_backend(usage: Collection[dict[str, Any]]) -> None:
 
 
 @pytest.mark.parametrize(
+    ("backend", "name", "identifier"),
+    [
+        (
+            "https://tes.example.org/ga4gh?token=TOKEN_VALUE",
+            "tes.example.org",
+            "https://tes.example.org/ga4gh",
+        ),
+        (
+            "https://tes.example.org#TOKEN_VALUE",
+            "tes.example.org",
+            "https://tes.example.org",
+        ),
+        (
+            "https://tes.example.org:8443/?key=TOKEN_VALUE#TOKEN_VALUE",
+            "tes.example.org",
+            "https://tes.example.org:8443/",
+        ),
+        ("https://tes.example.org?", "tes.example.org", "https://tes.example.org"),
+        (
+            "https://TOKEN_VALUE@tes.example.org",
+            "tes.example.org",
+            "https://tes.example.org",
+        ),
+        (
+            "https://alice:TOKEN_VALUE@[2001:db8::1]:8443/tes?k=TOKEN_VALUE",
+            "2001:db8::1",
+            "https://[2001:db8::1]:8443/tes",
+        ),
+    ],
+)
+def test_report_backend_without_query(
+    usage: Collection[dict[str, Any]], backend: str, name: str, identifier: str
+) -> None:
+    """TES instances named by URL are reported without query and fragment.
+
+    And without user info, in case a record holds any: they may hold
+    credentials (e.g., an API key in the query), which reports must not.
+    """
+    add(usage, backend=backend)
+    (report,) = execution_reports(usage, ExecutionReports())
+    validate([report])
+    assert report["infra"][0] == {
+        "infra_name": name,
+        "infra_identifier": [identifier],
+    }
+    text = json.dumps(report)
+    assert "TOKEN_VALUE" not in text
+    assert "alice" not in text
+
+
+@pytest.mark.parametrize(
     ("value", "time"),
     [
         (datetime(2026, 11, 1, 10, 0, 0, 999999), "2026-11-01T10:00:00Z"),

@@ -20,6 +20,19 @@ proTES (e.g., Poiesis), see [API keys of TES
 instances](access-control.md#api-keys-of-tes-instances), and with the Helm
 chart its README (`tes.backends`, Secrets).
 
+**Execution reports without URL queries (no action needed):** [execution
+reports](api.md#execution-reports) (`GET /usage/reports`) name TES
+instances that are not listed in `custom.accounting.reports.backends` by
+their URL, which until now was reported as recorded, including its query
+and fragment (e.g., `?token=...`). The URL is now reported without query,
+fragment and user info. This applies when reports are made, not when tasks
+are recorded: accounting records keep the URL as they hold it, so the
+records stored before the upgrade, also those with a query, are reported
+without it, with no migration. The records themselves (in the database)
+still hold the full URLs. Reports exported before the upgrade may contain
+queries: if TES instances outside `reports.backends` have URLs with
+credentials in their query, check the reports you handed over.
+
 **Tested TES implementations:** CI tested this release against Funnel
 0.12.3 (TES 1.1, by the label `tes.version` and from its service info),
 TESP-API 0.2.0 with Pulsar 0.14.16 (TES 1.0) and tesk-api 1.1.0 with the
