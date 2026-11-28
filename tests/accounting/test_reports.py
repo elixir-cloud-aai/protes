@@ -429,7 +429,7 @@ def test_report_backend_url_stripped(
         "https://alice:TOKEN?VALUE@tes.example.org",
         "https://tes.example.org/ga4gh?user=alice@example.org",
         "http://[::1/alice",
-        "http://alice:TOKEN＃VALUE@tes.example.org/",
+        "http://alice:TOKEN\uff03VALUE@tes.example.org/",
     ],
 )
 def test_report_backend_ambiguous_url(
