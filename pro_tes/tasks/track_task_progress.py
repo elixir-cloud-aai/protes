@@ -417,18 +417,18 @@ def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) 
     document.task.state = task_converted.state
     if task_converted.logs is None or document.task.logs is None:
         raise ValueError(f"[{worker_id}] Task has no logs")
+    # entries the backend has no log for keep no times of proTES either
+    for log in document.task.logs[len(task_converted.logs) :]:
+        log.start_time = None
+        log.end_time = None
     for index, logs in enumerate(task_converted.logs):
         if index == len(document.task.logs):
-            # e.g., of a retry; times are those of the backend, unlike in the
-            # entry of proTES
-            document.task.logs.append(
-                TesTaskLog(
-                    logs=[],
-                    outputs=[],
-                    start_time=logs.start_time,
-                    end_time=logs.end_time,
-                )
-            )
+            # e.g., of a retry
+            document.task.logs.append(TesTaskLog(logs=[], outputs=[]))
+        # the backend's times, also none, replace those of proTES (when it
+        # received and forwarded the task), which aren't the task's
+        document.task.logs[index].start_time = logs.start_time
+        document.task.logs[index].end_time = logs.end_time
         document.task.logs[index].logs = logs.logs
         document.task.logs[index].system_logs = logs.system_logs
         # backends may log output URLs with credentials, e.g., of tasks that

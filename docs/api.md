@@ -37,8 +37,13 @@ has none, and if that one request fails (also for responses over
 `custom.tes.max_response_size`, 10 MiB by default), the task
 stays without them. The final state appears together with them. proTES
 stores at most `max_log_size` of them per task, and keeps the end of longer ones
-(see [Tasks](configuration.md#tasks)). Times (`creation_time`, and `start_time`
-and `end_time` of proTES's log of a task) are in UTC, in RFC 3339 format.
+(see [Tasks](configuration.md#tasks)). Times are in UTC, in RFC 3339 format.
+`creation_time` is when proTES received the task. Once the task has finished,
+`start_time` and `end_time` of each task log are those that the TES instance
+reports (left out if it reports none), as are the times of the executors'
+logs; until then, the first task log has when proTES received the task
+(`start_time`) and forwarded it to the TES instance (`end_time`). Tasks
+finished before version 0.8.0 keep these times of proTES.
 
 ## Tasks
 
