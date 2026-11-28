@@ -46,7 +46,7 @@ executors' logs. Until then, the first task log has when proTES received the
 task (`start_time`) and forwarded it to the TES instance (`end_time`); so do
 tasks that finished without these logs (e.g., canceled tasks that the TES
 instance no longer had, tasks set to `SYSTEM_ERROR` by proTES, or tasks
-whose logs couldn't be stored), and tasks finished before version 0.8.0.
+whose logs couldn't be stored), and tasks that earlier versions finished.
 
 ## Tasks
 

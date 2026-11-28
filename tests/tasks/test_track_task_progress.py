@@ -648,6 +648,15 @@ def test_backend_times_in_utc(
     assert log["logs"][0]["start_time"] == "2026-11-27T10:00:05+00:00"
 
 
+def test_backend_time_beyond_utc_range(
+    tasks: Collection[dict[str, Any]], client_class: type[FakeClient]
+) -> None:
+    """A time that can't be expressed in UTC is stored as reported."""
+    client_class.full_logs = {"end_time": "9999-12-31T23:00:00-05:00"}
+    run()
+    assert stored_log(tasks)["end_time"] == "9999-12-31T23:00:00-05:00"
+
+
 def test_backend_without_times(
     tasks: Collection[dict[str, Any]], client_class: type[FakeClient]
 ) -> None:

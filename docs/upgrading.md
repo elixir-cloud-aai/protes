@@ -26,7 +26,7 @@ that the TES instance reports, in UTC, no longer when proTES received and
 forwarded the task (see [Tasks](api.md#tasks), also for the exceptions);
 `creation_time` still says when proTES received it. Clients that read the
 first log's times as proTES's own get the run time of the task instead.
-Tasks finished before version 0.8.0 keep proTES's times; the retention of
+Tasks finished before the upgrade keep proTES's times; the retention of
 finished tasks (`custom.retention`) is not affected, as it counts from their
 final state at the earliest.
 

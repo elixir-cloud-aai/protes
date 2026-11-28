@@ -261,11 +261,15 @@ class TaskModelConverter:
             timestamp: Time to convert; without time zone, it counts as UTC.
 
         Returns:
-            String representation of time in UTC, in RFC3339 format, or `None`
-                if `timestamp` is `None`.
+            String representation of time in UTC, in RFC3339 format (with its
+                own offset if it can't be expressed in UTC, at the ends of the
+                range of dates), or `None` if `timestamp` is `None`.
         """
         if timestamp is None:
             return None
         if timestamp.tzinfo is None:
             return timestamp.replace(tzinfo=UTC).isoformat()
-        return timestamp.astimezone(UTC).isoformat()
+        try:
+            return timestamp.astimezone(UTC).isoformat()
+        except OverflowError:
+            return timestamp.isoformat()
