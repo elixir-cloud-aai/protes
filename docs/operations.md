@@ -119,6 +119,16 @@ db.tasks.find(
 )
 ```
 
+Tasks that a service client created for a user it named (see [Acting for
+users](access-control.md#acting-for-users)) belong to the client; the user
+is in `acting_for` of the task document, in the form of owners (`<sub>`),
+and owns nothing:
+
+```js
+// tasks that service clients created for a user
+db.tasks.find({ acting_for: "<sub>" }, { user_id: 1, "task.id": 1 })
+```
+
 Tasks created before owners were recorded have no owner, so nobody can see
 them through the API. To give such a task to a user, add the two owner roles
 via the [permissions API](access-control.md#permissions-api), as an admin:

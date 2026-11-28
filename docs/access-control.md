@@ -124,8 +124,11 @@ request grows with the number of tasks (see FOCA's notes on
 Ownership is taken from the caller's own token only: a user's token makes
 the user the owner, and a service client's own token the client (see
 [Service clients](#service-clients)). Nobody can create tasks for someone
-else: proTES refuses to start if `security.auth.on_behalf_of_header` is set,
-or a service client may act for users (`on_behalf_of`).
+else: a service client may name the user it acts for, but only for
+accounting and audit; the client stays the owner (see [Acting for
+users](#acting-for-users)). proTES refuses to start if FOCA's
+`security.auth.on_behalf_of_header` is set, as it would let a client list
+the tasks of the users it names.
 
 New tasks never get the identifier of a stored task, or of a task that
 owner roles are left on (e.g., of a deleted task), so that nobody gets
@@ -178,7 +181,8 @@ such a token, the client:
 - lists, reads and cancels its own tasks, and reads their provenance;
 - sees no tasks of others, and others (users, other clients, admins) don't
   see its tasks; a user whose `sub` equals a client ID is another owner;
-- gets nothing beyond: no admin rights, and no user it could act for.
+- gets nothing beyond: no admin rights, and no access to the tasks of a
+  user it names (see [Acting for users](#acting-for-users)).
 
 Its tasks are relayed to the TES instances as all tasks, with proTES' own
 credentials (see [Credentials of TES
@@ -210,15 +214,131 @@ memberships or the mapper of the claim) before listing the client.
 
 proTES refuses to start if a service client has no explicit `issuer` (client
 IDs are unique per issuer only), isn't mapped to the role `user` or is
-mapped to another role, may act for users (`on_behalf_of`), or is proTES'
-own client (`PROTES_CLIENT_ID`), whose tokens TES instances get. The allowed
-clients are logged on startup.
+mapped to another role, may act for users (`on_behalf_of`) without the
+header to name them (see [Acting for users](#acting-for-users)), or is
+proTES' own client (`PROTES_CLIENT_ID`), whose tokens TES instances get.
+The allowed clients are logged on startup.
 
-Clients acting for users are not supported: tasks belong to the caller of
-their token. To pass users on (e.g., from a workflow engine), token exchange
-(RFC 8693) is the way: a user's token exchanged for proTES' audience is a
-user token, so its tasks belong to the user, and the service client role
-isn't needed for it.
+Tasks belong to the caller of their token, also when a client names the
+user it acts for. To make users the owners of the tasks that an app
+submits for them (e.g., a workflow engine), token exchange (RFC 8693) is
+the way: a user's token exchanged for proTES' audience is a user token, so
+its tasks belong to the user, and the service client role isn't needed for
+it.
+
+## User identity at TES instances
+
+proTES relays tasks with its own credentials (see [Credentials of TES
+instances](#credentials-of-tes-instances)), so TES instances see proTES,
+not the user. TES instances that need to know who submitted a task, for
+accounting or audit, can get the identity of the submitter as task tags.
+This is off by default, per entry of `custom.tes.backends`: set
+`identity_tags: true` on a TES instance (`type: ga4gh-tes`), or on a
+registry (`type: ga4gh-service-registry`) for all TES instances it lists:
+
+```yaml
+custom:
+  tes:
+    backends:
+      - type: ga4gh-tes
+        url: https://tes.example.org
+        identity_tags: true
+      - type: ga4gh-service-registry
+        url: https://registry.example.org/ga4gh/registry/v1
+        identity_tags: true
+    client_credentials:
+      issuer: https://login.example.org/oidc/
+```
+
+Each task relayed to such a TES instance carries these tags (in all TES
+versions; tags are part of TES 1.0 and 1.1):
+
+| Tag | Value |
+| --- | --- |
+| `submitter.iss` | Issuer of the user's token (for a user named by a service client, the client's issuer) |
+| `submitter.sub` | The user's subject: the `sub` claim of the token, or the user named by a service client (see [Acting for users](#acting-for-users)); missing for service clients acting for nobody |
+| `submitter.sub_source` | `token` if `submitter.sub` comes from the user's own token, `service_client` if a service client named the user; missing without `submitter.sub` |
+| `submitter.client_id` | Client that the token was issued to (`client_id`, else `azp`), e.g., a web portal or a workflow engine |
+
+proTES always sends the `sub` claim, not the claim of
+`security.access_control.claim_identity` (e.g., an e-mail address), and
+never names, e-mail addresses, groups or tokens. Values are strings of at
+most 1024 bytes (UTF-8), as the [gateway tags](api.md#gateway-tags); longer values
+are left out, not cut. The tags are not under the gateway's prefix
+(`gateway.`), which relayed tasks never carry, so that another gateway
+behind proTES accepts them.
+
+Tags of clients under `submitter.` are never relayed, to any TES instance,
+whether it gets the identity or not, so that nobody can pass another
+identity off as the one proTES sends. proTES stores the task with the
+client's tags as sent.
+
+**Use at TES instances.** The tags are for accounting and audit only (who
+used how much, whom to ask about a task), never for authorization: they
+are data of the task, and any caller can send tags under `submitter.` to a
+TES instance directly. A TES instance can rely on them only for tasks of a
+gateway that it knows sets them (by the gateway's client ID, or API key),
+and even then only to attribute tasks, never to grant access. Policies of a
+TES instance that see the tags of tasks (e.g., Poiesis passes them to its
+authorization service) must not use them.
+
+**Personal data.** The subject of a user is personal data, even if it is a
+persistent pseudonymous identifier of the identity provider: with
+`identity_tags`, it is disclosed to that TES instance (and, for a registry,
+to every TES instance that its admins verify). Before switching it on, as
+the operator of proTES, make sure you may disclose it to them, and name them
+and the purpose in your privacy notice; each TES instance decides on its
+own purposes, retention (TES instances keep tasks, with their tags, until
+they are deleted) and access, and needs a privacy notice that covers the
+identifiers it receives, for accounting and audit only.
+
+### Acting for users
+
+A service client that submits tasks for users (e.g., a workflow engine
+running a user's workflow) may name the user, so that TES instances that
+get the identity of submitters can attribute the task to the user. This is
+off by default; allow it per client with `on_behalf_of: true` (FOCA's
+setting), and set the header that names the user
+(`custom.controllers.post_task.on_behalf_of_header`):
+
+```yaml
+security:
+  auth:
+    service_clients:
+      - client_id: my-engine
+        issuer: https://login.example.org/oidc/
+        on_behalf_of: true
+custom:
+  controllers:
+    post_task:
+      on_behalf_of_header: X-On-Behalf-Of
+```
+
+The client then sends the subject (`sub`) of the user at the client's
+issuer in that header with `POST /tasks`, e.g., `X-On-Behalf-Of:
+<sub>`. proTES:
+
+- accepts the header only from service clients with `on_behalf_of: true`,
+  with their own service tokens; everyone else who sends it, users
+  included, gets `403 Forbidden`;
+- answers `400 Bad Request` to an empty user, one with surrounding
+  whitespace, one that can't be stored (e.g., longer than FOCA's rules
+  allow) or one over 1024 bytes;
+- stores the user with the task (`acting_for`, as owners are stored, see
+  [Task owners](operations.md#task-owners)) and logs it on level `DEBUG`;
+- sends it as `submitter.sub`, with `submitter.sub_source: service_client`,
+  to the TES instances that get the identity of submitters.
+
+The client stays the owner of the task: it lists, reads and cancels it,
+the task counts against its limits and is accounted to it; the named user
+gets no access to the task, and doesn't see it in their list. The header
+is read on `POST /tasks` only, and ignored on other requests. proTES checks
+nothing about the named user (that the user exists, may run tasks, or
+consented): the client is trusted to name the user whose request it
+handles, so allow only clients that check their users themselves. proTES
+refuses to start if a client may act for users without the header, or the
+header is set without such a client. FOCA's own header
+(`security.auth.on_behalf_of_header`) stays refused.
 
 ## Permissions API
 

@@ -130,7 +130,10 @@ provenance is stored nevertheless.
 Clients can't set these tags (`400 Bad Request`; only `gateway.backends`,
 and `gateway.pipeline` if enabled, are theirs, see
 [Plugins](plugins.md#choices-of-clients)), and plugins can't change them.
-TES instances get tasks without any tag under the prefix. Clients that
+TES instances get tasks without any tag under the prefix; those that get
+the identity of submitters get it as tags under `submitter.` (see [User
+identity at TES instances](access-control.md#user-identity-at-tes-instances)),
+and tags of clients under `submitter.` are never relayed. Clients that
 submit a fetched task again drop the tags under the prefix first, except
 their own choices. Tasks created by earlier versions have none.
 
