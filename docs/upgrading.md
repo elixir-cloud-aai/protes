@@ -20,6 +20,19 @@ proTES (e.g., Poiesis), see [API keys of TES
 instances](access-control.md#api-keys-of-tes-instances), and with the Helm
 chart its README (`tes.backends`, Secrets).
 
+**Execution reports without URL queries (no action needed):** [execution
+reports](api.md#execution-reports) (`GET /usage/reports`) name TES
+instances that are not listed in `custom.accounting.reports.backends` by
+their URL as recorded. proTES records URLs normalized by FOCA, without
+query, fragment and user info, so reports of 0.7.0 held none either. As a
+safeguard for records that hold them anyway (e.g., imported or edited by
+hand), reports now leave out query, fragment and user info, and name no
+TES instance for malformed URLs and URLs with an `@` after their host (list
+such TES instances in `reports.backends` to credit them); recorded URLs
+are normalized to find their TES instance in `reports.backends`. This applies
+when reports are made, not when tasks are recorded: stored records are not
+changed, and need no migration.
+
 **Final states checked against the view `FULL`:** when a TES instance reports
 a final state, but another state in the view `FULL` that proTES gets for the
 logs (e.g., a TESK that briefly answers `SYSTEM_ERROR` while the Job of a task
