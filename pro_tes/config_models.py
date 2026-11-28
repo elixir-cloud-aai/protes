@@ -4,7 +4,7 @@ import re
 from typing import Annotated, Any, Literal, Self
 from urllib.parse import SplitResult, urlsplit
 
-from foca.plugins.backends import BackendListConfig, ServiceEntry
+from foca.plugins.backends import BackendListConfig, RegistryEntry, ServiceEntry
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -132,6 +132,11 @@ class PostTask(ConfigModel):
             8 MiB, as documents in MongoDB have at most 16 MB.
         limits: Limits of the tasks per user (cf. :py:mod:`pro_tes.limits`);
             off by default.
+        on_behalf_of_header: Header in which service clients allowed to act
+            for users (`on_behalf_of` of `security.auth.service_clients`)
+            name the user that a task is for (cf.
+            :py:mod:`pro_tes.identity`); off (`None`) by default. The client
+            stays the owner of the task.
 
     Attributes:
         db: DB insert behavior.
@@ -148,6 +153,8 @@ class PostTask(ConfigModel):
         max_log_size: Maximum size of the logs of a TES instance that are
             stored per task, in bytes (UTF-8).
         limits: Limits of the tasks per user.
+        on_behalf_of_header: Header in which service clients allowed to act
+            for users name the user that a task is for, if any.
     """
 
     db: DB = DB()
@@ -158,6 +165,30 @@ class PostTask(ConfigModel):
     max_create_time: Annotated[int, Field(gt=0, le=MAX_SECONDS)] = 3600
     max_log_size: Annotated[int, Field(ge=0, le=8388608)] = 1048576
     limits: TaskLimits = TaskLimits()
+    on_behalf_of_header: str | None = None
+
+    @field_validator("on_behalf_of_header")
+    @classmethod
+    def check_on_behalf_of_header(cls, value: str | None) -> str | None:
+        """Check that the header can name users.
+
+        Args:
+            value: Name of the header, if any.
+
+        Returns:
+            The name of the header.
+
+        Raises:
+            ValueError: The name is not a valid header name, or that of a
+                header that requests set themselves, or of credentials.
+        """
+        if value is None:
+            return value
+        if not _HEADER_NAME.fullmatch(value):
+            raise ValueError(f"Invalid header name: {value!r}")
+        if value.lower() in _RESERVED_HEADERS | {"authorization"}:
+            raise ValueError(f"Header {value!r} can't name users")
+        return value
 
 
 class ListTasks(ConfigModel):
@@ -451,6 +482,9 @@ class TesServiceEntry(ServiceEntry):
             proTES (`api_key`, cf. `api_key`).
         api_key: API key of proTES for the TES instance; set if, and only
             if, `auth` is `api_key`.
+        identity_tags: Whether tasks relayed to the TES instance carry the
+            identity of their submitter (tags `submitter.*`, cf.
+            :py:mod:`pro_tes.identity`); off by default.
         **data: Other fields of
             :py:class:`foca.plugins.backends.ServiceEntry`.
 
@@ -462,6 +496,8 @@ class TesServiceEntry(ServiceEntry):
             (e.g., the client ID of the TES instance); by default, its URL.
         auth: Credentials for the TES instance.
         api_key: API key of proTES for the TES instance, if any.
+        identity_tags: Whether tasks relayed to the TES instance carry the
+            identity of their submitter.
     """
 
     api_path: str = DEFAULT_API_PATH
@@ -470,6 +506,7 @@ class TesServiceEntry(ServiceEntry):
     # TES instances would all get the same key)
     auth: TesAuth = "client_credentials"  # type: ignore[assignment]
     api_key: ApiKey | None = None
+    identity_tags: bool = False
 
     @model_validator(mode="after")
     def check_api_key(self) -> Self:
@@ -511,6 +548,23 @@ class TesServiceEntry(ServiceEntry):
         return value.removesuffix("/")
 
 
+class TesRegistryEntry(RegistryEntry):
+    """Service registry of `custom.tes.backends`, with the settings of proTES.
+
+    Args:
+        identity_tags: Whether tasks relayed to the TES instances discovered
+            in the registry carry the identity of their submitter (tags
+            `submitter.*`, cf. :py:mod:`pro_tes.identity`); off by default.
+        **data: Fields of :py:class:`foca.plugins.backends.RegistryEntry`.
+
+    Attributes:
+        identity_tags: Whether tasks relayed to the TES instances discovered
+            in the registry carry the identity of their submitter.
+    """
+
+    identity_tags: bool = False
+
+
 class Tes(ConfigModel):
     """TES backend configuration.
 
@@ -519,7 +573,8 @@ class Tes(ConfigModel):
             configured ones (`type: ga4gh-tes`) and service registries whose
             verified TES services are used (`type: ga4gh-service-registry`;
             cf. :py:mod:`foca.plugins.backends`; TES instances also with
-            `api_path`, cf. :py:class:`TesServiceEntry`).
+            `api_path`, cf. :py:class:`TesServiceEntry`, and both with
+            `identity_tags`, cf. :py:class:`TesRegistryEntry`).
         url_schemes: URL schemes allowed for the identity provider of
             `client_credentials` (those of backends and registries are set
             per entry, `url_schemes`).
@@ -619,13 +674,18 @@ class Tes(ConfigModel):
             value: Backend list, as given.
 
         Returns:
-            The backend list, with entries of TES instances parsed.
+            The backend list, with entries of TES instances and registries
+            parsed.
         """
         if not isinstance(value, list):
             return value
+        models: dict[object, type[BaseModel]] = {
+            "ga4gh-tes": TesServiceEntry,
+            "ga4gh-service-registry": TesRegistryEntry,
+        }
         return [
-            TesServiceEntry.model_validate(entry)
-            if isinstance(entry, dict) and entry.get("type") == "ga4gh-tes"
+            models[entry.get("type")].model_validate(entry)
+            if isinstance(entry, dict) and entry.get("type") in models
             else entry
             for entry in value
         ]

@@ -1576,13 +1576,32 @@ def client_for(backend: Backend, timeout: int | None = None) -> TesClient:
             `custom.tes.backends` yields the backend (e.g., the list changed
             meanwhile).
     """
+    entry = backend_entry(backend)
+    return TesClient(url=backend.url, backend=backend, entry=entry, timeout=timeout)
+
+
+def backend_entry(backend: Backend) -> ServiceEntry | RegistryEntry:
+    """Get the entry of `custom.tes.backends` that a candidate backend comes from.
+
+    Args:
+        backend: Backend, as expanded from `custom.tes.backends` (cf.
+            :py:func:`get_backends`).
+
+    Returns:
+        The entry of the backend; the registry entry, for discovered
+        backends.
+
+    Raises:
+        pro_tes.exceptions.BackendNotConfigured: No entry of
+            `custom.tes.backends` yields the backend (e.g., the list changed
+            meanwhile).
+    """
     try:
-        entry = get_backend_list().entry_for(backend)
+        return get_backend_list().entry_for(backend)
     except KeyError as exc:
         raise BackendNotConfigured(
             f"TES backend not configured: {backend.url}"
         ) from exc
-    return TesClient(url=backend.url, backend=backend, entry=entry, timeout=timeout)
 
 
 def reported_version(service_info: Any) -> TesVersion | None:

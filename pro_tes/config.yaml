@@ -309,6 +309,11 @@ custom:
         max_unfinished: null
         max_stored: null
         exempt_roles: []
+      # Header in which service clients with `on_behalf_of` name the user
+      # that a task is for (e.g., `X-On-Behalf-Of`), off by default (null):
+      # recorded and passed on to the backends with `identity_tags`; the
+      # client stays the owner (see `docs/access-control.md`, Acting for users)
+      on_behalf_of_header: null
     # Tasks per page of `GET /tasks` if the request sets no `page_size`, and
     # at most (the TES specification requires fewer than 2048); at most
     # `max_page_size_full` of the view `FULL`, whose tasks may be large: a
@@ -358,7 +363,10 @@ custom:
   # `tes.version` (otherwise it is read from their service info; Funnel 0.11.14
   # needs it), e.g., `labels: {tes.version: "1.1"}`, and an identifier (`id`,
   # by default the URL), by which clients may pin tasks to them (see
-  # `docs/plugins.md`, Pinning tasks to a TES instance)
+  # `docs/plugins.md`, Pinning tasks to a TES instance). Entries with
+  # `identity_tags: true` (off by default) get the identity of the submitter
+  # of each task as tags `submitter.*` (personal data; see
+  # `docs/access-control.md`, User identity at TES instances)
   # client_credentials:
   #   issuer: https://login.example.org/oidc/
   # See `docs/configuration.md` and `docs/access-control.md`

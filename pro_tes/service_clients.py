@@ -19,16 +19,22 @@ tokens only (cf. :py:func:`check_service_audience`), on all endpoints.
 Service tokens with groups are rejected, so that groups grant service
 clients no other roles.
 
-Clients acting for users (`on_behalf_of`) are not supported: tasks belong to
-the caller of their token, and token exchange (RFC 8693) is the way to pass
-users on to proTES.
+Service clients allowed to act for users (`on_behalf_of`) may name the user
+that a task is for, in the header
+`custom.controllers.post_task.on_behalf_of_header`, for accounting and audit
+(cf. :py:mod:`pro_tes.identity`): the user is recorded with the task and
+passed on to the TES backends that get the identity of submitters, but the
+client stays the owner of the task, and the user gets no access to it.
+FOCA's header (`security.auth.on_behalf_of_header`) is not supported, as it
+would let the client list the tasks of the users it names; token exchange
+(RFC 8693) is the way to pass users on to proTES as owners.
 """
 
 import logging
 import os
 from typing import Any, NoReturn
 
-from foca import get_config
+from foca import get_config, get_custom_config
 from foca.context import current_request
 from foca.errors import Unauthorized
 from foca.models.config import AuthConfig
@@ -37,6 +43,7 @@ from foca.security.auth import get_service_client
 from foca.utils.logging import escape_log_value
 import jwt
 
+from pro_tes.config_models import CustomConfig
 from pro_tes.ga4gh.tes.backends import CLIENT_ID_ENV
 
 logger = logging.getLogger(__name__)
@@ -54,27 +61,46 @@ def check_service_clients() -> None:
     """Check the service clients on startup, and log them.
 
     Must be called in an app context. Without service clients (the default),
-    only the header naming the users they act for is refused. With service
+    only the headers naming the users they act for are refused. With service
     clients, the app also checks the audience of each request's token (cf.
     :py:func:`check_service_audience`).
 
     Raises:
-        RuntimeError: The header naming users (`on_behalf_of_header`) is set,
-            a service client may act for users (`on_behalf_of`), has no
-            explicit `issuer`, is not mapped to the role `user` (and only
-            to it) in `client_mapping`, or is the client of proTES itself
+        RuntimeError: FOCA's header naming users
+            (`security.auth.on_behalf_of_header`) is set; a service client
+            may act for users (`on_behalf_of`), but proTES' header
+            (`custom.controllers.post_task.on_behalf_of_header`) is not set,
+            or the other way round; or a service client has no explicit
+            `issuer`, is not mapped to the role `user` (and only to it) in
+            `client_mapping`, or is the client of proTES itself
             (`PROTES_CLIENT_ID`), whose tokens TES backends get.
     """
     security = get_config().security
     auth = security.auth
-    if auth.on_behalf_of_header is not None or any(
-        client.on_behalf_of for client in auth.service_clients
-    ):
+    if auth.on_behalf_of_header is not None:
         raise RuntimeError(
-            "Service clients can't act for users in proTES: tasks belong to"
-            " the caller of their token; remove"
-            " `security.auth.on_behalf_of_header` and `on_behalf_of` of"
-            " `security.auth.service_clients`"
+            "FOCA's header naming users (`security.auth.on_behalf_of_header`)"
+            " is not supported: it would let service clients list the tasks"
+            " of the users they name; use"
+            " `custom.controllers.post_task.on_behalf_of_header` instead"
+        )
+    header = get_custom_config(CustomConfig).controllers.post_task.on_behalf_of_header
+    acting = [
+        client.client_id for client in auth.service_clients if client.on_behalf_of
+    ]
+    if acting and header is None:
+        raise RuntimeError(
+            "Service clients may act for users (`on_behalf_of`):"
+            f" {', '.join(acting)}, but no header names the users: set"
+            " `custom.controllers.post_task.on_behalf_of_header`, or remove"
+            " `on_behalf_of`"
+        )
+    if header is not None and not acting:
+        raise RuntimeError(
+            "A header names the users that service clients act for"
+            " (`custom.controllers.post_task.on_behalf_of_header`), but no"
+            " service client may act for users: set `on_behalf_of` of the"
+            " clients in `security.auth.service_clients`, or remove the header"
         )
     if not auth.service_clients:
         return
@@ -103,7 +129,8 @@ def check_service_clients() -> None:
     logger.info(
         "Service clients that may create tasks and own them: %s",
         ", ".join(
-            f"{client.client_id} (issuer {client.issuer})"
+            f"{client.client_id} (issuer {client.issuer}"
+            f"{', may name the users they act for' if client.on_behalf_of else ''})"
             for client in auth.service_clients
         ),
     )

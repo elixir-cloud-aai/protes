@@ -634,6 +634,10 @@
                       }
                     },
                     "description": "Location of the backend"
+                  },
+                  "identityTags": {
+                    "type": "boolean",
+                    "description": "Whether tasks relayed to the backend carry the identity of their submitter, as tags submitter.* (personal data; see docs/access-control.md); false by default"
                   }
                 }
               },
@@ -715,6 +719,10 @@
                       "type": "string"
                     },
                     "description": "Labels of the backends, e.g., {region: eu-north}"
+                  },
+                  "identityTags": {
+                    "type": "boolean",
+                    "description": "Whether tasks relayed to the backends discovered in the registry carry the identity of their submitter, as tags submitter.* (personal data; see docs/access-control.md); false by default"
                   }
                 }
               }
