@@ -216,6 +216,10 @@ as JSON has no infinity. The
 query parameters limit the totals:
 
 - `user_id`: the tasks of one user only;
+- `acting_for`: the tasks that service clients ran for one user only (named
+  when they created the tasks, see [Acting for
+  users](access-control.md#acting-for-users); in the form of `user_id`), not
+  the tasks that the user owns;
 - `since` and `until`: the tasks that finished at or after `since` and
   before `until` (date-times of RFC 3339, e.g., `2026-11-01T00:00:00Z`; UTC
   without time zone), by the end of the task at its TES instance, or, if that
@@ -223,9 +227,33 @@ query parameters limit the totals:
   ISO 8601 (e.g., a date without time) and leap seconds (`:60`), give
   `400 Bad Request`.
 
+Tasks that a service client ran for a user it named count for the client
+(`client:<client ID>`). To split its totals by those users, set
+`group_by=acting_for` (the default is `user_id`; other values give `400 Bad
+Request`): the totals are then per owner and named user, each with
+`acting_for` (`null` for tasks run for no one, e.g., those of users, and
+for tasks recorded by earlier versions of proTES, which didn't record the
+named users):
+
+```json
+{
+  "recording": true,
+  "users": [
+    {"user_id": "alice", "acting_for": null, "tasks": 12, ...},
+    {"user_id": "client:engine", "acting_for": "bob", "tasks": 3, ...}
+  ]
+}
+```
+
+E.g., `GET /usage?user_id=client:engine&group_by=acting_for` gives the
+totals per user that the client `engine` ran tasks for. Without
+`group_by=acting_for`, the totals have no `acting_for`, also with the
+`acting_for` filter.
+
 Only admins may get it (rule `admins-get-usage`); everyone else gets `403
 Forbidden` (see [Access control](access-control.md#roles)). All users are
-listed in one response, in the order of their identifiers.
+listed in one response, in the order of their identifiers (and then of the
+named users).
 
 ### Execution reports
 
@@ -286,7 +314,8 @@ report what tasks consumed; the format has no field for the RAM that a task
 requested), and `duration` (`start_time` and `end_time` are given instead).
 
 Reports hold no personal data and no details of tasks: no user identifiers
-(`user_id`, subject, e-mail, groups), no task identifiers or names, no
+(`user_id`, the users that service clients ran tasks for, `acting_for`,
+subject, e-mail, groups), no task identifiers or names, no
 commands, arguments or environment variables, no URLs or paths of inputs and
 outputs, and no tags but the two tool identifiers above; sizes are totals per
 attempt, rounded. Image names and tags are chosen by whoever pushed the

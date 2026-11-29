@@ -246,20 +246,37 @@ registry](configuration.md#discovery-in-a-service-registry)).
 With [accounting of resource
 usage](configuration.md#accounting-of-resource-usage), each task that
 finished at its TES instance has a record in the collection `usage` (by
-task identifier, `_id`), with its owner (`user_id`), and admins get the
-totals per user at [`GET /usage`](api.md#usage). The records hold the
-subject identifier of the owner, which is personal data: they are kept
-until you delete them, also after their tasks are deleted (by the
-[retention of finished tasks](configuration.md#retention-of-finished-tasks)
-or by hand), so delete them once they are no longer needed for accounting,
-e.g., with `mongosh`:
+task identifier, `_id`), with its owner (`user_id`) and, for tasks that a
+service client ran for a user it named (see [Acting for
+users](access-control.md#acting-for-users)), that user (`acting_for`, in
+the form of owners; `null` otherwise), and admins get the totals per user
+at [`GET /usage`](api.md#usage), also per named user. The records hold the
+subject identifiers of the owner and the named user, which are personal
+data: they are kept until you delete them, also after their tasks are
+deleted (by the [retention of finished
+tasks](configuration.md#retention-of-finished-tasks) or by hand), so delete
+them once they are no longer needed for accounting, e.g., with `mongosh`:
 
 ```js
 // records of tasks that finished before a date
 db.usage.deleteMany({ finished_at: { $lt: ISODate("2026-01-01T00:00:00Z") } })
 // records of a user (e.g., on request)
 db.usage.deleteMany({ user_id: "<sub>" })
+// a user named by service clients (e.g., on request): removed from the
+// records, which the clients' totals keep, and from the tasks
+db.usage.updateMany({ acting_for: "<sub>" }, { $set: { acting_for: null } })
+db.tasks.updateMany({ acting_for: "<sub>" }, { $set: { acting_for: null } })
 ```
+
+Records are written from the task documents when tasks finish (also again,
+when a poll is retried): a task that has not finished, or whose final poll
+is retried, gets a record with the user it holds. To erase a named user,
+clear `acting_for` in the tasks too, as above; the user was already passed
+on to the TES instances that get the identity of submitters (see [Acting
+for users](access-control.md#acting-for-users)). Likewise, the records of a
+user who still has unfinished tasks come back when those tasks finish:
+delete the user's tasks first (see [Task owners](#task-owners)), or delete
+the records again later.
 
 To delete records automatically some time after their tasks finished, add
 a TTL index on `finished_at` (e.g., after 400 days), in a [config
@@ -279,6 +296,9 @@ db:
                 expireAfterSeconds: 34560000
             - keys:
                 user_id: 1
+                finished_at: 1
+            - keys:
+                acting_for: 1
                 finished_at: 1
 ```
 

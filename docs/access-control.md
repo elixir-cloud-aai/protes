@@ -354,21 +354,27 @@ issuer in that header with `POST /tasks`, e.g., `X-On-Behalf-Of:
   that `submitter.sub` is the user's subject, and users whose subject is
   not ASCII can't be named;
 - stores the user with the task (`acting_for`, as owners are stored, see
-  [Task owners](operations.md#task-owners)); FOCA logs the client and
-  the user on level `DEBUG`;
+  [Task owners](operations.md#task-owners)), and in its usage record
+  (see below); FOCA logs the client and the user on level `DEBUG`;
 - sends it as `submitter.sub`, with `submitter.sub_source: service_client`,
   to the TES instances that get the identity of submitters.
 
 The client stays the owner of the task: it lists, reads and cancels it,
 the task counts against its limits and is accounted to it; the named user
-gets no access to the task, and doesn't see it in their list. The header
-is read on `POST /tasks` only, and ignored on other requests. proTES checks
-nothing about the named user (that the user exists, may run tasks, or
-consented): the client is trusted to name the user whose request it
-handles, so allow only clients that check their users themselves. proTES
-refuses to start if a client may act for users without the header, or the
-header is set without such a client. FOCA's own header
-(`security.auth.on_behalf_of_header`) stays refused.
+gets no access to the task, and doesn't see it in their list. With
+[accounting of resource
+usage](configuration.md#accounting-of-resource-usage), the usage record of
+the task also holds the named user (`acting_for`), which is personal data
+as the owner is, and kept and deleted as the records are (see [Usage
+records](operations.md#usage-records)): admins can get the totals per named
+user (`GET /usage?group_by=acting_for`, see [Usage](api.md#usage));
+execution reports leave it out. The header is read on `POST /tasks` only,
+and ignored on other requests. proTES checks nothing about the named user
+(that the user exists, may run tasks, or consented): the client is trusted
+to name the user whose request it handles, so allow only clients that
+check their users themselves. proTES refuses to start if a client may act
+for users without the header, or the header is set without such a client.
+FOCA's own header (`security.auth.on_behalf_of_header`) stays refused.
 
 ## Permissions API
 
@@ -387,8 +393,8 @@ startup.
 
 Admins (the role `admin`) see no task content, only:
 
-- the resources that tasks used, per user (`GET /usage`, see
-  [Usage](api.md#usage));
+- the resources that tasks used, per user, also per user that service
+  clients ran tasks for (`GET /usage`, see [Usage](api.md#usage));
 - the same as execution reports, without user identifiers (`GET
   /usage/reports`, see [Execution reports](api.md#execution-reports));
 - the provenance of a task: which plugins and TES instances processed it

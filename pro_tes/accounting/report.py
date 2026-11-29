@@ -12,6 +12,14 @@ from pro_tes.accounting.record import RESOURCES
 # Fields of the records that are summed up per user
 SUMMED = ("wall_seconds", *RESOURCES.values())
 
+# Groupings of the totals (`group_by` of :py:func:`usage_totals`), by the
+# fields of the records that they group by: per owner, or per owner and the
+# user that a service client ran tasks for
+GROUPINGS = {
+    "user_id": ("user_id",),
+    "acting_for": ("user_id", "acting_for"),
+}
+
 
 def _cap(value: Any) -> Any:
     """Cap a total that overflowed, which JSON can't represent.
@@ -54,40 +62,57 @@ def usage_totals(
     user_id: str | None = None,
     since: datetime | None = None,
     until: datetime | None = None,
+    acting_for: str | None = None,
+    group_by: str = "user_id",
 ) -> list[dict[str, Any]]:
     """Get the totals of the resources that tasks used, per user.
 
     Args:
         usage: Database collection of the records (cf.
             :py:func:`pro_tes.accounting.record_usage`).
-        user_id: Only the tasks of this user; all users if `None`.
+        user_id: Only the tasks of this user (owner); all users if `None`.
         since: Only tasks that finished at or after this time (cf.
             `finished_at` of the records).
         until: Only tasks that finished before this time.
+        acting_for: Only the tasks that service clients ran for this user
+            (`acting_for` of the records); all tasks if `None`.
+        group_by: Totals per owner (`user_id`, the default), or per owner and
+            the user that a service client ran the tasks for (`acting_for`).
 
     Returns:
-        Per user (`user_id`; `None` for tasks without owner), in the order
-        of the user identifiers: the number of tasks (`tasks`), of those
-        whose run time is unknown (`untimed_tasks`), and the sums of their
-        run times (`wall_seconds`) and resource-seconds; sums too large for a
-        float are the largest float.
+        Per user (`user_id`; `None` for tasks without owner), or per user
+        and named user (`user_id`, `acting_for`; `None` for tasks run for no
+        one, also those recorded by earlier versions), in that order: the
+        number of tasks (`tasks`), of those whose run time is unknown
+        (`untimed_tasks`), and the sums of their run times (`wall_seconds`)
+        and resource-seconds; sums too large for a float are the largest
+        float.
+
+    Raises:
+        ValueError: `group_by` is no grouping of :py:data:`GROUPINGS`.
     """
+    if group_by not in GROUPINGS:
+        raise ValueError(f"Unknown `group_by`: {group_by!r}")
+    fields = GROUPINGS[group_by]
     match: dict[str, Any] = finished_range(since, until)
     if user_id is not None:
         match["user_id"] = user_id
+    if acting_for is not None:
+        match["acting_for"] = acting_for
     group: dict[str, Any] = {
-        "_id": "$user_id",
+        # missing fields (e.g., `acting_for` of records of earlier versions)
+        # count as `None`, rather than as groups of their own
+        "_id": {field: {"$ifNull": [f"${field}", None]} for field in fields},
         "tasks": {"$sum": 1},
         "untimed_tasks": {"$sum": {"$cond": ["$timed", 0, 1]}},
     }
     for field in SUMMED:
         group[field] = {"$sum": f"${field}"}
-    totals = usage.aggregate(
-        [{"$match": match}, {"$group": group}, {"$sort": {"_id": 1}}]
-    )
+    sort = {f"_id.{field}": 1 for field in fields}
+    totals = usage.aggregate([{"$match": match}, {"$group": group}, {"$sort": sort}])
     report = []
     for total in totals:
-        user = total.pop("_id")
+        key = total.pop("_id")
         # sums of finite records may still overflow
-        report.append({"user_id": user, **{k: _cap(v) for k, v in total.items()}})
+        report.append({**key, **{k: _cap(v) for k, v in total.items()}})
     return report

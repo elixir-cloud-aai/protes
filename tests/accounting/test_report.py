@@ -22,6 +22,7 @@ def add(
     user_id: str | None,
     hours: float | None,
     day: int = 0,
+    acting_for: str | None = None,
 ) -> None:
     """Store the record of a task with 1 CPU core, 2 GB RAM and 3 GB disk.
 
@@ -31,11 +32,13 @@ def add(
         user_id: Owner of the task.
         hours: Run time of the task; `None` if unknown.
         day: Day after `START` on which the task started.
+        acting_for: User that the service client owning the task ran it for.
     """
     start = START + timedelta(days=day)
     end = None if hours is None else start + timedelta(hours=hours)
     document = {
         "user_id": user_id,
+        "acting_for": acting_for,
         "task": {
             "id": task_id,
             "resources": {"cpu_cores": 1, "ram_gb": 2, "disk_gb": 3},
@@ -124,3 +127,82 @@ def test_totals_overflow(usage: Collection[dict[str, Any]], field: str) -> None:
     assert total[field] == sys.float_info.max
     assert all(total[name] == 2.0 for name in SUMMED if name != field)
     assert total["tasks"] == 2
+
+
+@pytest.fixture
+def client_usage(usage: Collection[dict[str, Any]]) -> Collection[dict[str, Any]]:
+    """Records of the tasks above, and of a service client for two users."""
+    add(usage, "C1", "client:engine", 1, acting_for="alice")
+    add(usage, "C2", "client:engine", 2, day=10, acting_for="alice")
+    add(usage, "C3", "client:engine", 4, acting_for="carol")
+    add(usage, "C4", "client:engine", 8)
+    return usage
+
+
+def test_totals_ungrouped_by_default(client_usage: Collection[dict[str, Any]]) -> None:
+    """By default, the tasks of a service client are totalled under it.
+
+    Whoever it ran them for, and without `acting_for` in the totals.
+    """
+    totals = usage_totals(client_usage, user_id="client:engine")
+    assert len(totals) == 1
+    assert totals[0]["tasks"] == 4
+    assert "acting_for" not in totals[0]
+
+
+def test_totals_per_acting_for(client_usage: Collection[dict[str, Any]]) -> None:
+    """The totals may be split by the users that service clients ran tasks for.
+
+    Per owner and named user, in that order; `None` for tasks run for no
+    one (e.g., of users, or of the client itself).
+    """
+    totals = usage_totals(client_usage, group_by="acting_for")
+    assert [(total["user_id"], total["acting_for"]) for total in totals] == [
+        (None, None),
+        ("alice", None),
+        ("bob", None),
+        ("client:engine", None),
+        ("client:engine", "alice"),
+        ("client:engine", "carol"),
+    ]
+    assert totals[4]["tasks"] == 2
+    assert totals[4]["wall_seconds"] == 3 * 3600.0
+    assert totals[5]["cpu_core_seconds"] == 4 * 3600.0
+
+
+def test_totals_per_acting_for_without_field(
+    usage: Collection[dict[str, Any]],
+) -> None:
+    """Records without `acting_for` (of earlier versions) count as for no one."""
+    usage.update_many({}, {"$unset": {"acting_for": ""}})
+    totals = usage_totals(usage, user_id="alice", group_by="acting_for")
+    assert [(total["user_id"], total["acting_for"]) for total in totals] == [
+        ("alice", None)
+    ]
+
+
+def test_totals_of_acting_for(client_usage: Collection[dict[str, Any]]) -> None:
+    """The totals may be limited to the tasks run for one named user.
+
+    Not the tasks that the user owns (`user_id`).
+    """
+    totals = usage_totals(client_usage, acting_for="alice")
+    assert [total["user_id"] for total in totals] == ["client:engine"]
+    assert totals[0]["tasks"] == 2
+    since = START + timedelta(days=5)
+    totals = usage_totals(
+        client_usage, acting_for="alice", group_by="acting_for", since=since
+    )
+    assert [(total["acting_for"], total["tasks"]) for total in totals] == [("alice", 1)]
+    assert usage_totals(client_usage, acting_for="bob") == []
+
+
+def test_totals_grouped_by_user_id(client_usage: Collection[dict[str, Any]]) -> None:
+    """Grouping by owner (`user_id`) is the default."""
+    assert usage_totals(client_usage, group_by="user_id") == usage_totals(client_usage)
+
+
+def test_totals_grouped_by_unknown(usage: Collection[dict[str, Any]]) -> None:
+    """Other groupings are errors."""
+    with pytest.raises(ValueError, match="group_by"):
+        usage_totals(usage, group_by="state")

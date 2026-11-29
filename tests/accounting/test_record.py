@@ -62,6 +62,7 @@ def test_record_from_task_log() -> None:
         "_id": "TASK01",
         "task_id": "TASK01",
         "user_id": "alice@example.org",
+        "acting_for": None,
         "backend": "https://tes.example.org",
         "state": "COMPLETE",
         "start_time": START,
@@ -367,6 +368,30 @@ def test_record_usage(
     assert records[0]["user_id"] == "alice@example.org"
     assert records[0]["state"] == "COMPLETE"
     assert records[0]["wall_seconds"] == 3600.0
+
+
+def test_record_usage_acting_for(
+    collections: tuple[Collection[dict[str, Any]], Collection[dict[str, Any]]],
+) -> None:
+    """Records of tasks run for a named user hold that user (`acting_for`).
+
+    The task belongs to the service client that created it (`user_id`).
+    """
+    tasks, usage = collections
+    tasks.update_one(
+        {"worker_id": "worker-1"},
+        {"$set": {"user_id": "client:engine", "acting_for": "alice@example.org"}},
+    )
+    record_usage(
+        tasks=tasks,
+        usage=usage,
+        worker_id="worker-1",
+        response=tes.Task(state="COMPLETE", logs=[]),
+        backend="https://tes.example.org",
+    )
+    (stored,) = usage.find()
+    assert stored["user_id"] == "client:engine"
+    assert stored["acting_for"] == "alice@example.org"
 
 
 def test_record_usage_tool(
