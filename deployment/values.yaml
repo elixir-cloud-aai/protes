@@ -498,13 +498,16 @@ worker:
   # Command of the worker's container: each process runs one poll at a
   # time, and the polls of all unfinished tasks take turns (raise
   # `--concurrency`, with `resources`, or `replicas` if polls wait in the
-  # queue); `--task-events` sends the events that Flower shows
+  # queue); `--prefetch-multiplier` sizes the window for polls the worker
+  # holds until they are due (see "Task tracking" in proTES's operations
+  # guide); `--task-events` sends the events that Flower shows
   command:
   - celery
   - --app
   - pro_tes.celery_worker
   - worker
   - --concurrency=2
+  - --prefetch-multiplier=32
   - --task-events
   - --loglevel=INFO
   replicas: 1

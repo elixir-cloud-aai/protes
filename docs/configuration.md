@@ -1022,6 +1022,10 @@ The Celery worker runs from the same image, with the command `celery --app
 pro_tes.celery_worker worker`; it connects to the broker at
 `CELERY_BROKER_URL` (with the RabbitMQ credentials; see
 [`docker-compose.yaml`](https://github.com/elixir-cloud-aai/protes/blob/dev/docker-compose.yaml)).
+Each worker process reserves up to `--prefetch-multiplier` messages
+(default 32), as the worker holds the polls of tracked tasks until they are
+due: size it to the number of tasks each worker process tracks at once,
+within the limits in [Task tracking](operations.md#task-tracking).
 
 ## Service info
 

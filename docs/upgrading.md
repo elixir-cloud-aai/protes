@@ -179,6 +179,21 @@ the TES instance answers again, so finish the upgrade within
 may answer `404` for longer while it still has a task (e.g., during an
 outage of its database); see [Task tracking](operations.md#task-tracking).
 
+**Worker prefetch (no action needed for most setups):** the Celery worker
+now reserves 32 messages per process (`worker_prefetch_multiplier`, was 1),
+and the Helm chart's `worker.command` passes `--prefetch-multiplier=32`.
+With RabbitMQ 4 (as in the chart and Compose; RabbitMQ 3 was not
+affected), the worker's window didn't grow for polls it holds until they
+are due, so two tasks whose polls backed off (e.g., while their TES
+instance was down) stopped the polls of all other tasks, including new
+ones, for up to `polling.max_wait` seconds (see [Task
+tracking](operations.md#task-tracking), also for the limits of larger
+values). Deployments that set their own
+`worker.command` (or run the worker with another command) without
+`--prefetch-multiplier` get the new default from the worker; those that set
+a lower value size it to the number of tasks each worker process tracks at
+once, within the limits in [Task tracking](operations.md#task-tracking).
+
 **Tested TES implementations:** CI tested this release against Funnel
 0.12.3 (TES 1.1, by the label `tes.version` and from its service info),
 TESP-API 0.2.0 with Pulsar 0.14.16 (TES 1.0) and tesk-api 1.1.0 with the
