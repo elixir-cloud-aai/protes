@@ -164,6 +164,18 @@ Tasks finished before the upgrade keep proTES's times; the retention of
 finished tasks (`custom.retention`) is not affected, as it counts from their
 final state at the earliest.
 
+**Tasks that TES instances no longer have (behaviour change):** an
+unfinished task that its TES instance keeps answering it no longer has
+(`404 Not Found` or `410 Gone`) is now set to `SYSTEM_ERROR` after
+`custom.controllers.post_task.polling.max_gone_time` seconds (default 3600),
+with a system log, and no longer tracked; before, it was `UNKNOWN` after
+`polling.attempts` failed polls and polled every `polling.max_wait` seconds
+forever. The time counts from the first such answer after the upgrade
+(`tracking.gone_since`), so tasks already lost end about an hour after the
+upgraded workers poll them first. Raise `max_gone_time` if a TES instance
+may answer `404` for longer while it still has a task (e.g., during an
+outage of its database); see [Task tracking](operations.md#task-tracking).
+
 **Tested TES implementations:** CI tested this release against Funnel
 0.12.3 (TES 1.1, by the label `tes.version` and from its service info),
 TESP-API 0.2.0 with Pulsar 0.14.16 (TES 1.0) and tesk-api 1.1.0 with the
