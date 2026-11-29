@@ -849,8 +849,8 @@ right before they store its final state:
   with the run time would not be finite.
 - **Not recorded:** tasks that never reached a TES instance, tasks whose
   final state proTES set itself (e.g., `SYSTEM_ERROR` after
-  `max_cancel_time`, `max_gone_time` or `max_create_time`, or `CANCELED` when the TES
-  instance no longer has a canceled task), tasks that finished while
+  `max_cancel_time`, `max_gone_time` or `max_create_time`, or `CANCELED`
+  when the TES instance no longer has a canceled task), tasks that finished while
   accounting was off, and tasks whose record failed, also by any other
   error of the MongoDB client than a lost connection (e.g., a refused
   write or a timeout that MongoDB reported; logged as `Usage of the task

@@ -1701,6 +1701,85 @@ def test_backend_gone_system_log(
     assert stored == expected
 
 
+class AddsLog:
+    """Collection to which a task log is added after each read of a task.
+
+    Attributes:
+        collection: Database collection of the tasks.
+    """
+
+    def __init__(self, collection: Collection[dict[str, Any]]) -> None:
+        """Wrap the collection."""
+        self.collection = collection
+
+    def find_one(self, *args: Any, **kwargs: Any) -> Any:
+        """Read a task, then add a task log to it, as a backend's view would."""
+        document = self.collection.find_one(*args, **kwargs)
+        self.collection.update_one({}, {"$push": {"task.logs": {"logs": []}}})
+        return document
+
+    def update_one(self, *args: Any, **kwargs: Any) -> Any:
+        """Update a task."""
+        return self.collection.update_one(*args, **kwargs)
+
+
+def test_backend_gone_log_added_meanwhile(
+    tasks: Collection[dict[str, Any]], polling: Polling
+) -> None:
+    """A task log added meanwhile is neither overwritten nor written to.
+
+    The tracking goes on then, and the next poll ends it.
+    """
+    gone_expired(tasks, polling)
+    collection: Any = AddsLog(tasks)
+    assert not track_task_progress._gone_timed_out(
+        collection=collection, worker_id=ARGS["worker_id"]
+    )
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "QUEUED"
+    assert all(not log.get("system_logs") for log in document["task"]["logs"])
+    assert track_task_progress._gone_timed_out(
+        collection=tasks, worker_id=ARGS["worker_id"]
+    )
+
+
+def test_backend_gone_last_log_not_document(
+    tasks: Collection[dict[str, Any]], polling: Polling
+) -> None:
+    """A last task log that isn't a document gets no system log.
+
+    E.g., of a document edited by hand: the tracking ends all the same, and
+    no other task log is written to.
+    """
+    tasks.update_one({}, {"$set": {"task.logs": [{"system_logs": ["a"]}, None]}})
+    gone_expired(tasks, polling)
+    assert track_task_progress._gone_timed_out(
+        collection=tasks, worker_id=ARGS["worker_id"]
+    )
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "SYSTEM_ERROR"
+    assert document["task"]["logs"] == [{"system_logs": ["a"]}, None]
+
+
+def test_backend_gone_canceled_meanwhile(
+    tasks: Collection[dict[str, Any]], polling: Polling
+) -> None:
+    """A task canceled meanwhile is left to the cancel's rules.
+
+    I.e., `CANCELED` with the next poll answered `404`, not `SYSTEM_ERROR`.
+    """
+    tasks.update_one({}, {"$set": {"task.state": "CANCELING"}})
+    gone_expired(tasks, polling)
+    assert not track_task_progress._gone_timed_out(
+        collection=tasks, worker_id=ARGS["worker_id"]
+    )
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "CANCELING"
+
+
 def test_backend_gone_counts_from_first_answer(
     tasks: Collection[dict[str, Any]],
     answers: list[int | str],
@@ -1764,8 +1843,12 @@ def test_backend_gone_tracked_elsewhere(
     answers: list[int | str],
     scheduled: list[dict[str, Any]],
 ) -> None:
-    """A poll that no longer tracks the task stores no time of a `404`."""
+    """A poll that no longer tracks the task stores no time of a `404`.
+
+    I.e., the time is stored together with passing the tracking on.
+    """
     run(poll="p1")
+    assert gone_since(tasks) is not None
     tasks.update_one(
         {}, {"$set": {"tracking.poll": "other"}, "$unset": {"tracking.gone_since": ""}}
     )

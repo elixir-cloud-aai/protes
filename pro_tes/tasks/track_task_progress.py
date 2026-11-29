@@ -654,25 +654,29 @@ def _gone_timed_out(collection: Collection[dict[str, Any]], worker_id: str) -> b
         POLL_FIELD: TRACKING_ENDED,
         FINISHED_AT_FIELD: time.time(),
     }
+    # whole, as projections of their fields drop elements that aren't
+    # documents
     document = collection.find_one(
-        {"worker_id": worker_id}, projection={"task.logs.system_logs": True}
+        {"worker_id": worker_id}, projection={"task.logs": True}
     )
     logs = ((document or {}).get("task") or {}).get("logs")
+    query: dict[str, Any] = {
+        "worker_id": worker_id,
+        # not `CANCELING`, e.g., if canceled meanwhile (cf.
+        # :py:func:`_deleted_after_cancel`)
+        "task.state": {"$in": States.CANCELABLE + States.UNDEFINED},
+        POLL_FIELD: {"$ne": TRACKING_ENDED},
+        GONE_SINCE_FIELD: {"$lt": time.time() - max_gone_time},
+    }
     if isinstance(logs, list) and logs and isinstance(logs[-1], dict):
-        # replaced rather than appended to, as it may be `null`
+        # replaced rather than appended to, as it may be `null`; only if no
+        # task log was added meanwhile (then the next poll tries again)
+        query["task.logs"] = {"$size": len(logs)}
         fields[f"task.logs.{len(logs) - 1}.system_logs"] = [
             *(logs[-1].get("system_logs") or []),
             message,
         ]
-    result = collection.update_one(
-        {
-            "worker_id": worker_id,
-            "task.state": {"$in": States.UNFINISHED},
-            POLL_FIELD: {"$ne": TRACKING_ENDED},
-            GONE_SINCE_FIELD: {"$lt": time.time() - max_gone_time},
-        },
-        {"$set": fields},
-    )
+    result = collection.update_one(query, {"$set": fields})
     if not result.modified_count:
         return False
     logger.warning(

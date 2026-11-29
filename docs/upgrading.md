@@ -170,9 +170,12 @@ unfinished task that its TES instance keeps answering it no longer has
 `custom.controllers.post_task.polling.max_gone_time` seconds (default 3600),
 with a system log, and no longer tracked; before, it was `UNKNOWN` after
 `polling.attempts` failed polls and polled every `polling.max_wait` seconds
-forever. The time counts from the first such answer after the upgrade
-(`tracking.gone_since`), so tasks already lost end about an hour after the
-upgraded workers poll them first. Raise `max_gone_time` if a TES instance
+forever. The time counts from the first such answer after the upgrade, so
+tasks that TES instances lost before end `max_gone_time` seconds after the
+upgraded workers first poll them; nothing needs to be done for them. During
+a rolling upgrade, workers of the earlier version don't reset the time when
+the TES instance answers again, so finish the upgrade within
+`max_gone_time`. Raise `max_gone_time` if a TES instance
 may answer `404` for longer while it still has a task (e.g., during an
 outage of its database); see [Task tracking](operations.md#task-tracking).
 
