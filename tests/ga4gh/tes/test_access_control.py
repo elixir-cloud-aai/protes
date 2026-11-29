@@ -21,6 +21,7 @@ from tests.conftest import (
     ISSUER,
     OTHER_USER,
     OUTSIDER,
+    PERMISSIONS_API_OVERLAY,
     USER,
     make_headers,
     reset_gateway,
@@ -185,39 +186,34 @@ def test_owner_without_role(
     assert response.status_code == 403
 
 
-def test_admin_grants_owner(client: FlaskClient, task_id: str) -> None:
-    """Admins can make users owners via the permissions API, and revoke it.
+def test_operator_grants_owner(
+    client: FlaskClient, task_id: str, mongo_client: MongoClient[dict[str, Any]]
+) -> None:
+    """Operators make users owners in the database, as the docs describe.
 
-    As described in the docs for tasks without owner.
+    For tasks without owner; the permissions API is off (cf.
+    `docs/operations.md`).
     """
-    headers = make_headers(ADMIN)
-    ids = []
-    for resource in (
-        f"{BASE_PATH}/tasks/{task_id}",
-        f"{BASE_PATH}/tasks/{task_id}:cancel",
-    ):
-        response = client.post(
-            PERMISSIONS,
-            json={
-                "policy_type": "g2",
-                "rule": {
-                    "v0": f"user:{subject(OTHER_USER)}",
-                    "v1": "owner",
-                    "v2": resource,
-                },
-            },
-            headers=headers,
-        )
-        assert response.status_code == 200
-        ids.append(response.get_json())
+    rules = mongo_client[DB]["policy_rules"]
+    rules.insert_many(
+        [
+            {
+                "ptype": "g2",
+                "v0": f"user:{subject(OTHER_USER)}",
+                "v1": "owner",
+                "v2": resource,
+            }
+            for resource in (
+                f"{BASE_PATH}/tasks/{task_id}",
+                f"{BASE_PATH}/tasks/{task_id}:cancel",
+            )
+        ]
+    )
+    mark_rules_changed(client)
     assert list_ids(client, OTHER_USER) == [task_id]
     for method, path in task_item_operations(task_id):
         response = client.open(path, method=method, headers=make_headers(OTHER_USER))
         assert response.status_code == 200, (method, path)
-    for rule_id in ids:
-        response = client.delete(f"{PERMISSIONS}/{rule_id}", headers=headers)
-        assert response.status_code == 200
-    assert list_ids(client, OTHER_USER) == []
 
 
 @pytest.mark.usefixtures("backend")
@@ -493,6 +489,28 @@ def test_clients(
     assert response.status_code == status
 
 
+@pytest.mark.parametrize(
+    "rule", ["admins-list-add-permissions", "admins-manage-permissions"]
+)
+def test_removed_rules_null(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, app_env: None, rule: str
+) -> None:
+    """Overlays that remove the rules of the permissions API stop the start.
+
+    The rules are no longer in the base config, and FOCA refuses to remove
+    unknown rules (see the upgrade notes).
+    """
+    overlay = tmp_path / "policies.yaml"
+    overlay.write_text(
+        yaml.safe_dump({"security": {"access_control": {"policies": {rule: None}}}}),
+        encoding="utf-8",
+    )
+    set_overlays(monkeypatch, overlay)
+    reset_gateway()
+    with pytest.raises(ValueError, match=rule):
+        init_app()
+
+
 def test_named_policies(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -658,16 +676,121 @@ def test_public(anonymous_client: FlaskClient) -> None:
 PERMISSIONS = "/admin/access-control/permissions"
 
 
+@pytest.fixture
+def api_client(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    app_env: None,
+    backend: type[FakeBackend],
+) -> FlaskClient:
+    """Test client of an app with the permissions API on, sending `USER`'s token."""
+    overlay = tmp_path / "permissions-api.yaml"
+    overlay.write_text(yaml.safe_dump(PERMISSIONS_API_OVERLAY), encoding="utf-8")
+    set_overlays(monkeypatch, overlay)
+    reset_gateway()
+    client = init_app().app.test_client()
+    client.environ_base["HTTP_AUTHORIZATION"] = make_headers()["Authorization"]
+    return client
+
+
+@pytest.mark.parametrize("user", [USER, OUTSIDER, ADMIN, None])
+@pytest.mark.parametrize(
+    "method, path",
+    [
+        ("GET", PERMISSIONS),
+        ("POST", PERMISSIONS),
+        ("GET", f"{PERMISSIONS}/some-id"),
+        ("PUT", f"{PERMISSIONS}/some-id"),
+        ("DELETE", f"{PERMISSIONS}/some-id"),
+    ],
+)
+def test_permissions_api_off(
+    anonymous_client: FlaskClient, user: str | None, method: str, path: str
+) -> None:
+    """The permissions API is off by default (`404`), also for admins."""
+    headers = make_headers(user) if user else {}
+    response = anonymous_client.open(path, method=method, headers=headers)
+    assert response.status_code == 404
+
+
+def test_admin_cant_take_tasks(client: FlaskClient, task_id: str) -> None:
+    """Admins can't make themselves owners of the tasks of others.
+
+    The permissions API is off, so they can't add owner roles (`g2` rules),
+    and can't list, read or cancel the task.
+    """
+    headers = make_headers(ADMIN_USER)
+    for resource in (
+        f"{BASE_PATH}/tasks/{task_id}",
+        f"{BASE_PATH}/tasks/{task_id}:cancel",
+    ):
+        response = client.post(
+            PERMISSIONS,
+            json={
+                "policy_type": "g2",
+                "rule": {
+                    "v0": f"user:{subject(ADMIN_USER)}",
+                    "v1": "owner",
+                    "v2": resource,
+                },
+            },
+            headers=headers,
+        )
+        assert response.status_code == 404
+    assert task_id not in list_ids(client, ADMIN_USER)
+    for method, path in task_item_operations(task_id):
+        response = client.open(path, method=method, headers=headers)
+        assert response.status_code == 403, (method, path)
+
+
 @pytest.mark.parametrize("user, status", [(USER, 403), (OUTSIDER, 403), (ADMIN, 200)])
-def test_permissions_api(client: FlaskClient, user: str, status: int) -> None:
-    """Only admins may use FOCA's permissions API."""
-    response = client.get(PERMISSIONS, headers=make_headers(user))
+def test_permissions_api(api_client: FlaskClient, user: str, status: int) -> None:
+    """With the API on, only admins may use it."""
+    response = api_client.get(PERMISSIONS, headers=make_headers(user))
     assert response.status_code == status
 
 
-def test_permissions_api_unauthorized(anonymous_client: FlaskClient) -> None:
-    """The permissions API requires an access token."""
-    assert anonymous_client.get(PERMISSIONS).status_code == 401
+def test_permissions_api_unauthorized(api_client: FlaskClient) -> None:
+    """With the API on, it requires an access token."""
+    del api_client.environ_base["HTTP_AUTHORIZATION"]
+    assert api_client.get(PERMISSIONS).status_code == 401
+
+
+def test_admin_grants_owner(api_client: FlaskClient) -> None:
+    """With the API on, admins can make users owners, and revoke it.
+
+    This is why it is off by default: admins could make themselves owners
+    of the tasks of others.
+    """
+    # created by `USER`, whose token the client sends by default
+    response = api_client.post(f"{BASE_PATH}/tasks", json=TASK)
+    assert response.status_code == 200
+    task_id = response.get_json()["id"]
+    headers = make_headers(ADMIN)
+    ids = []
+    for resource in (
+        f"{BASE_PATH}/tasks/{task_id}",
+        f"{BASE_PATH}/tasks/{task_id}:cancel",
+    ):
+        response = api_client.post(
+            PERMISSIONS,
+            json={
+                "policy_type": "g2",
+                "rule": {
+                    "v0": f"user:{subject(OTHER_USER)}",
+                    "v1": "owner",
+                    "v2": resource,
+                },
+            },
+            headers=headers,
+        )
+        assert response.status_code == 200
+        ids.append(response.get_json())
+    assert list_ids(api_client, OTHER_USER) == [task_id]
+    for rule_id in ids:
+        response = api_client.delete(f"{PERMISSIONS}/{rule_id}", headers=headers)
+        assert response.status_code == 200
+    assert list_ids(api_client, OTHER_USER) == []
 
 
 def test_head(client: FlaskClient, task_id: str) -> None:
@@ -676,13 +799,13 @@ def test_head(client: FlaskClient, task_id: str) -> None:
     assert client.head(f"{BASE_PATH}/tasks/{task_id}").status_code == 200
 
 
-def test_permissions_api_keeps_configured_rules(client: FlaskClient) -> None:
-    """Admins can't delete the configured rules, and keep access."""
+def test_permissions_api_keeps_configured_rules(api_client: FlaskClient) -> None:
+    """With the API on, admins can't delete the configured rules."""
     headers = make_headers(ADMIN)
-    rules = client.get(PERMISSIONS, headers=headers).get_json()["results"]
+    rules = api_client.get(PERMISSIONS, headers=headers).get_json()["results"]
     assert rules
     for rule in rules:
-        response = client.delete(f"{PERMISSIONS}/{rule['id']}", headers=headers)
+        response = api_client.delete(f"{PERMISSIONS}/{rule['id']}", headers=headers)
         assert response.status_code == 409
-    assert client.get(PERMISSIONS, headers=headers).status_code == 200
-    assert client.get(f"{BASE_PATH}/tasks").status_code == 200
+    assert api_client.get(PERMISSIONS, headers=headers).status_code == 200
+    assert api_client.get(f"{BASE_PATH}/tasks").status_code == 200

@@ -423,7 +423,6 @@ def test_user_named_as_client(
 @pytest.mark.parametrize(
     "method, path",
     [
-        ("GET", "/admin/access-control/permissions"),
         ("GET", f"{BASE_PATH}/usage"),
         ("GET", f"{BASE_PATH}/usage/reports"),
     ],

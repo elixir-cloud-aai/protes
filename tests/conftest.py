@@ -479,6 +479,30 @@ def app_env(
     set_overlays(monkeypatch)
 
 
+# The overlay of `docs/access-control.md` that turns the permissions API on
+PERMISSIONS_API_OVERLAY: dict[str, Any] = {
+    "security": {
+        "access_control": {
+            "api_enabled": True,
+            "policies": {
+                "admins-list-add-permissions": [
+                    "p",
+                    "admin",
+                    "/admin/access-control/permissions",
+                    "(GET)|(POST)",
+                ],
+                "admins-manage-permissions": [
+                    "p",
+                    "admin",
+                    "/admin/access-control/permissions/:id",
+                    "(GET)|(PUT)|(DELETE)",
+                ],
+            },
+        }
+    }
+}
+
+
 def set_overlays(monkeypatch: pytest.MonkeyPatch, *overlays: Path) -> None:
     """Create apps from `config.yaml`, the test overlay and other overlays.
 

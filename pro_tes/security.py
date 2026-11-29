@@ -100,6 +100,24 @@ def check_user_groups() -> None:
         )
 
 
+def check_permissions_api() -> None:
+    """Warn if FOCA's permissions API is on.
+
+    It is off in the base config (`security.access_control.api_enabled`):
+    it accepts any rule of the model, also owner roles on the tasks of
+    others (`g2` rules) and rules for the paths of tasks, so whoever may use
+    it could read and cancel any task, with its inputs, outputs and logs.
+    Must be called in an app context.
+    """
+    access_control = get_config().security.access_control
+    if access_control.api_enabled:
+        logger.warning(
+            "The permissions API is on (`security.access_control.api_enabled`):"
+            " whoever may use it can make themselves owners of the tasks of"
+            " others and read and cancel them; turn it off unless you need it"
+        )
+
+
 def _missing_env(*names: str) -> list[str]:
     """Get the environment variables that are not set (or empty).
 
