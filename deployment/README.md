@@ -479,8 +479,10 @@ into the values (see the library chart's documentation, linked above, for
 examples).
 
 All of them route all paths (`/`) to the app, including FOCA's permissions
-API (`/admin/access-control/`) if a config overlay turns it on (it is off
-by default; see [Permissions
+API (`/admin/access-control/`) if the config turns it on (it is off by
+default; with this chart, `config.security.access_control.api_enabled:
+true`, plus the rules that let admins use it under
+`config.security.access_control.policies`, see [Permissions
 API](https://protes.readthedocs.io/en/latest/access-control/#permissions-api)).
 To keep that API off the internet then, block `/admin/` in the proxy in
 front of the cluster, or disable the chart's Ingress (and, on OpenShift,
