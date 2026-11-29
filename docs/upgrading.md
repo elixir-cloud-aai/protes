@@ -164,6 +164,19 @@ Tasks finished before the upgrade keep proTES's times; the retention of
 finished tasks (`custom.retention`) is not affected, as it counts from their
 final state at the earliest.
 
+**Worker prefetch (no action needed for most setups):** the Celery worker
+now reserves 32 messages per process (`worker_prefetch_multiplier`, was 1),
+and the Helm chart's `worker.command` passes `--prefetch-multiplier=32`.
+With RabbitMQ 4, the worker's window didn't grow for polls it holds until
+they are due, so two tasks whose polls backed off (e.g., while their TES
+instance was down) stopped the polls of all other tasks, including new
+ones, for up to `polling.max_wait` seconds (see [Task
+tracking](operations.md#task-tracking)). Deployments that set their own
+`worker.command` (or run the worker with another command) without
+`--prefetch-multiplier` get the new default from the worker; those that set
+a lower value raise it above the number of tasks each worker process
+tracks at once.
+
 **Tested TES implementations:** CI tested this release against Funnel
 0.12.3 (TES 1.1, by the label `tes.version` and from its service info),
 TESP-API 0.2.0 with Pulsar 0.14.16 (TES 1.0) and tesk-api 1.1.0 with the

@@ -64,6 +64,25 @@ number of workers for more unfinished tasks, and watch the queue length in
 Flower or RabbitMQ: if polls wait in the queue, tasks are polled less often
 than configured, but are still tracked.
 
+Each poll schedules the next one with a delay (`wait`, or up to `max_wait`
+seconds while polls back off), and the worker holds the message of a
+scheduled poll, unacknowledged, until it is due. A worker reserves at most
+concurrency x prefetch multiplier messages (`--concurrency`,
+`--prefetch-multiplier`; the multiplier is 32 by default, as in the Helm
+chart's `worker.command`, i.e., a window of 64 messages with the chart's 2
+processes). With RabbitMQ 4, Celery can't widen this window for held polls
+(it uses per-consumer prefetch limits, and a changed limit applies only to
+later consumers). Once held polls fill it, further polls, also the first
+polls of new tasks, wait in the queue until a held poll is due: e.g., with
+a multiplier of 1, two tasks whose TES instance is down (polls backed off
+to 600 seconds) delay the tracking of all other tasks by up to 10 minutes.
+Keep the multiplier above the number of tasks each worker process tracks at
+once (unfinished tasks divided by the processes of all workers); a larger
+window spreads polls less evenly over several workers, but doesn't make a
+worker poll more at once. Held polls are acknowledged when they run, before
+RabbitMQ's acknowledgement timeout (see `polling` in
+[Configuration](configuration.md)).
+
 Polls are acknowledged after they ran (`acks_late`), so the broker delivers
 the poll of a worker that is lost (e.g., killed after its grace period)
 again, and polls that are scheduled but not yet due go back to the broker

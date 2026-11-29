@@ -493,14 +493,22 @@ worker:
   enabled: true
   # Command of the worker's container: each process runs one poll at a
   # time, and the polls of all unfinished tasks take turns (raise
-  # `--concurrency`, with `resources`, or `replicas` if polls wait in the
-  # queue); `--task-events` sends the events that Flower shows
+  # `--concurrency`, with `resources`, or `replicas` if polls of due tasks
+  # wait in the queue). The worker holds the messages of scheduled polls
+  # until they are due and reserves at most `--concurrency` x
+  # `--prefetch-multiplier` messages (64; with RabbitMQ 4 the window doesn't
+  # grow for held polls): if more tasks are tracked at once than that,
+  # polls that are due wait in the queue behind held ones, for up to
+  # `polling.max_wait` seconds if those back off; raise
+  # `--prefetch-multiplier` above the number of unfinished tasks per worker
+  # process. `--task-events` sends the events that Flower shows
   command:
   - celery
   - --app
   - pro_tes.celery_worker
   - worker
   - --concurrency=2
+  - --prefetch-multiplier=32
   - --task-events
   - --loglevel=INFO
   replicas: 1

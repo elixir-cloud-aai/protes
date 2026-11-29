@@ -2169,15 +2169,16 @@ def test_tracking_resumed_periodically(
 
 
 def test_messages_acknowledged_late() -> None:
-    """Polls are acknowledged after they ran, one message per process.
+    """Polls are acknowledged after they ran.
 
     So that the broker delivers them again if the worker is lost; retries
-    (while MongoDB is unavailable) are not limited.
+    (while MongoDB is unavailable) are not limited. Each process reserves
+    enough messages for polls held until they are due (cf. issue #543).
     """
     assert TRACK.acks_late
     assert TRACK.reject_on_worker_lost
     assert TRACK.max_retries is None
-    assert celery.conf.worker_prefetch_multiplier == 1
+    assert celery.conf.worker_prefetch_multiplier == 32
 
 
 def test_logs_missing(
