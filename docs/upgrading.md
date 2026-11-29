@@ -13,10 +13,95 @@ images tagged by date, on FOCA 0.12 ([From versions before
 
 ## To version 0.8.0
 
-**No action needed:** this release adds API keys for TES instances (`auth:
-api_key`), opt-in; configurations, values and stored data of 0.7.0 work
-unchanged. To reach a TES instance that accepts API keys but no tokens of
-proTES (e.g., Poiesis), see [API keys of TES
+**Permissions API off (behaviour change, rules removed):** FOCA's
+permissions API (`/admin/access-control/permissions`) is now off
+(`security.access_control.api_enabled: false`), and the rules
+`admins-list-add-permissions` and `admins-manage-permissions` are removed
+from the base config: the API accepts any rule, so admins could make
+themselves owners of the tasks of others and read and cancel them. Its
+paths now get `404 Not Found`. Admins keep usage, usage reports and the
+provenance of tasks (see [Permissions
+API](access-control.md#permissions-api)). Change rules in the config
+instead. Overlays that remove the two rules (`null`) stop the start:
+drop those entries; to keep the API, turn it on with the overlay
+in [Permissions API](access-control.md#permissions-api) (proTES then warns
+on startup). Scripts that used the API to give tasks without owner to users
+add the owner roles in the database instead (see
+[Operations](operations.md#task-owners)).
+
+Rules added through the API earlier stay in the database (collection
+`policy_rules`) and in effect. Check them in the database once no instance
+of an earlier version runs anymore (those still serve the API, also during
+a rolling upgrade), e.g., with `mongosh` after `use taskStore` (or the
+database in `MONGO_DBNAME` if set).
+
+First, owner roles (`g2` rules) whose subject isn't the owner of the task:
+`user:` and the `user_id` of its document, or `client:<client ID>` for
+[service clients](access-control.md#service-clients). Replace `user:` if
+your config sets `security.access_control.subject_prefix`. Owner roles of
+deleted tasks are listed, too (see [Operations](operations.md#task-owners)),
+and those of users whose bare subject starts with `client:` (stored by
+versions before 0.7.0, see [Operations](operations.md#task-owners)): check
+the listed rules before deleting them.
+
+```js
+db.policy_rules.find({ ptype: "g2", v1: "owner" }).forEach((rule) => {
+  const id = rule.v2.replace(/:cancel$/, "").split("/").pop();
+  const task = db.tasks.findOne({ "task.id": id }, { user_id: 1 });
+  const owner = task?.user_id?.startsWith("client:")
+    ? task.user_id
+    : `user:${task?.user_id}`;
+  if (rule.v0 !== owner) printjson(rule);
+});
+```
+
+Then, all other rules that don't come from the config, e.g., `p` rules
+for task paths (`/ga4gh/tes/v1/tasks/...`), `g` rules that give roles to
+users, or `g2` rules with other roles than `owner`:
+
+```js
+db.policy_rules.find({
+  ptype: { $exists: true },
+  configured: { $ne: true },
+  $nor: [{ ptype: "g2", v1: "owner" }],
+})
+```
+
+Delete those you don't want by their `_id` (`db.policy_rules.deleteMany({
+_id: { $in: [...] } })`; rules added in the database directly may have no
+`id`), then restart all instances of proTES.
+
+**Listing tasks without the role `user` (behaviour change, rules
+renamed):** `GET /tasks` is now allowed for every authenticated caller, also
+without a role (it shows only the caller's own tasks, so nothing of others
+becomes visible). The rule
+`users-create-list-tasks` is split into `users-create-tasks` (`POST /tasks`,
+role `user`) and `authenticated-list-tasks` (`GET /tasks`, any authenticated
+caller), so that owners who lost the role `user` (e.g., whose group
+membership was revoked) still list their tasks, as they could already read
+and cancel them; the list still shows only the caller's own tasks. If a
+config overlay of yours names `users-create-list-tasks`, proTES refuses to
+start (before it stores any rule, so running instances keep theirs): a
+rule under the old name would be added next to the new ones, not change
+them, so the overlay that earlier versions documented to stop task
+creation (`users-create-list-tasks` with `(GET)|(HEAD)` only) would let
+users create tasks again. An overlay that removes it
+(`users-create-list-tasks: null`) stops the start too, with FOCA's error
+naming the unknown rule. Rename it; to stop task creation, set
+`users-create-tasks: null`. To keep listing for the role `user` only, set
+`authenticated-list-tasks: null` and add a rule of your own, e.g.,
+`users-list-tasks: [p, user, /ga4gh/tes/v1/tasks, (GET)|(HEAD)]`. Every
+token that your identity providers issue for proTES now reaches the task
+listing, which costs more than a refusal (see
+[Task ownership](access-control.md#task-ownership)): with a broad identity
+provider, limit request rates at the ingress, or list for the role `user`
+only as above.
+
+**API keys for TES instances (optional):** this release adds API keys for
+TES instances (`auth: api_key`), opt-in; apart from the permissions API and
+the task listing above, configurations, values and stored data of 0.7.0
+work unchanged. To reach a TES instance that accepts API keys but no tokens
+of proTES (e.g., Poiesis), see [API keys of TES
 instances](access-control.md#api-keys-of-tes-instances), and with the Helm
 chart its README (`tes.backends`, Secrets).
 
@@ -1035,10 +1120,12 @@ Remove the keys that had no effect from config overlays: all of
 
 API specifications (`api.specs`) and access control rules
 (`security.access_control.policies`) of the base config are named entries
-(the spec `tes`; rules `users-create-list-tasks`,
+(the spec `tes`; rules `users-create-list-tasks` (split in 0.8.0, see
+[To version 0.8.0](#to-version-080)),
 `owners-get-cancel-tasks`, `owners-get-provenance`, `admins-get-provenance`,
 `users-list-plugins`, `users-get-plugins`, `admins-list-add-permissions`
-and `admins-manage-permissions`), which overlays change by name (see
+and `admins-manage-permissions`; the last two removed in 0.8.0, see
+[To version 0.8.0](#to-version-080)), which overlays change by name (see
 [Roles](access-control.md#roles)); overlays that give lists still replace
 them. The configured rules replace the stored ones atomically on startup,
 and stored configured rules are removed if an overlay sets no rules. During

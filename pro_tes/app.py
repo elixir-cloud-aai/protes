@@ -7,7 +7,13 @@ from connexion import FlaskApp
 from foca import Foca, get_collection, get_config
 
 from pro_tes.gateway import GATEWAY, add_plugin_listing
-from pro_tes.security import check_backends, check_task_ownership, check_user_groups
+from pro_tes.security import (
+    check_backends,
+    check_permissions_api,
+    check_renamed_rules,
+    check_task_ownership,
+    check_user_groups,
+)
 from pro_tes.service_clients import check_service_audience, check_service_clients
 from pro_tes.utils.db import (
     TASK_COLLECTION,
@@ -27,11 +33,12 @@ def init_app() -> FlaskApp:
     that may create and own tasks with their own tokens, if any, and the
     audiences of their tokens before each request (cf.
     :py:func:`pro_tes.service_clients.check_service_audience`), logs the
-    groups of the role `user` and checks the credentials of the TES
-    backends, removes credentials of callers from tasks stored by earlier
-    versions, and drops the index of earlier versions on the tasks. FOCA
-    validates the config, e.g., that groups are only mapped with a group
-    claim, refuses to start without admins
+    groups of the role `user`, warns if the permissions API is on (cf.
+    :py:func:`pro_tes.security.check_permissions_api`), checks the
+    credentials of the TES backends, removes credentials of callers from
+    tasks stored by earlier versions, and drops the index of earlier
+    versions on the tasks. FOCA validates the config, e.g., that groups are
+    only mapped with a group claim, refuses to start without admins
     (`security.access_control.require_admin`), and warns of placeholders in
     the service info. FOCA loads the plugins of the config (`plugins`) and
     checks the backend list once, so that problems stop the app on startup.
@@ -62,6 +69,8 @@ def init_app() -> FlaskApp:
         custom_config_model="pro_tes.config_models.CustomConfig",
         gateway=GATEWAY,
     )
+    # Before the app is created, which stores the rules for all instances
+    check_renamed_rules(foca.conf)
     add_plugin_listing(foca.conf)
     try:
         app = foca.create_app()
@@ -74,6 +83,7 @@ def init_app() -> FlaskApp:
         if get_config().security.auth.service_clients:
             app.app.before_request(check_service_audience)
         check_user_groups()
+        check_permissions_api()
         check_backends()
         collection = get_collection(TASK_DB, TASK_COLLECTION)
         remove_stored_credentials(collection=collection)

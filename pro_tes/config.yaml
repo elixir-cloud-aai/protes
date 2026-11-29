@@ -59,12 +59,13 @@ security:
     # with their issuer (`service_clients`) and map them to the role `user`
     # (`access_control.client_mapping`; see `docs/access-control.md`)
     issuers: []
-  # Access control: users (the role `user`) may create tasks, and list their
-  # own; the user creating a task becomes its owner, and only owners may read
-  # and cancel a task. Admins (the role `admin`) may only use the permissions
-  # API, read the provenance of tasks and the usage per user, not the tasks of
-  # others. Roles are given to groups of the identity provider (values of the
-  # claim `claim_groups`) by `group_mapping`, e.g.:
+  # Access control: users (the role `user`) may create tasks; every
+  # authenticated caller may list their own; the user creating a task becomes
+  # its owner, and only owners may read and cancel a task, also after losing
+  # the role `user`. Admins (the role `admin`) may only read the provenance
+  # of tasks and the usage per user, not the tasks of others. Roles are given
+  # to groups of the identity provider (values of the claim `claim_groups`)
+  # by `group_mapping`, e.g.:
   # claim_groups: groups
   # group_mapping:
   #   compute-users: user
@@ -78,15 +79,21 @@ security:
     collection_name: policy_rules
     # Owners only, tasks are not shared
     resource_roles: [owner]
+    # No permissions API: it accepts any rule, also owner roles on the tasks
+    # of others (`g2` rules), so admins could read and cancel any task. Rules
+    # come from the config only; proTES warns if an overlay turns it on
+    api_enabled: False
     # The app refuses to start unless a group is mapped to the role `admin`
     # (`group_mapping`); set to false to run without admins (FOCA's check)
     require_admin: True
-    # Managed on startup (removed rules are deleted); cannot be changed via
-    # the permissions API. Named, so that overlays can change, add or remove
-    # single rules by name (`null` removes a rule)
+    # Managed on startup (removed rules are deleted). Named, so that overlays
+    # can change, add or remove single rules by name (`null` removes a rule)
     policies:
-      # `GET` lists the tasks of the user only
-      users-create-list-tasks: [p, user, /ga4gh/tes/v1/tasks, (GET)|(HEAD)|(POST)]
+      # Only users create tasks
+      users-create-tasks: [p, user, /ga4gh/tes/v1/tasks, (POST)]
+      # Every authenticated caller lists their own tasks only (the list is
+      # filtered by owner), also after losing the role `user`
+      authenticated-list-tasks: [p, "*", /ga4gh/tes/v1/tasks, (GET)|(HEAD)]
       # `POST` is cancellation (`/tasks/{id}:cancel`)
       owners-get-cancel-tasks: [p, owner, "/ga4gh/tes/v1/tasks/:id", (GET)|(HEAD)|(POST)]
       # the provenance of a task, also for admins (no inputs or logs)
@@ -99,8 +106,6 @@ security:
       # what users may choose per task (FOCA's plugin listing)
       users-list-plugins: [p, user, /ga4gh/tes/v1/plugins, (GET)|(HEAD)]
       users-get-plugins: [p, user, "/ga4gh/tes/v1/plugins/:id", (GET)|(HEAD)]
-      admins-list-add-permissions: [p, admin, /admin/access-control/permissions, (GET)|(POST)]
-      admins-manage-permissions: [p, admin, "/admin/access-control/permissions/:id", (GET)|(PUT)|(DELETE)]
 
 # Database configuration
 # Cf. https://foca.readthedocs.io/en/latest/configuration/db/
