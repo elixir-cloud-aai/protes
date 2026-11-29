@@ -50,6 +50,7 @@ from pro_tes.ga4gh.tes.versions import (
     has_wildcards,
     incompatibilities,
 )
+from pro_tes.identity import strip_identity_tags
 from pro_tes.utils.misc import has_credentials, strip_auth
 
 TASKS_PATH = f"{DEFAULT_API_PATH}/tasks"
@@ -333,7 +334,9 @@ def relayed_task(
         The task in the TES version of the backend (cf.
         :py:mod:`pro_tes.ga4gh.tes.versions`), without the fields that TES
         servers set, without tags under the prefix (cf.
-        :py:func:`foca.plugins.tags.strip_for_forwarding`) and without
+        :py:func:`foca.plugins.tags.strip_for_forwarding`) or under that of
+        the identity of submitters (cf.
+        :py:func:`pro_tes.identity.strip_identity_tags`), and without
         credentials in the URLs of inputs and outputs (also those that
         plugins of the `forward` phase added).
 
@@ -355,7 +358,7 @@ def relayed_task(
         payload = downgrade_task(payload, version)
     task = tes_task(payload)
     if isinstance(task.tags, Mapping):
-        task.tags = strip_for_forwarding(task.tags, prefix)
+        task.tags = strip_identity_tags(strip_for_forwarding(task.tags, prefix))
     return task
 
 

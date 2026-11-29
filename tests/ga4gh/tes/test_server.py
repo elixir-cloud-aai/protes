@@ -259,11 +259,11 @@ def test_create_task_unknown_backend(
     """
     client_for = task_runs.client_for
 
-    def unknown_first(candidate: Any) -> Any:
+    def unknown_first(candidate: Any, **kwargs: Any) -> Any:
         """Fail for the first backend, as if it was not configured."""
         if candidate.url == BACKENDS[0]:
             raise BackendNotConfigured(candidate.url)
-        return client_for(candidate)
+        return client_for(candidate, **kwargs)
 
     monkeypatch.setattr(task_runs, "client_for", unknown_first)
     assert client.post(f"{BASE_PATH}/tasks", json=TASK).status_code == 200

@@ -128,6 +128,32 @@ agree; after that, the final state of the last poll, without logs, as before
 fields, `tracking.disagreements` and `tracking.disagreed_poll`; tasks
 finished before stay as they are.
 
+**User identity at TES instances (opt-in):** TES instances can get the
+identity of the submitter of each task as tags (`submitter.iss`,
+`submitter.sub`, `submitter.sub_source`, `submitter.client_id`), for
+accounting and audit: set `identity_tags: true` on their entries of
+`custom.tes.backends`, or on a registry for all TES instances it lists
+(Helm chart: `identityTags` in `tes.backends`). The subject of a user is
+personal data: before switching it on, check that you may disclose it to
+those TES instances, and update your privacy notice (see [User identity at
+TES instances](access-control.md#user-identity-at-tes-instances)).
+
+**Service clients acting for users (opt-in):** service clients with
+`on_behalf_of: true` (in `security.auth.service_clients`, refused at
+startup until now) may name the user that a task is for in the header of
+`custom.controllers.post_task.on_behalf_of_header`. The user is recorded
+with the task (`acting_for`) and passed on as `submitter.sub`; the client
+stays the owner (see [Acting for users](access-control.md#acting-for-users)).
+proTES refuses to start if a client may act for users without the header,
+or the header is set without such a client. FOCA's
+`security.auth.on_behalf_of_header` is still refused.
+
+**Behaviour change:** tags of clients under `submitter.` are no longer
+relayed to TES instances (they are still stored with the task and served
+to its owner), so that nobody can pass another identity off as the one
+proTES sends. If your clients use tags with that prefix for something else,
+rename them.
+
 **Task times of the TES instance:** once proTES has stored the logs of a
 finished task, `start_time` and `end_time` of each task log are now those
 that the TES instance reports, in UTC, no longer when proTES received and

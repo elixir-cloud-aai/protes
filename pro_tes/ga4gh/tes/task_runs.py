@@ -49,6 +49,7 @@ from pro_tes.exceptions import (
 )
 from pro_tes.ga4gh.tes.backends import (
     TesClient,
+    backend_entry,
     backend_version,
     backend_versions,
     client_for,
@@ -79,6 +80,7 @@ from pro_tes.gateway import (
     relayed_task,
     validate_task,
 )
+from pro_tes.identity import get_acting_for, identity_tags, sends_identity
 from pro_tes.limits import check_task_limits
 from pro_tes.tasks.track_task_progress import (
     CANCELED_AT_FIELD,
@@ -323,8 +325,10 @@ class TaskRuns:
         """Start task.
 
         The user of the request becomes the owner of the task (cf.
-        :py:mod:`pro_tes.ga4gh.tes.ownership`). The task is checked, then
-        the plugin pipeline of the request runs (cf.
+        :py:mod:`pro_tes.ga4gh.tes.ownership`); a user that a service client
+        names (cf. :py:func:`pro_tes.identity.get_acting_for`) is stored
+        with the task (`acting_for`), but doesn't own it. The task is
+        checked, then the plugin pipeline of the request runs (cf.
         :py:mod:`pro_tes.gateway`): its `request` phase may change the task,
         and its `route` phase chooses the TES backends, in order, from those
         of `custom.tes.backends` that can run the task unchanged (cf.
@@ -336,10 +340,11 @@ class TaskRuns:
         the `forward` phase of each attempt, until one accepts the task. It
         is relayed to the next one only if a backend certainly did not
         accept it, never if it may have (cf.
-        :py:class:`pro_tes.ga4gh.tes.backends.TesClient`). Tasks that no
-        backend accepts are not kept: they are deleted, with the owner's
-        roles on them. Tasks that a backend may have accepted are kept (as
-        `SYSTEM_ERROR`).
+        :py:class:`pro_tes.ga4gh.tes.backends.TesClient`). Backends that get
+        the identity of submitters get it in the tags of the task (cf.
+        :py:mod:`pro_tes.identity`). Tasks that no backend accepts are not
+        kept: they are deleted, with the owner's roles on them. Tasks that a
+        backend may have accepted are kept (as `SYSTEM_ERROR`).
 
         The provenance of the pipeline run (cf.
         :py:class:`foca.plugins.ProvenanceStore`) is stored with the task
@@ -378,7 +383,8 @@ class TaskRuns:
                 stored with the state `SYSTEM_ERROR`, and with the TES
                 instance, without remote identifier.
             pro_tes.exceptions.BadRequest: The request has no JSON body,
-                or the task is invalid.
+                the task is invalid, or the user named by a service client
+                is too long.
             pro_tes.exceptions.InlineContentTooLarge: The inline contents of
                 the inputs of the task exceed the limit, also after a plugin
                 changed the task.
@@ -386,6 +392,10 @@ class TaskRuns:
                 not be identified.
             pro_tes.limits.TaskLimitReached: The user has as many tasks as
                 a limit of `custom.controllers.post_task.limits` allows.
+            foca.errors.Forbidden: The caller names a user, but is not a
+                service client allowed to act for users.
+            foca.errors.RequestValidationProblem: The user named by a
+                service client is invalid.
         """
         # create task document
         start_time = utc_now()
@@ -393,6 +403,12 @@ class TaskRuns:
         if task is None:
             raise BadRequest("Request body is missing")
         owner = get_owner()
+        # the user that a service client acts for, if it names one (and may);
+        # recorded and passed on, but not the owner
+        acting_for = get_acting_for()
+        identity = identity_tags(principal, acting_for)
+        if acting_for is not None:
+            db_document.acting_for = acting_for.user
         payload_original: dict[str, Any] = deepcopy(task)
         # credentials in URLs are neither stored nor forwarded; removed before
         # the plugins, so that they don't get them either
@@ -433,6 +449,7 @@ class TaskRuns:
                 start_time=start_time,
                 owner=owner,
                 collection=collection,
+                identity=identity,
             )
         except GatewayError as exc:
             # e.g., tasks rejected by plugins or accepted by no backend,
@@ -457,6 +474,7 @@ class TaskRuns:
         start_time: str,
         owner: str,
         collection: str,
+        identity: dict[str, str],
     ) -> tuple[_Accepted, DbDocument, DbDocumentConnector]:
         """Run the pipeline of a new task, store the task, and relay it.
 
@@ -467,6 +485,8 @@ class TaskRuns:
             start_time: Time of the request.
             owner: Owner of the task.
             collection: Request path of the tasks.
+            identity: Tags with the identity of the submitter, for the
+                backends that get it (cf. :py:mod:`pro_tes.identity`).
 
         Returns:
             The attempt of the backend that accepted the task (cf.
@@ -556,6 +576,7 @@ class TaskRuns:
                 prefix=run.host.conf.tags.prefix,
                 db_document=db_document,
                 db_connector=db_connector,
+                identity=identity,
             )
         except GatewayError:
             # no backend accepted the task (in time), or a plugin of the
@@ -573,6 +594,7 @@ class TaskRuns:
         prefix: str,
         db_document: DbDocument,
         db_connector: DbDocumentConnector,
+        identity: dict[str, str],
     ) -> _Accepted:
         """Relay a stored task to the backends in turn, until one accepts it.
 
@@ -582,6 +604,9 @@ class TaskRuns:
             prefix: Prefix of the tags reserved for the gateway.
             db_document: Database document of the task.
             db_connector: Connector to the database document.
+            identity: Tags with the identity of the submitter, added to the
+                task relayed to the backends that get it (cf.
+                :py:func:`pro_tes.identity.sends_identity`).
 
         Returns:
             The attempt of the backend that accepted the task, its client,
@@ -606,7 +631,10 @@ class TaskRuns:
                 task = relayed_task(
                     attempt.outbound.payload, prefix=prefix, version=version
                 )
-                cli = client_for(attempt.backend)
+                entry = backend_entry(attempt.backend)
+                if identity and sends_identity(entry):
+                    task.tags = {**(task.tags or {}), **identity}
+                cli = client_for(attempt.backend, entry=entry)
                 remote_task_id, response = cli.forward(
                     attempt.outbound,
                     task=task,

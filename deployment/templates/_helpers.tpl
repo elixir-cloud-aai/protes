@@ -182,6 +182,7 @@ The TES backends of `tes.backends`, with the keys of the app config
   "passwordEnv" "password_env"
   "apiKey" "api_key"
   "keyEnv" "key_env"
+  "identityTags" "identity_tags"
 -}}
 {{- $entries := list -}}
 {{- range $entry := get (.Values.tes | default dict) "backends" | default list -}}

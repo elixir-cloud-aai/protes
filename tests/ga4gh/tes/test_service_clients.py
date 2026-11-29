@@ -198,7 +198,7 @@ def test_hook_registered(service_app: FlaskApp) -> None:
     [
         (
             {"security": {"auth": {"on_behalf_of_header": "X-On-Behalf-Of"}}},
-            "act for users",
+            "FOCA's header",
         ),
         (
             service_overlay(
@@ -208,7 +208,7 @@ def test_hook_registered(service_app: FlaskApp) -> None:
                 ],
                 on_behalf_of_header="X-On-Behalf-Of",
             ),
-            "act for users",
+            "FOCA's header",
         ),
         (
             service_overlay(
@@ -217,7 +217,7 @@ def test_hook_registered(service_app: FlaskApp) -> None:
                     {"client_id": OTHER_CLIENT, "issuer": ISSUER},
                 ],
             ),
-            "act for users",
+            "no header names the users",
         ),
         (
             service_overlay(
@@ -269,8 +269,9 @@ def test_refused(
 ) -> None:
     """The app refuses to start with service clients it doesn't support.
 
-    Clients acting for users, clients without explicit issuer, and clients
-    with another role than `user` (or none).
+    FOCA's header naming users, clients acting for users without proTES'
+    header (cf. :py:mod:`tests.ga4gh.tes.test_identity`), clients without
+    explicit issuer, and clients with another role than `user` (or none).
     """
     use_overlay(monkeypatch, tmp_path, config)
     with pytest.raises(RuntimeError, match=message):
