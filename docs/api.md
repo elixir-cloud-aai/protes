@@ -41,8 +41,9 @@ stores at most `max_log_size` of them per task, and keeps the end of longer ones
 `creation_time` is when proTES received the task. Once proTES has stored the
 logs of the finished task from its TES instance, `start_time` and `end_time`
 of each task log are those that the TES instance reports (left out if it
-reports none; times without time zone count as UTC), as are the times of the
-executors' logs. Until then, the first task log has when proTES received the
+reports none; times without time zone count as UTC, and times at the ends of
+the range of dates that can't be expressed in UTC keep their offset), as are
+the times of the executors' logs. Until then, the first task log has when proTES received the
 task (`start_time`) and forwarded it to the TES instance (`end_time`); so do
 tasks that finished without these logs (e.g., canceled tasks that the TES
 instance no longer had, tasks set to `SYSTEM_ERROR` by proTES, or tasks
