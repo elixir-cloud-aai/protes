@@ -631,9 +631,10 @@ class TaskRuns:
                 task = relayed_task(
                     attempt.outbound.payload, prefix=prefix, version=version
                 )
-                if identity and sends_identity(backend_entry(attempt.backend)):
+                entry = backend_entry(attempt.backend)
+                if identity and sends_identity(entry):
                     task.tags = {**(task.tags or {}), **identity}
-                cli = client_for(attempt.backend)
+                cli = client_for(attempt.backend, entry=entry)
                 remote_task_id, response = cli.forward(
                     attempt.outbound,
                     task=task,

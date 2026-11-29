@@ -26,7 +26,12 @@ import requests
 import tes
 from urllib3.exceptions import ConnectTimeoutError, NewConnectionError
 
-from pro_tes.config_models import DEFAULT_API_PATH, ClientCredentials, CustomConfig
+from pro_tes.config_models import (
+    DEFAULT_API_PATH,
+    ClientCredentials,
+    CustomConfig,
+    Tes,
+)
 from pro_tes.exceptions import (
     BackendAddressNotAllowed,
     BackendAuthError,
@@ -37,6 +42,7 @@ from pro_tes.exceptions import (
 )
 from pro_tes.ga4gh.tes import backends
 from pro_tes.ga4gh.tes.versions import TesVersion
+from tests.conftest import USER, make_headers
 from tests.ga4gh.tes.conftest import BASE_PATH, TASK, FakeBackend, relayed
 
 REGISTRY = "https://registry.example.org/ga4gh/registry/v1"
@@ -722,6 +728,50 @@ def test_task_relayed_to_discovered_backend(
     (discovered,) = backend.clients
     assert discovered.source == "discovered"
     assert discovered.group == REGISTRY
+
+
+@pytest.mark.parametrize("flag", [True, False], ids=["opted in", "default"])
+def test_task_relayed_to_discovered_backend_identity(
+    backend: type[FakeBackend],
+    fake_registry: FakeRegistry,
+    clock: Clock,
+    app: FlaskApp,
+    flag: bool,
+) -> None:
+    """Discovered backends get the identity of users as their registry says."""
+    with app.app.app_context():
+        get_custom_config(CustomConfig).tes.backends = Tes.model_validate(
+            {
+                "backends": [
+                    {
+                        "type": "ga4gh-service-registry",
+                        "url": REGISTRY,
+                        "auth": "none",
+                        "identity_tags": flag,
+                    }
+                ]
+            }
+        ).backends
+    fake_registry.add("a", "https://tes1.example.org/ga4gh/tes/v1")
+    response = app.app.test_client().post(
+        f"{BASE_PATH}/tasks", json=TASK, headers=make_headers()
+    )
+    assert response.status_code == 200
+    ((_, task),) = relayed(backend)
+    tags = task.tags or {}
+    assert (tags.get("submitter.sub") == USER) is flag
+    assert any(key.startswith("submitter.") for key in tags) is flag
+
+
+def test_backend_entry_not_configured(discovering: FakeRegistry) -> None:
+    """Backends of no entry (e.g., after a config change) are not configured."""
+    discovering.add("a", "https://tes1.example.org")
+    backend, _ = backends.get_backend("https://tes1.example.org")
+    get_custom_config(CustomConfig).tes.backends = BackendListConfig.model_validate(
+        [{"type": "ga4gh-tes", "url": "https://other.example.org", "auth": "none"}]
+    )
+    with pytest.raises(BackendNotConfigured, match=r"tes1\.example\.org"):
+        backends.backend_entry(backend)
 
 
 def test_client_guarded_response(

@@ -179,8 +179,9 @@ class PostTask(ConfigModel):
             The name of the header.
 
         Raises:
-            ValueError: The name is not a valid header name, or that of a
-                header that requests set themselves, or of credentials.
+            ValueError: The name is not a valid header name, that of a
+                header that requests set themselves, or of credentials, or
+                has underscores, which many proxies drop.
         """
         if value is None:
             return value
@@ -188,6 +189,9 @@ class PostTask(ConfigModel):
             raise ValueError(f"Invalid header name: {value!r}")
         if value.lower() in _RESERVED_HEADERS | {"authorization"}:
             raise ValueError(f"Header {value!r} can't name users")
+        # many proxies and servers drop them, so users would not arrive
+        if "_" in value:
+            raise ValueError(f"Header {value!r} can't name users: has '_'")
         return value
 
 
@@ -565,6 +569,13 @@ class TesRegistryEntry(RegistryEntry):
     identity_tags: bool = False
 
 
+_ENTRY_MODELS: dict[str, type[BaseModel]] = {
+    "ga4gh-tes": TesServiceEntry,
+    "ga4gh-service-registry": TesRegistryEntry,
+}
+"""Models of proTES for the entries of `custom.tes.backends`, by `type`."""
+
+
 class Tes(ConfigModel):
     """TES backend configuration.
 
@@ -679,13 +690,11 @@ class Tes(ConfigModel):
         """
         if not isinstance(value, list):
             return value
-        models: dict[object, type[BaseModel]] = {
-            "ga4gh-tes": TesServiceEntry,
-            "ga4gh-service-registry": TesRegistryEntry,
-        }
         return [
-            models[entry.get("type")].model_validate(entry)
-            if isinstance(entry, dict) and entry.get("type") in models
+            _ENTRY_MODELS[entry["type"]].model_validate(entry)
+            if isinstance(entry, dict)
+            and isinstance(entry.get("type"), str)
+            and entry["type"] in _ENTRY_MODELS
             else entry
             for entry in value
         ]

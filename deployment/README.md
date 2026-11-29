@@ -70,8 +70,8 @@ in order, with the keys of the app's `custom.tes.backends` in camelCase
 (e.g., `apiPath`, `urlSchemes`, `refreshInterval`, `maxStale`,
 `allowPrivateAddresses`, `registryAllowPrivateAddresses`,
 `basic.usernameEnv`, `basic.passwordEnv`, `apiKey` with `keyEnv` and
-`header`, and `identityTags`; the keys of `labels` are kept), which the chart renders
-into the config (see [TES
+`header`, and `identityTags`; the keys of `labels` are kept), which the
+chart renders into the config (see [TES
 instances](https://protes.readthedocs.io/en/latest/configuration/#tes-instances)):
 TES instances (`type: ga4gh-tes`) and service registries whose verified TES
 instances are used in their place (`type: ga4gh-service-registry`).

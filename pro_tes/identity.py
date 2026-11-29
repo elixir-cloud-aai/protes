@@ -34,11 +34,12 @@ from typing import Any, Literal, NamedTuple, cast
 from foca import get_custom_config
 from foca.context import current_request
 from foca.plugins import Principal
+from foca.plugins.backends import RegistryEntry, ServiceEntry
 from foca.plugins.tags import MAX_VALUE_SIZE
 from foca.security.access_control import get_on_behalf_of_user
 from foca.security.auth import get_token_client
 
-from pro_tes.config_models import CustomConfig
+from pro_tes.config_models import CustomConfig, TesRegistryEntry, TesServiceEntry
 from pro_tes.exceptions import BadRequest
 
 PREFIX = "submitter."
@@ -91,10 +92,10 @@ def get_acting_for() -> ActingFor | None:
         foca.errors.Forbidden: The caller names a user, but is not a service
             client allowed to act for users (`on_behalf_of`), e.g., a user.
         foca.errors.RequestValidationProblem: The named user is empty, has
-            surrounding whitespace, or can't be stored (cf.
+            surrounding whitespace, or can't be stored, e.g., is longer than
+            :py:data:`MAX_VALUE_SIZE` characters (cf.
             :py:func:`foca.security.access_control.get_on_behalf_of_user`).
-        pro_tes.exceptions.BadRequest: The named user is longer than
-            :py:data:`MAX_VALUE_SIZE` bytes.
+        pro_tes.exceptions.BadRequest: The named user is not ASCII.
     """
     header = get_custom_config(CustomConfig).controllers.post_task.on_behalf_of_header
     if header is None:
@@ -104,10 +105,11 @@ def get_acting_for() -> ActingFor | None:
         return None
     # FOCA returns the users it is given, or raises
     user = cast(str, get_on_behalf_of_user(value))
-    if _size(value) > MAX_VALUE_SIZE:
+    # servers decode header values as Latin-1, which garbles other encodings;
+    # FOCA's limit of characters is then also one of bytes (`MAX_VALUE_SIZE`)
+    if not value.isascii():
         raise BadRequest(
-            f"The user acted for (header {header}) must not exceed"
-            f" {MAX_VALUE_SIZE} bytes"
+            f"The user acted for (header {header}) must be ASCII, e.g., percent-encoded"
         )
     return ActingFor(sub=value, user=user)
 
@@ -173,7 +175,7 @@ def strip_identity_tags(tags: Mapping[str, str] | None) -> dict[str, str]:
     }
 
 
-def sends_identity(entry: object) -> bool:
+def sends_identity(entry: ServiceEntry | RegistryEntry) -> bool:
     """Check whether a backend gets the identity of submitters.
 
     Args:
@@ -181,6 +183,11 @@ def sends_identity(entry: object) -> bool:
             (the registry entry, for discovered backends).
 
     Returns:
-        The entry's `identity_tags`; `False` for entries without it.
+        The entry's `identity_tags`; `False` for entries of FOCA's models,
+        which proTES parses into its own (cf.
+        :py:meth:`pro_tes.config_models.Tes.parse_tes_instances`), e.g., if
+        set in code.
     """
-    return getattr(entry, "identity_tags", False) is True
+    if isinstance(entry, (TesServiceEntry, TesRegistryEntry)):
+        return entry.identity_tags
+    return False

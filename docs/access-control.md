@@ -266,7 +266,9 @@ never names, e-mail addresses, groups or tokens. Values are strings of at
 most 1024 bytes (UTF-8), as the [gateway tags](api.md#gateway-tags); longer values
 are left out, not cut. The tags are not under the gateway's prefix
 (`gateway.`), which relayed tasks never carry, so that another gateway
-behind proTES accepts them.
+behind proTES accepts them. The identity doesn't pass through a proTES
+behind proTES, though: that one drops the tags, and names the proTES in
+front of it, a client of it, in its own.
 
 Tags of clients under `submitter.` are never relayed, to any TES instance,
 whether it gets the identity or not, so that nobody can pass another
@@ -323,9 +325,11 @@ issuer in that header with `POST /tasks`, e.g., `X-On-Behalf-Of:
   included, gets `403 Forbidden`;
 - answers `400 Bad Request` to an empty user, one with surrounding
   whitespace, one that can't be stored (e.g., longer than FOCA's rules
-  allow) or one over 1024 bytes;
+  allow), one over 1024 bytes, or one that is not ASCII (servers read
+  header values as Latin-1; percent-encode other characters);
 - stores the user with the task (`acting_for`, as owners are stored, see
-  [Task owners](operations.md#task-owners)) and logs it on level `DEBUG`;
+  [Task owners](operations.md#task-owners)); FOCA logs the client and
+  the user on level `DEBUG`;
 - sends it as `submitter.sub`, with `submitter.sub_source: service_client`,
   to the TES instances that get the identity of submitters.
 

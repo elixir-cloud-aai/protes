@@ -13,7 +13,7 @@ from connexion import FlaskApp
 from flask.testing import FlaskClient
 from foca import get_custom_config
 from foca.plugins import Principal
-from foca.plugins.backends import BackendListConfig
+from foca.plugins.backends import BackendListConfig, ServiceEntry
 from pydantic import ValidationError
 from pymongo import MongoClient
 import pytest
@@ -202,12 +202,13 @@ def test_registry_entry_dumped() -> None:
 
 
 def test_sends_identity_other_entries() -> None:
-    """Entries without the setting (e.g., FOCA's) get no identity."""
-    assert not sends_identity(object())
+    """Entries of FOCA's models (e.g., set in code) get no identity."""
+    entry = ServiceEntry(type="ga4gh-tes", url="https://tes.example.org")
+    assert not sends_identity(entry)
 
 
 @pytest.mark.parametrize(
-    "header", ["X-On-Behalf-Of", "On-Behalf-Of", "x_acting_for"], ids=str
+    "header", ["X-On-Behalf-Of", "On-Behalf-Of", "x-acting-for"], ids=str
 )
 def test_header_valid(header: str) -> None:
     """Valid header names are accepted, as given."""
@@ -216,8 +217,8 @@ def test_header_valid(header: str) -> None:
 
 @pytest.mark.parametrize(
     "header",
-    ["Authorization", "cookie", "Host", "X On Behalf", ""],
-    ids=["authorization", "cookie", "host", "space", "empty"],
+    ["Authorization", "cookie", "Host", "X On Behalf", "", "X_On_Behalf_Of"],
+    ids=["authorization", "cookie", "host", "space", "empty", "underscore"],
 )
 def test_header_invalid(header: str) -> None:
     """Headers of credentials, of requests themselves and invalid names are refused."""
@@ -516,8 +517,8 @@ class TestOnBehalfOf:
 
     @pytest.mark.parametrize(
         "user",
-        ["", " alice", "x" * 1025, "ü" * 600],
-        ids=["empty", "whitespace", "too long", "too many bytes"],
+        ["", " alice", "x" * 1025, "jöe"],
+        ids=["empty", "whitespace", "too long", "not ASCII"],
     )
     def test_on_behalf_of_invalid(
         self, on_behalf_client: FlaskClient, backend: type[FakeBackend], user: str

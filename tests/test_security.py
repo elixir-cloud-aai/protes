@@ -212,7 +212,7 @@ def test_service_clients(
     """
     overlay = write_overlay(tmp_path / "overlay.yaml", {"security": security})
     set_overlays(monkeypatch, overlay)
-    with pytest.raises(RuntimeError, match="(Service client|FOCA's header)"):
+    with pytest.raises(RuntimeError, match=r"(Service client|FOCA's header)"):
         init_app()
 
 

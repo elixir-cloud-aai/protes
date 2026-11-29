@@ -622,7 +622,8 @@ plugins:
   forwarded, and those that plugins add are always removed;
 - `post_task.on_behalf_of_header`: the header in which service clients
   allowed to act for users (`on_behalf_of`) name the user that a task is for,
-  e.g., `X-On-Behalf-Of` (default: none, off); for accounting and audit only,
+  e.g., `X-On-Behalf-Of` (default: none, off; names with `_` are refused, as
+  many proxies drop such headers); for accounting and audit only,
   the client stays the owner (see [Acting for
   users](access-control.md#acting-for-users));
 - `post_task.max_inline_content`: the maximum size of the inline content

@@ -1559,7 +1559,11 @@ def create_client(host: str, base_path: str = "") -> TesClient:
     return TesClient(url=url, backend=backend, entry=entry)
 
 
-def client_for(backend: Backend, timeout: int | None = None) -> TesClient:
+def client_for(
+    backend: Backend,
+    timeout: int | None = None,
+    entry: ServiceEntry | RegistryEntry | None = None,
+) -> TesClient:
     """Create a client of a candidate backend, e.g., of a pipeline run.
 
     Args:
@@ -1567,6 +1571,8 @@ def client_for(backend: Backend, timeout: int | None = None) -> TesClient:
             :py:func:`get_backends`).
         timeout: Timeout of requests, in seconds; by default
             `custom.tes.timeout`.
+        entry: Entry of the backend (cf. :py:func:`backend_entry`), if the
+            caller has it already; looked up otherwise.
 
     Returns:
         Client of the backend, with the credentials of its entry.
@@ -1576,7 +1582,8 @@ def client_for(backend: Backend, timeout: int | None = None) -> TesClient:
             `custom.tes.backends` yields the backend (e.g., the list changed
             meanwhile).
     """
-    entry = backend_entry(backend)
+    if entry is None:
+        entry = backend_entry(backend)
     return TesClient(url=backend.url, backend=backend, entry=entry, timeout=timeout)
 
 
