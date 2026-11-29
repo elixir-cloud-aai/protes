@@ -324,9 +324,9 @@ issuer in that header with `POST /tasks`, e.g., `X-On-Behalf-Of:
   with their own service tokens; everyone else who sends it, users
   included, gets `403 Forbidden`;
 - answers `400 Bad Request` to an empty user, one with surrounding
-  whitespace, one that can't be stored (e.g., longer than FOCA's rules
-  allow), one over 1024 bytes, or one that is not ASCII (servers read
-  header values as Latin-1; percent-encode other characters);
+  whitespace, one that can't be stored (e.g., over 1024 characters), or
+  one that is not ASCII (servers read header values as Latin-1;
+  percent-encode other characters);
 - stores the user with the task (`acting_for`, as owners are stored, see
   [Task owners](operations.md#task-owners)); FOCA logs the client and
   the user on level `DEBUG`;

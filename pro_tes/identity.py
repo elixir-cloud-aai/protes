@@ -106,7 +106,8 @@ def get_acting_for() -> ActingFor | None:
     # FOCA returns the users it is given, or raises
     user = cast(str, get_on_behalf_of_user(value))
     # servers decode header values as Latin-1, which garbles other encodings;
-    # FOCA's limit of characters is then also one of bytes (`MAX_VALUE_SIZE`)
+    # FOCA's limit of rule values (1024 characters) is then one of bytes, too,
+    # as that of tags (`MAX_VALUE_SIZE`)
     if not value.isascii():
         raise BadRequest(
             f"The user acted for (header {header}) must be ASCII, e.g., percent-encoded"
