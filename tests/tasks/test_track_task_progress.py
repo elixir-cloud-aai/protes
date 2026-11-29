@@ -601,6 +601,97 @@ def test_too_many_logs(
         assert not log.get("system_logs")
 
 
+def test_backend_times_stored(
+    tasks: Collection[dict[str, Any]], client_class: type[FakeClient]
+) -> None:
+    """The times of a finished task are those of its backend, not of proTES.
+
+    proTES stores when it received the task as the start of its log, and when
+    it forwarded it as the end (cf.
+    :py:class:`pro_tes.ga4gh.tes.task_runs.TaskRuns`); its metadata is kept.
+    """
+    tasks.update_one(
+        {"worker_id": ARGS["worker_id"]},
+        {
+            "$set": {
+                "task.logs.0.start_time": "2026-11-27T10:00:00+00:00",
+                "task.logs.0.end_time": "2026-11-27T10:00:00.500000+00:00",
+                "task.logs.0.metadata": {"key": "value"},
+            }
+        },
+    )
+    client_class.full_logs = {
+        "start_time": "2026-11-27T10:00:05Z",
+        "end_time": "2026-11-27T10:01:05Z",
+    }
+    run()
+    log = stored_log(tasks)
+    assert log["start_time"] == "2026-11-27T10:00:05+00:00"
+    assert log["end_time"] == "2026-11-27T10:01:05+00:00"
+    assert log["metadata"] == {"key": "value"}
+
+
+@pytest.mark.parametrize(
+    "reported", ["2026-11-27T12:00:05+02:00", "2026-11-27T10:00:05"]
+)
+def test_backend_times_in_utc(
+    tasks: Collection[dict[str, Any]], client_class: type[FakeClient], reported: str
+) -> None:
+    """Times of a backend are stored in UTC; times without offset count as UTC."""
+    client_class.full_logs = {
+        "start_time": reported,
+        "logs": [tes.ExecutorLog(exit_code=0, start_time=reported)],
+    }
+    run()
+    log = stored_log(tasks)
+    assert log["start_time"] == "2026-11-27T10:00:05+00:00"
+    assert log["logs"][0]["start_time"] == "2026-11-27T10:00:05+00:00"
+
+
+def test_backend_time_beyond_utc_range(
+    tasks: Collection[dict[str, Any]], client_class: type[FakeClient]
+) -> None:
+    """A time that can't be expressed in UTC is stored as reported."""
+    client_class.full_logs = {"end_time": "9999-12-31T23:00:00-05:00"}
+    run()
+    assert stored_log(tasks)["end_time"] == "9999-12-31T23:00:00-05:00"
+
+
+def test_backend_without_times(
+    tasks: Collection[dict[str, Any]], client_class: type[FakeClient]
+) -> None:
+    """The times of proTES aren't kept if the backend reports none."""
+    tasks.update_one(
+        {"worker_id": ARGS["worker_id"]},
+        {
+            "$set": {
+                "task.logs.0.start_time": "2026-11-27T10:00:00+00:00",
+                "task.logs.0.end_time": "2026-11-27T10:00:00.500000+00:00",
+            }
+        },
+    )
+    run()
+    log = stored_log(tasks)
+    assert "start_time" not in log
+    assert "end_time" not in log
+
+
+def test_backend_without_task_logs(tasks: Collection[dict[str, Any]]) -> None:
+    """The times of proTES aren't kept if the backend reports no task log."""
+    tasks.update_one(
+        {"worker_id": ARGS["worker_id"]},
+        {"$set": {"task.logs.0.start_time": "2026-11-27T10:00:00+00:00"}},
+    )
+    db_client = DbDocumentConnector(collection=tasks, worker_id=str(ARGS["worker_id"]))
+    track_task_progress._store_final(
+        db_client=db_client,
+        worker_id=str(ARGS["worker_id"]),
+        response=tes.Task(id="remote-1", state="COMPLETE", logs=[]),
+    )
+    log = stored_log(tasks)
+    assert "start_time" not in log
+
+
 def test_more_logs_than_stored(tasks: Collection[dict[str, Any]]) -> None:
     """Further log entries of a backend (e.g., of retries) are added."""
     db_client = DbDocumentConnector(collection=tasks, worker_id=str(ARGS["worker_id"]))

@@ -750,11 +750,12 @@ custom:
   (`logs[].end_time`), or, without one, from their creation
   (`creation_time`), but at the earliest from when their tracking stored
   their final state (the last poll, `tracking.polled_at`, or recovery,
-  `tracking.finished_at`, e.g., for tasks whose creation was cut off): the
-  log of proTES ends when a task is forwarded, so tasks that ran for longer
-  than `finished_days` are kept that long after they finished, too. Tasks
-  tracked by proTES before version 0.3.0 have no last poll, so their time
-  counts from when they were forwarded, and that of tasks failed by
+  `tracking.finished_at`, e.g., for tasks whose creation was cut off). The
+  end times of logs are those of the TES instance, or else when proTES
+  forwarded the task (see [Tasks](api.md#tasks)), so tasks that ran for
+  longer than `finished_days` are kept that long after they finished, too.
+  Tasks tracked by proTES before version 0.3.0 have no last poll, so their
+  time counts from when they were forwarded, and that of tasks failed by
   recovery in versions up to 0.5.0 from when they were forwarded or created.
   Unfinished tasks are never deleted;
 - `interval`: seconds between runs of the purge in each Celery worker

@@ -43,6 +43,16 @@ agree; after that, the final state of the last poll, without logs, as before
 fields, `tracking.disagreements` and `tracking.disagreed_poll`; tasks
 finished before stay as they are.
 
+**Task times of the TES instance:** once proTES has stored the logs of a
+finished task, `start_time` and `end_time` of each task log are now those
+that the TES instance reports, in UTC, no longer when proTES received and
+forwarded the task (see [Tasks](api.md#tasks), also for the exceptions);
+`creation_time` still says when proTES received it. Clients that read the
+first log's times as proTES's own get the run time of the task instead.
+Tasks finished before the upgrade keep proTES's times; the retention of
+finished tasks (`custom.retention`) is not affected, as it counts from their
+final state at the earliest.
+
 **Tested TES implementations:** CI tested this release against Funnel
 0.12.3 (TES 1.1, by the label `tes.version` and from its service info),
 TESP-API 0.2.0 with Pulsar 0.14.16 (TES 1.0) and tesk-api 1.1.0 with the
