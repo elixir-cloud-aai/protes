@@ -96,6 +96,14 @@ instance](access-control.md#tokens-per-tes-instance)). Entries with the same
 `audience` share a token, so give each TES instance an audience of its own
 if they must not accept each other's tokens.
 
+TES instances see proTES, not the user who submitted a task. Entries with
+`identity_tags: true` (TES instances, or registries for the TES instances
+they list; off by default) get the identity of the submitter of each task
+as tags (`submitter.iss`, `submitter.sub`, `submitter.sub_source`,
+`submitter.client_id`), for accounting and audit; the subject of a user is
+personal data, see [User identity at TES
+instances](access-control.md#user-identity-at-tes-instances).
+
 URLs are normalized (e.g., lowercase host, without default port and trailing
 slashes) and must use one of the schemes of the entry's `url_schemes`
 (default: `https` only; add `http` for local tests only, as credentials are
@@ -612,6 +620,12 @@ plugins:
   are rejected with `400 Bad Request` (`reject`, the default), or the
   credentials are removed (`strip`); credentials are never stored or
   forwarded, and those that plugins add are always removed;
+- `post_task.on_behalf_of_header`: the header in which service clients
+  allowed to act for users (`on_behalf_of`) name the user that a task is for,
+  e.g., `X-On-Behalf-Of` (default: none, off; names with `_` are refused, as
+  many proxies drop such headers); for accounting and audit only,
+  the client stays the owner (see [Acting for
+  users](access-control.md#acting-for-users));
 - `post_task.max_inline_content`: the maximum size of the inline content
   of each input of a task (`inputs[].content`), in bytes of UTF-8 (default
   131072, i.e., 128 KiB, the minimum that the TES specification recommends

@@ -247,11 +247,12 @@ def test_service_clients(
     """The app refuses to start with service clients it doesn't support.
 
     Service clients must name their issuer and have the role `user`, and
-    can't act for users (cf. `tests/ga4gh/tes/test_service_clients.py`).
+    FOCA's header naming users is refused (cf.
+    `tests/ga4gh/tes/test_service_clients.py`).
     """
     overlay = write_overlay(tmp_path / "overlay.yaml", {"security": security})
     set_overlays(monkeypatch, overlay)
-    with pytest.raises(RuntimeError, match="Service client"):
+    with pytest.raises(RuntimeError, match=r"(Service client|FOCA's header)"):
         init_app()
 
 

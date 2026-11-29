@@ -1245,12 +1245,14 @@ CHART_BACKENDS = [
         "allowPrivateAddresses": True,
         "registryAllowPrivateAddresses": True,
         "labels": {"source": "registry"},
+        "identityTags": True,
     },
     {
         "type": "ga4gh-tes",
         "url": "https://poiesis.example.org",
         "auth": "api_key",
         "apiKey": {"keyEnv": "TES_POIESIS_API_KEY", "header": "X-API-Key"},
+        "identityTags": True,
     },
 ]
 CONFIG_BACKENDS = [
@@ -1278,12 +1280,14 @@ CONFIG_BACKENDS = [
         "allow_private_addresses": True,
         "registry_allow_private_addresses": True,
         "labels": {"source": "registry"},
+        "identity_tags": True,
     },
     {
         "type": "ga4gh-tes",
         "url": "https://poiesis.example.org",
         "auth": "api_key",
         "api_key": {"key_env": "TES_POIESIS_API_KEY", "header": "X-API-Key"},
+        "identity_tags": True,
     },
 ]
 WITH_BACKENDS = ("--set-json", f"tes.backends={json.dumps(CHART_BACKENDS)}")

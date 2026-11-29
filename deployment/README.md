@@ -69,9 +69,9 @@ The TES instances that tasks are forwarded to are listed in `tes.backends`,
 in order, with the keys of the app's `custom.tes.backends` in camelCase
 (e.g., `apiPath`, `urlSchemes`, `refreshInterval`, `maxStale`,
 `allowPrivateAddresses`, `registryAllowPrivateAddresses`,
-`basic.usernameEnv`, `basic.passwordEnv`, and `apiKey` with `keyEnv` and
-`header`; the keys of `labels` are kept), which the chart renders
-into the config (see [TES
+`basic.usernameEnv`, `basic.passwordEnv`, `apiKey` with `keyEnv` and
+`header`, and `identityTags`; the keys of `labels` are kept), which the
+chart renders into the config (see [TES
 instances](https://protes.readthedocs.io/en/latest/configuration/#tes-instances)):
 TES instances (`type: ga4gh-tes`) and service registries whose verified TES
 instances are used in their place (`type: ga4gh-service-registry`).
@@ -81,6 +81,10 @@ With `config.custom.tes.client_credentials.audience_parameter`, each TES
 instance gets a token of proTES for its own audience: `audience` of its
 entry, or else its URL (see [Tokens per TES
 instance](https://protes.readthedocs.io/en/latest/access-control/#tokens-per-tes-instance)).
+Entries with `identityTags: true` (TES instances, or registries for the TES
+instances they list) get the identity of the submitter of each task as tags
+(`submitter.*`; personal data, off by default; see [User identity at TES
+instances](https://protes.readthedocs.io/en/latest/access-control/#user-identity-at-tes-instances)).
 The service infos of TES instances, read for their TES versions (and the API
 paths of discovered ones), are read
 without credentials unless `config.custom.tes.probe_with_token` is `true`,

@@ -595,6 +595,9 @@ class DbDocument(CustomBaseModel):
         task_original: Information about original task.
         user_id: Owner of the task (user identifier); `None` for tasks
             created by earlier versions, which have no owner.
+        acting_for: User that the service client creating the task acted
+            for (cf. :py:func:`pro_tes.identity.get_acting_for`), as
+            proTES identifies users; not an owner. `None` for other tasks.
         worker_id: Identifier of worker task.
         tes_endpoint: External TES endpoint.
         provenance: Provenance of the pipeline run that created the task
@@ -606,6 +609,8 @@ class DbDocument(CustomBaseModel):
         task_original: Information about original task.
         user_id: Owner of the task (user identifier); `None` for tasks
             created by earlier versions, which have no owner.
+        acting_for: User that the service client creating the task acted
+            for; `None` for other tasks.
         worker_id: Identifier of worker task.
         tes_endpoint: External TES endpoint.
         provenance: Provenance of the pipeline run that created the task
@@ -616,6 +621,7 @@ class DbDocument(CustomBaseModel):
     task: TesTask = TesTask()
     task_original: TesTask = TesTask()
     user_id: str | None = None
+    acting_for: str | None = None
     worker_id: str = ""
     tes_endpoint: TesEndpoint = TesEndpoint()
     provenance: dict[str, Any] | None = None
