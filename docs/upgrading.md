@@ -22,9 +22,25 @@ or clear it on request as described in [Usage
 records](operations.md#usage-records). Admins can split the totals of
 `GET /usage` by those users (`group_by=acting_for`) or limit them to one
 (`acting_for=<sub>`, see [Usage](api.md#usage)); the default response is
-unchanged, and execution reports still hold no personal data. Records of
-tasks that finished before have no `acting_for` and count as run for no
-one. proTES creates a new index of the collection `usage` (`acting_for`,
+unchanged, and execution reports still hold no personal data. Records
+written by earlier versions (also by Celery workers not yet updated during
+a rolling update) have no `acting_for` and count as run for no one. To
+fill it in from the tasks that still exist (their documents hold
+`acting_for`, see [To version 0.8.0](#to-version-080); tasks deleted by
+the retention can't be filled in),
+run this once all workers are updated:
+
+```js
+db.tasks.find(
+  { acting_for: { $type: "string" }, deleted_at: { $exists: false } },
+  { "task.id": 1, acting_for: 1 }
+).forEach((t) => db.usage.updateOne(
+  { _id: t.task.id, acting_for: { $exists: false } },
+  { $set: { acting_for: t.acting_for } }
+))
+```
+
+proTES creates a new index of the collection `usage` (`acting_for`,
 `finished_at`) on startup; config overlays that replace the indexes of the
 collection (e.g., for a TTL index, see [Usage
 records](operations.md#usage-records)) add it there too.

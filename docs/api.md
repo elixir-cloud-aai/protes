@@ -242,7 +242,9 @@ named users):
 ```
 
 E.g., `GET /usage?user_id=client:engine&group_by=acting_for` gives the
-totals per user that the client `engine` ran tasks for.
+totals per user that the client `engine` ran tasks for. Without
+`group_by=acting_for`, the totals have no `acting_for`, also with the
+`acting_for` filter.
 
 Only admins may get it (rule `admins-get-usage`); everyone else gets `403
 Forbidden` (see [Access control](access-control.md#roles)). All users are

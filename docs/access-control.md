@@ -368,14 +368,13 @@ the task also holds the named user (`acting_for`), which is personal data
 as the owner is, and kept and deleted as the records are (see [Usage
 records](operations.md#usage-records)): admins can get the totals per named
 user (`GET /usage?group_by=acting_for`, see [Usage](api.md#usage));
-execution reports leave it out. The header
-is read on `POST /tasks` only, and ignored on other requests. proTES checks
-nothing about the named user (that the user exists, may run tasks, or
-consented): the client is trusted to name the user whose request it
-handles, so allow only clients that check their users themselves. proTES
-refuses to start if a client may act for users without the header, or the
-header is set without such a client. FOCA's own header
-(`security.auth.on_behalf_of_header`) stays refused.
+execution reports leave it out. The header is read on `POST /tasks` only,
+and ignored on other requests. proTES checks nothing about the named user
+(that the user exists, may run tasks, or consented): the client is trusted
+to name the user whose request it handles, so allow only clients that
+check their users themselves. proTES refuses to start if a client may act
+for users without the header, or the header is set without such a client.
+FOCA's own header (`security.auth.on_behalf_of_header`) stays refused.
 
 ## Permissions API
 

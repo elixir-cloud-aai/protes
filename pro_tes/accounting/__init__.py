@@ -14,11 +14,10 @@ of its executors).
 Each record holds the owner of the task (`user_id`, the subject identifier
 that the task document holds already), the user that a service client ran
 the task for (`acting_for`, likewise; admins may get the totals per such
-user), the task identifier, the TES
-instance, its final state, the times and the numbers; nothing else of the
-task. Records are kept apart from the tasks, so that the retention of
-finished tasks (:py:mod:`pro_tes.retention`) doesn't remove them; operators
-delete them (see `docs/operations.md`).
+user), the task identifier, the TES instance, its final state, the times
+and the numbers; nothing else of the task. Records are kept apart from the
+tasks, so that the retention of finished tasks (:py:mod:`pro_tes.retention`)
+doesn't remove them; operators delete them (see `docs/operations.md`).
 
 Admins also get the records as execution reports of the Tool Execution
 Report format of ELIXIR Compute (`GET /usage/reports`, cf.
