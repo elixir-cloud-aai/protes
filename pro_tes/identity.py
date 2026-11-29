@@ -110,7 +110,7 @@ def get_acting_for() -> ActingFor | None:
     # as that of tags (`MAX_VALUE_SIZE`)
     if not value.isascii():
         raise BadRequest(
-            f"The user acted for (header {header}) must be ASCII, e.g., percent-encoded"
+            f"The user acted for (header {header}) must be ASCII, as sent verbatim"
         )
     return ActingFor(sub=value, user=user)
 

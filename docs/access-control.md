@@ -325,8 +325,10 @@ issuer in that header with `POST /tasks`, e.g., `X-On-Behalf-Of:
   included, gets `403 Forbidden`;
 - answers `400 Bad Request` to an empty user, one with surrounding
   whitespace, one that can't be stored (e.g., over 1024 characters), or
-  one that is not ASCII (servers read header values as Latin-1;
-  percent-encode other characters);
+  one that is not ASCII (servers read header values as Latin-1); proTES
+  takes the user verbatim, without decoding (e.g., percent-encoding), so
+  that `submitter.sub` is the user's subject, and users whose subject is
+  not ASCII can't be named;
 - stores the user with the task (`acting_for`, as owners are stored, see
   [Task owners](operations.md#task-owners)); FOCA logs the client and
   the user on level `DEBUG`;
