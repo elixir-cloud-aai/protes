@@ -31,11 +31,14 @@ add the owner roles in the database instead (see
 
 Rules added through the API earlier stay in the database (collection
 `policy_rules`) and in effect. Before upgrading, check them in the
-database (e.g., with `mongosh`, after `use taskStore`, or the database in
-`MONGO_DBNAME` if set): owner roles (`g2` rules) whose subject isn't the
-owner of the task (`user:` and `user_id` of its document, or `client:<client
-ID>` for [service clients](access-control.md#service-clients); replace
-`user:` if your config sets `security.access_control.subject_prefix`),
+database, e.g., with `mongosh` after `use taskStore` (or the database in
+`MONGO_DBNAME` if set).
+
+First, owner roles (`g2` rules) whose subject isn't the owner of the task:
+`user:` and the `user_id` of its document, or `client:<client ID>` for
+[service clients](access-control.md#service-clients). Replace `user:` if
+your config sets `security.access_control.subject_prefix`. Owner roles of
+deleted tasks are listed, too (see [Operations](operations.md#task-owners)).
 
 ```js
 db.policy_rules.find({ ptype: "g2", v1: "owner" }).forEach((rule) => {
@@ -48,13 +51,16 @@ db.policy_rules.find({ ptype: "g2", v1: "owner" }).forEach((rule) => {
 });
 ```
 
-(owner roles of deleted tasks are listed, too: see
-[Operations](operations.md#task-owners)), and the other rules that don't
-come from the config, e.g., `p` rules for task paths
-(`/ga4gh/tes/v1/tasks/...`) or `g` rules that give roles to users:
+Then, all other rules that don't come from the config, e.g., `p` rules
+for task paths (`/ga4gh/tes/v1/tasks/...`), `g` rules that give roles to
+users, or `g2` rules with other roles than `owner`:
 
 ```js
-db.policy_rules.find({ ptype: { $exists: true, $ne: "g2" }, configured: { $ne: true } })
+db.policy_rules.find({
+  ptype: { $exists: true },
+  configured: { $ne: true },
+  $nor: [{ ptype: "g2", v1: "owner" }],
+})
 ```
 
 Delete those you don't want by their `_id` (`db.policy_rules.deleteMany({
