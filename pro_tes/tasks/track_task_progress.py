@@ -654,12 +654,6 @@ def _gone_timed_out(collection: Collection[dict[str, Any]], worker_id: str) -> b
         POLL_FIELD: TRACKING_ENDED,
         FINISHED_AT_FIELD: time.time(),
     }
-    # whole, as projections of their fields drop elements that aren't
-    # documents
-    document = collection.find_one(
-        {"worker_id": worker_id}, projection={"task.logs": True}
-    )
-    logs = ((document or {}).get("task") or {}).get("logs")
     query: dict[str, Any] = {
         "worker_id": worker_id,
         # not `CANCELING`, e.g., if canceled meanwhile (cf.
@@ -668,6 +662,12 @@ def _gone_timed_out(collection: Collection[dict[str, Any]], worker_id: str) -> b
         POLL_FIELD: {"$ne": TRACKING_ENDED},
         GONE_SINCE_FIELD: {"$lt": time.time() - max_gone_time},
     }
+    # logs whole, as projections of their fields drop elements that aren't
+    # documents; only of tasks whose time is up
+    document = collection.find_one(query, projection={"task.logs": True})
+    if document is None:
+        return False
+    logs = (document.get("task") or {}).get("logs")
     if isinstance(logs, list) and logs and isinstance(logs[-1], dict):
         # replaced rather than appended to, as it may be `null`; only if no
         # task log was added meanwhile (then the next poll tries again)
