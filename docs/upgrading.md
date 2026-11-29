@@ -33,6 +33,16 @@ are normalized to find their TES instance in `reports.backends`. This applies
 when reports are made, not when tasks are recorded: stored records are not
 changed, and need no migration.
 
+**Final states checked against the view `FULL`:** when a TES instance reports
+a final state, but another state in the view `FULL` that proTES gets for the
+logs (e.g., a TESK that briefly answers `SYSTEM_ERROR` while the Job of a task
+is finishing), proTES no longer stores the first state without logs. It
+polls the task again, up to 5 times, and stores a final state once both views
+agree; after that, the final state of the last poll, without logs, as before
+(see [Task tracking](operations.md#task-tracking)). Stored tasks get new
+fields, `tracking.disagreements` and `tracking.disagreed_poll`; tasks
+finished before stay as they are.
+
 **Task times of the TES instance:** once proTES has stored the logs of a
 finished task, `start_time` and `end_time` of each task log are now those
 that the TES instance reports, in UTC, no longer when proTES received and
