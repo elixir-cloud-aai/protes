@@ -1670,7 +1670,8 @@ def test_backend_gone_ends_tracking(
 @pytest.mark.parametrize(
     ("logs", "expected"),
     [
-        ([], []),
+        ([], [["GONE"]]),
+        (None, [["GONE"]]),
         ([{"system_logs": None}], [["GONE"]]),
         ([{"system_logs": ["first"]}], [["first", "GONE"]]),
         ([{"system_logs": ["a"]}, {"logs": []}], [["a"], ["GONE"]]),
@@ -1681,7 +1682,7 @@ def test_backend_gone_system_log(
     answers: list[int | str],
     scheduled: list[dict[str, Any]],
     polling: Polling,
-    logs: list[dict[str, Any]],
+    logs: list[dict[str, Any]] | None,
     expected: list[list[str]],
 ) -> None:
     """The system log is added to the last task log, also if it has none."""
@@ -1733,14 +1734,14 @@ def test_backend_gone_log_added_meanwhile(
     gone_expired(tasks, polling)
     collection: Any = AddsLog(tasks)
     assert not track_task_progress._gone_timed_out(
-        collection=collection, worker_id=ARGS["worker_id"]
+        collection=collection, worker_id=ARGS["worker_id"], poll=None
     )
     document = tasks.find_one({})
     assert document is not None
     assert document["task"]["state"] == "QUEUED"
     assert all(not log.get("system_logs") for log in document["task"]["logs"])
     assert track_task_progress._gone_timed_out(
-        collection=tasks, worker_id=ARGS["worker_id"]
+        collection=tasks, worker_id=ARGS["worker_id"], poll=None
     )
 
 
@@ -1755,7 +1756,7 @@ def test_backend_gone_last_log_not_document(
     tasks.update_one({}, {"$set": {"task.logs": [{"system_logs": ["a"]}, None]}})
     gone_expired(tasks, polling)
     assert track_task_progress._gone_timed_out(
-        collection=tasks, worker_id=ARGS["worker_id"]
+        collection=tasks, worker_id=ARGS["worker_id"], poll=None
     )
     document = tasks.find_one({})
     assert document is not None
@@ -1773,11 +1774,28 @@ def test_backend_gone_canceled_meanwhile(
     tasks.update_one({}, {"$set": {"task.state": "CANCELING"}})
     gone_expired(tasks, polling)
     assert not track_task_progress._gone_timed_out(
-        collection=tasks, worker_id=ARGS["worker_id"]
+        collection=tasks, worker_id=ARGS["worker_id"], poll=None
     )
     document = tasks.find_one({})
     assert document is not None
     assert document["task"]["state"] == "CANCELING"
+
+
+def test_backend_gone_other_chain(
+    tasks: Collection[dict[str, Any]], polling: Polling
+) -> None:
+    """A poll whose chain no longer tracks the task doesn't end it.
+
+    E.g., if a newer poll has got another answer meanwhile.
+    """
+    tasks.update_one({}, {"$set": {"tracking.poll": "newer"}})
+    gone_expired(tasks, polling)
+    assert not track_task_progress._gone_timed_out(
+        collection=tasks, worker_id=ARGS["worker_id"], poll="older"
+    )
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "QUEUED"
 
 
 def test_backend_gone_counts_from_first_answer(

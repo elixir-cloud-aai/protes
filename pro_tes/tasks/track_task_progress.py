@@ -623,20 +623,24 @@ def _deleted_after_cancel(
     return True
 
 
-def _gone_timed_out(collection: Collection[dict[str, Any]], worker_id: str) -> bool:
+def _gone_timed_out(
+    collection: Collection[dict[str, Any]], worker_id: str, poll: str | None
+) -> bool:
     """End the tracking of a task that its backend no longer has.
 
     That is, of an unfinished task whose backend has answered every poll for
     more than `polling.max_gone_time` seconds that it no longer has the task
     (`404`, `410`; since `GONE_SINCE_FIELD`), e.g., as it lost the task, or
     deleted it: its state is set to `SYSTEM_ERROR`, with a system log in its
-    last task log saying why, and no poll claims it any longer (also not a
-    poll delivered again). Tasks being canceled are `CANCELED` then instead
-    (cf. :py:func:`_deleted_after_cancel`).
+    last task log (a new one if it has none) saying why, and no poll claims
+    it any longer (also not a poll delivered again). Tasks being canceled are
+    `CANCELED` then instead (cf. :py:func:`_deleted_after_cancel`).
 
     Args:
         collection: Database collection of the tasks.
         worker_id: Worker identifier of the task.
+        poll: Identifier of the poll, which must still track the task (not
+            another chain of polls, which may have got another answer).
 
     Returns:
         Whether the tracking of the task ended.
@@ -659,7 +663,7 @@ def _gone_timed_out(collection: Collection[dict[str, Any]], worker_id: str) -> b
         # not `CANCELING`, e.g., if canceled meanwhile (cf.
         # :py:func:`_deleted_after_cancel`)
         "task.state": {"$in": States.CANCELABLE + States.UNDEFINED},
-        POLL_FIELD: {"$ne": TRACKING_ENDED},
+        POLL_FIELD: poll,
         GONE_SINCE_FIELD: {"$lt": time.time() - max_gone_time},
     }
     # logs whole, as projections of their fields drop elements that aren't
@@ -676,6 +680,10 @@ def _gone_timed_out(collection: Collection[dict[str, Any]], worker_id: str) -> b
             *(logs[-1].get("system_logs") or []),
             message,
         ]
+    elif not logs:
+        # missing, `null` or empty: a task log with the system log only
+        query["task.logs"] = {"$size": 0} if isinstance(logs, list) else None
+        fields["task.logs"] = [{"logs": [], "outputs": [], "system_logs": [message]}]
     result = collection.update_one(query, {"$set": fields})
     if not result.modified_count:
         return False
@@ -805,7 +813,12 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False) -> None:
         if (
             _deleted_after_cancel(collection=collection, worker_id=worker_id, exc=exc)
             or _cancel_timed_out(collection=collection, worker_id=worker_id)
-            or (gone and _gone_timed_out(collection=collection, worker_id=worker_id))
+            or (
+                gone
+                and _gone_timed_out(
+                    collection=collection, worker_id=worker_id, poll=kwargs["poll"]
+                )
+            )
         ):
             return
         # also if the backend is no longer configured or discovered (for the
