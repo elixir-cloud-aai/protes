@@ -30,7 +30,7 @@ import tes
 
 from pro_tes.accounting import Accounting
 from pro_tes.app import init_app
-from pro_tes.celery_worker import celery
+from pro_tes.celery_worker import PREFETCH_MULTIPLIER, celery
 from pro_tes.config_models import CustomConfig, Polling
 from pro_tes.ga4gh.tes import backends
 from pro_tes.ga4gh.tes.models import TesExecutorLog, TesTaskLog
@@ -2172,13 +2172,20 @@ def test_messages_acknowledged_late() -> None:
     """Polls are acknowledged after they ran.
 
     So that the broker delivers them again if the worker is lost; retries
-    (while MongoDB is unavailable) are not limited. Each process reserves
-    enough messages for polls held until they are due (cf. issue #543).
+    (while MongoDB is unavailable) are not limited.
     """
     assert TRACK.acks_late
     assert TRACK.reject_on_worker_lost
     assert TRACK.max_retries is None
-    assert celery.conf.worker_prefetch_multiplier == 32
+
+
+def test_prefetch_sized_for_held_polls() -> None:
+    """Each process reserves messages for polls held until they are due.
+
+    With a multiplier of 1, two tasks whose polls backed off stopped the
+    polls of all other tasks (cf. issues #543 and #548).
+    """
+    assert celery.conf.worker_prefetch_multiplier == PREFETCH_MULTIPLIER == 32
 
 
 def test_logs_missing(

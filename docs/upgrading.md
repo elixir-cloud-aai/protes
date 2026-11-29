@@ -167,11 +167,13 @@ final state at the earliest.
 **Worker prefetch (no action needed for most setups):** the Celery worker
 now reserves 32 messages per process (`worker_prefetch_multiplier`, was 1),
 and the Helm chart's `worker.command` passes `--prefetch-multiplier=32`.
-With RabbitMQ 4, the worker's window didn't grow for polls it holds until
-they are due, so two tasks whose polls backed off (e.g., while their TES
+With RabbitMQ 4 (as in the chart and Compose since 0.6.0; RabbitMQ 3 was not
+affected), the worker's window didn't grow for polls it holds until they
+are due, so two tasks whose polls backed off (e.g., while their TES
 instance was down) stopped the polls of all other tasks, including new
 ones, for up to `polling.max_wait` seconds (see [Task
-tracking](operations.md#task-tracking)). Deployments that set their own
+tracking](operations.md#task-tracking), also for the limits of larger
+values). Deployments that set their own
 `worker.command` (or run the worker with another command) without
 `--prefetch-multiplier` get the new default from the worker; those that set
 a lower value raise it above the number of tasks each worker process

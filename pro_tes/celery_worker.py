@@ -49,8 +49,9 @@ def create_celery_app(foca: Foca) -> Celery:
 # QoS applies a changed prefetch count only to later consumers), so held
 # polls fill concurrency x multiplier messages, and further polls, also the
 # first ones of new tasks, wait in the broker until a held poll is due
-# (cf. issue #543). The window must exceed the polls held at once; the Helm
-# chart passes the same value (`--prefetch-multiplier`)
+# (cf. issues #543 and #548). The window must exceed the polls held at
+# once (see "Task tracking" in `docs/operations.md`); the Helm chart passes
+# the same value (`--prefetch-multiplier`)
 PREFETCH_MULTIPLIER = 32
 
 celery: Celery = create_celery_app(foca)

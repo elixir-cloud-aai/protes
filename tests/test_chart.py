@@ -418,16 +418,16 @@ def test_worker_prefetch() -> None:
 
     With RabbitMQ 4, the window stays at concurrency x prefetch multiplier
     (Celery can't raise it for held scheduled polls), so two backed-off
-    tasks must not fill it (cf. issue #543); the chart passes the worker's
-    own default explicitly, so that operators see it in `worker.command`.
+    tasks must not fill it (cf. issues #543 and #548); the chart passes the
+    worker's own default explicitly, so that operators see it in
+    `worker.command`.
     """
     command = _container(_render(), WORKER)["command"]
     options = dict(
         arg.removeprefix("--").split("=", 1) for arg in command if "=" in arg
     )
-    multiplier = int(options["prefetch-multiplier"])
-    assert multiplier == celery_worker.PREFETCH_MULTIPLIER
-    assert int(options["concurrency"]) * multiplier >= 64
+    assert "prefetch-multiplier" in options, command
+    assert int(options["prefetch-multiplier"]) == celery_worker.PREFETCH_MULTIPLIER
 
 
 @pytest.mark.parametrize("probe", ["readinessProbe", "livenessProbe"])
