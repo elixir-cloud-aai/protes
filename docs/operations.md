@@ -49,7 +49,17 @@ tracking has to be resumed first): then, e.g., if the TES instance was
 decommissioned, keeps failing or keeps reporting the task as running, the task
 is set to `SYSTEM_ERROR`, its tracking ends, and a warning is logged (`not
 canceled within ... seconds`); it may still run at the TES instance, so check
-there. After
+there. Other unfinished tasks that the TES instance keeps answering it no
+longer has (`404` or `410`; e.g., if it lost or deleted them) are polled on
+for `polling.max_gone_time` seconds (default 3600; counted from the first of
+these answers in a row, any other answer starts again): then the first poll
+after that time sets them to `SYSTEM_ERROR`, adds a system log to the task
+(`no longer has the task`), ends their tracking and logs a warning
+(`its backend no longer has the task`). This can't be undone: a TES
+instance (or a proxy in front of it) that answers `404` for all its tasks
+for that long, e.g., after its base path changed, ends the tracking of all of
+them, as does a first poll answered `404` after the workers were down for
+longer; raise `max_gone_time` (or stop the workers) for such changes. After
 `polling.attempts` consecutive failed polls (e.g., while the TES instance or
 the identity provider is down), the state of the task is `UNKNOWN` until the
 TES instance answers again, and polls back off to every `polling.max_wait`
@@ -63,6 +73,46 @@ seconds, about 30 tasks. Raise `--concurrency` (processes per worker) or the
 number of workers for more unfinished tasks, and watch the queue length in
 Flower or RabbitMQ: if polls wait in the queue, tasks are polled less often
 than configured, but are still tracked.
+
+Each poll schedules the next one with a delay (`wait`, or up to `max_wait`
+seconds while polls back off), and the worker holds the message of a
+scheduled poll, unacknowledged, until it is due. A worker reserves at most
+concurrency x prefetch multiplier messages (`--concurrency`,
+`--prefetch-multiplier`; the multiplier is 32 by default, as in the Helm
+chart's `worker.command`, i.e., a window of 64 messages with the chart's 2
+processes). With RabbitMQ 4, Celery can't widen this window for held polls
+(it uses per-consumer prefetch limits, and a changed limit applies only to
+later consumers; with RabbitMQ 3, the window grew with each held poll).
+Once held polls fill it, further polls, also the first polls of new tasks,
+wait in the queue until a held poll is due: e.g., with a multiplier of 1,
+two tasks whose TES instance is down (polls backed off to 600 seconds)
+delayed the tracking of all other tasks by up to 10 minutes. The window
+only moves this limit: if more tasks than it holds back off at once (e.g.,
+64 tasks of a TES instance that is down), the others wait again.
+
+Size the multiplier to the number of tasks each worker process tracks at
+once (unfinished tasks divided by the processes of all workers), but not
+far beyond, as a larger window has costs:
+
+- Reserved messages stay unacknowledged until their poll has run, also
+  while they wait behind the other polls of the window, and RabbitMQ
+  closes the channel of a worker that holds a message for longer than its
+  acknowledgement timeout (`consumer_timeout`, 30 minutes by default),
+  which returns all of its messages. A message waits up to `max_wait`,
+  plus the polls ahead of it in its worker process once it is due (up to
+  the multiplier). A poll makes up to four requests (a token from the
+  identity provider, a probe of a discovered TES instance, and the task in
+  the views `MINIMAL` and, once it has finished, `FULL`), each limited by
+  the timeouts in [Configuration](configuration.md) (`custom.tes.timeout`
+  counts the time without data, so a TES instance that answers slowly can
+  take longer). With the defaults, polls of a TES instance that doesn't
+  answer take about 20 seconds each, so 32 of them plus a `max_wait` of 600
+  seconds stay below 30 minutes; with slower polls, a larger multiplier or
+  a larger `max_wait`, raise `consumer_timeout` in RabbitMQ's
+  configuration, or lower the multiplier.
+- Polls are spread less evenly over several workers.
+- A worker that shuts down returns more held polls to the broker (see
+  below).
 
 Polls are acknowledged after they ran (`acks_late`), so the broker delivers
 the poll of a worker that is lost (e.g., killed after its grace period)

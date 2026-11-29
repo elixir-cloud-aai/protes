@@ -42,12 +42,20 @@ def create_celery_app(foca: Foca) -> Celery:
         raise
 
 
+# Messages each worker process reserves. Polls are scheduled with a
+# countdown: the worker holds their messages, unacknowledged, until they are
+# due (up to `polling.max_wait` seconds for tasks whose polls back off).
+# With RabbitMQ 4, Celery can't widen the window for them (per-consumer
+# QoS applies a changed prefetch count only to later consumers), so held
+# polls fill concurrency x multiplier messages, and further polls, also the
+# first ones of new tasks, wait in the broker until a held poll is due
+# (cf. issues #543 and #548). The window must exceed the polls held at
+# once (see "Task tracking" in `docs/operations.md`); the Helm chart passes
+# the same value (`--prefetch-multiplier`)
+PREFETCH_MULTIPLIER = 32
+
 celery: Celery = create_celery_app(foca)
-# Each worker process reserves one message at a time (tracking messages are
-# acknowledged after their poll), so that messages wait in the broker, not
-# in a busy worker; messages of scheduled polls are reserved until they are
-# due anyway
-celery.conf.worker_prefetch_multiplier = 1
+celery.conf.worker_prefetch_multiplier = PREFETCH_MULTIPLIER
 
 
 @worker_init.connect

@@ -11,8 +11,10 @@
 # sign the chart (`release-image`), and create the GitHub release with the
 # chart and its signature attached, in a job without secrets and signing
 # identity (`publish`; see "Verifying images and charts" in
-# `docs/operations.md`). `push` and `release-image` each need approval in
-# the `release` environment (in releases; dry runs never enter it).
+# `docs/operations.md`), and, independently of it, register the tagged image
+# at Pubgrade, if it is configured (`notify`). `push` and `release-image`
+# each need approval in the `release` environment (in releases; dry runs
+# never enter it), and so does `notify` if Pubgrade is configured.
 # Re-running all jobs builds, scans, signs and tags a new digest (and
 # packages the chart again), unless the GitHub release is published
 # already: then `release-image` fails before it attests, signs or tags
@@ -663,6 +665,45 @@ jobs:
                   exit 1
               fi
           done
+
+  # Registers the image at Pubgrade (publish mode, elixir-cloud-aai/Pubgrade#33)
+  # with Pubgrade's action `actions/notify`, which notifies the subscribed
+  # deployments, once `release-image` has tagged it `X.Y.Z` (the tag that
+  # their sidecars pull); it doesn't wait for the GitHub release (`publish`),
+  # and `publish` doesn't wait for it. The action is pinned to the commit of
+  # a Pubgrade release. It checks its inputs, masks the token and retries
+  # only requests that never reached Pubgrade (no connection), so that one
+  # run registers the build at most once; a failed run says so, and
+  # re-running this job sends it again. The token is a secret of the
+  # `release` environment, like the other release credentials, so this job
+  # needs an approval there, too. The job only runs for tag pushes (dry runs
+  # never enter the `release` environment; they skip `release-image` anyway)
+  # and if the variable `PUBGRADE_URL` is set (an organization variable):
+  # variables of an environment aren't visible to a job's `if:` (it is
+  # evaluated before the job enters the environment), and a check in a step
+  # would leave every release without Pubgrade waiting for an approval that
+  # serves nothing. The step fails if `PUBGRADE_REPOSITORY_ID` or
+  # `PUBGRADE_TOKEN` is missing or invalid. See "Pubgrade" in
+  # `docs/development.md` for where to set them
+  notify:
+    name: Notify Pubgrade
+    needs: [prepare, release-image]
+    if: github.event_name == 'push' && vars.PUBGRADE_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions: {}
+    steps:
+      # The tag `release-image` pushed, without `docker.io/`, the form
+      # Pubgrade and its sidecars expect (as in tesk-api)
+      - name: Notify Pubgrade
+        uses: elixir-cloud-aai/Pubgrade/actions/notify@344a58adc1c871135f86c404eb33ed91011886ad # v0.3.0
+        with:
+          url: ${{ vars.PUBGRADE_URL }}
+          repository-id: ${{ vars.PUBGRADE_REPOSITORY_ID }}
+          token: ${{ secrets.PUBGRADE_TOKEN }}
+          image: ${{ vars.DOCKERHUB_ORG || 'elixircloud' }}/protes:${{ needs.prepare.outputs.version }}
+          git-tag: ${{ github.ref_name }}
 
   # Creates the GitHub release with the chart and its Sigstore bundle. No
   # environment and no signing identity: it needs no secrets, only

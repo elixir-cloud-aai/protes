@@ -534,6 +534,12 @@ per process at a time (`--concurrency=2` by default), so a few processes
 track many tasks: raise the concurrency, `worker.replicas` and
 `worker.resources` if polls wait in the queue (see [Task
 tracking](https://protes.readthedocs.io/en/latest/operations/#task-tracking)).
+The worker holds the polls that are scheduled but not yet due in a window
+of `--concurrency` x `--prefetch-multiplier` messages (2 x 32 by default),
+which doesn't grow with RabbitMQ 4: once held polls fill it, other polls
+wait (see [Task
+tracking](https://protes.readthedocs.io/en/latest/operations/#task-tracking)
+for how to size it).
 Each process reads up to `config.custom.tes.max_response_size` bytes (10 MiB
 by default) of each response of a TES instance, which takes about 7 times
 as much memory: raise `worker.resources` (and `protes.resources`) with it.
