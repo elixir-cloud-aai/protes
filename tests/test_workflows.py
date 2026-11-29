@@ -873,10 +873,17 @@ def test_release_state_check_runs(
 # all other events (dry runs)
 RELEASE = "github.event_name == 'push'"
 DRY_RUN = "github.event_name != 'push'"
-# The jobs of the release workflow that run in releases only: the only ones
-# that attest or sign, with the signing identity (`id-token: write`) and the
-# Docker Hub credentials, as the jobs that sign in `ci.yml`
+# The jobs of the release workflow that may sign: the only ones that attest
+# or sign, with the signing identity (`id-token: write`) and the Docker Hub
+# credentials, as the jobs that sign in `ci.yml`; they run in releases only
 RELEASE_JOBS = {"release-image"}
+# The condition of `notify`, which registers the image at Pubgrade where the
+# variable `PUBGRADE_URL` is set (with a secret of the `release`
+# environment, but no signing identity)
+NOTIFY_IF = RELEASE + " && vars.PUBGRADE_URL != ''"
+# All jobs that run for tag pushes only, with their conditions: the signing
+# jobs (`RELEASE_JOBS`) and `notify`
+TAG_PUSH_JOB_IFS = {**dict.fromkeys(RELEASE_JOBS, RELEASE), "notify": NOTIFY_IF}
 # The steps of the other jobs that use the Docker Hub credentials or the
 # signature: in releases only
 RELEASE_ONLY = {
@@ -934,8 +941,9 @@ def test_release_triggers() -> None:
 def test_dry_run_environment() -> None:
     """Dry runs never enter the `release` environment.
 
-    Only `push` and `release-image` run in an environment, `release`, and
-    only for tag pushes (`release-image` runs for tag pushes only).
+    Only `push`, `release-image` and `notify` run in an environment,
+    `release`, and only for tag pushes (`release-image` and `notify` run for
+    tag pushes only).
     """
     jobs = _load(WORKFLOWS / "release.yml")["jobs"]
     environments = {
@@ -943,10 +951,12 @@ def test_dry_run_environment() -> None:
         for job_id, job in jobs.items()
         if "environment" in job
     }
-    assert set(environments) == {"push", "release-image"}
+    assert set(environments) == {"push", "release-image", "notify"}
     assert environments["push"] == "${{ " + RELEASE + " && 'release' || '' }}"
     assert environments["release-image"]["name"] == "release"
-    assert jobs["release-image"]["if"] == RELEASE
+    assert environments["notify"] == "release"
+    for job_id, condition in TAG_PUSH_JOB_IFS.items():
+        assert jobs[job_id]["if"] == condition, job_id
 
 
 def test_dry_run_skips_release_steps() -> None:
@@ -957,8 +967,8 @@ def test_dry_run_skips_release_steps() -> None:
     """
     jobs = _load(WORKFLOWS / "release.yml")["jobs"]
     for job_id, job in jobs.items():
-        if job_id in RELEASE_JOBS:
-            assert job["if"] == RELEASE, job_id
+        if job_id in TAG_PUSH_JOB_IFS:
+            assert job["if"] == TAG_PUSH_JOB_IFS[job_id], job_id
             continue
         # Nothing that all steps of the job inherit
         settings = {key: value for key, value in job.items() if key != "steps"}
@@ -1029,6 +1039,45 @@ def test_publish_after_release_image() -> None:
     latest = steps["Check whether this is the highest release"]
     assert "if" not in latest
     assert latest == _release_steps("release-image")[latest["name"]]
+
+
+def test_notify_job() -> None:
+    """`notify` registers the tagged image at Pubgrade, if it is configured.
+
+    It runs after `release-image`, which tags the image `X.Y.Z` that the
+    sidecars pull, for tag pushes where the variable `PUBGRADE_URL` is set,
+    in the `release` environment (secret `PUBGRADE_TOKEN`), without
+    permissions, with Pubgrade's action pinned to the commit of a release.
+    `publish` doesn't wait for it.
+    """
+    jobs = _load(WORKFLOWS / "release.yml")["jobs"]
+    notify = jobs["notify"]
+    assert notify["name"] == "Notify Pubgrade"
+    assert notify["needs"] == ["prepare", "release-image"]
+    assert notify["if"] == NOTIFY_IF
+    assert notify["environment"] == "release"
+    assert notify["permissions"] == {}
+    (step,) = notify["steps"]
+    assert re.fullmatch(
+        r"elixir-cloud-aai/Pubgrade/actions/notify@[0-9a-f]{40}", step["uses"]
+    )
+    assert step["with"] == {
+        "url": "${{ vars.PUBGRADE_URL }}",
+        "repository-id": "${{ vars.PUBGRADE_REPOSITORY_ID }}",
+        "token": "${{ secrets.PUBGRADE_TOKEN }}",
+        "image": (
+            "${{ vars.DOCKERHUB_ORG || 'elixircloud' }}/protes:"
+            "${{ needs.prepare.outputs.version }}"
+        ),
+        "git-tag": "${{ github.ref_name }}",
+    }
+    # Dependabot updates pins that name their release; the YAML drops
+    # comments, so the file's text is searched
+    text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+    assert re.search(
+        re.escape(step["uses"]) + r" # v\d+\.\d+\.\d+$", text, re.MULTILINE
+    )
+    assert "notify" not in jobs["publish"]["needs"]
 
 
 @pytest.mark.parametrize(
