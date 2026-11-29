@@ -2,7 +2,8 @@
 
 The [release notes](changelog.md) list the breaking changes of each release.
 This page describes how existing setups and data are affected, and what to
-change: first for upgrades from 0.7.0 ([To version
+change: first for upgrades from 0.8.0 ([To version
+0.9.0](#to-version-090)), then from 0.7.0 ([To version
 0.8.0](#to-version-080)), then from 0.6.0 ([To version
 0.7.0](#to-version-070)), then from 0.5.0 ([To version
 0.6.0](#to-version-060)), then from 0.4.0 ([To version
@@ -10,6 +11,23 @@ change: first for upgrades from 0.7.0 ([To version
 0.4.0](#to-version-040)), then for deployments from before 0.3.0, i.e.,
 images tagged by date, on FOCA 0.12 ([From versions before
 0.3.0](#from-versions-before-030)), which apply the steps of both parts.
+
+## To version 0.9.0
+
+**Usage per named user (with accounting):** the usage records of tasks
+that a service client ran for a user it named (see [Acting for
+users](access-control.md#acting-for-users)) now hold that user
+(`acting_for`), which is personal data, as the owner (`user_id`): delete
+or clear it on request as described in [Usage
+records](operations.md#usage-records). Admins can split the totals of
+`GET /usage` by those users (`group_by=acting_for`) or limit them to one
+(`acting_for=<sub>`, see [Usage](api.md#usage)); the default response is
+unchanged, and execution reports still hold no personal data. Records of
+tasks that finished before have no `acting_for` and count as run for no
+one. proTES creates a new index of the collection `usage` (`acting_for`,
+`finished_at`) on startup; config overlays that replace the indexes of the
+collection (e.g., for a TTL index, see [Usage
+records](operations.md#usage-records)) add it there too.
 
 ## To version 0.8.0
 

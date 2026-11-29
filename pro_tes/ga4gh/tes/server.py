@@ -132,8 +132,11 @@ def GetUsage(*args: Any, **kwargs: Any) -> dict[str, Any]:
 
     Args:
         *args: Variable length argument list.
-        **kwargs: Arbitrary keyword arguments: the user (`user_id`) and the
-            time range (`since`, `until`) of the tasks, if any.
+        **kwargs: Arbitrary keyword arguments: the user (`user_id`), the
+            user that service clients ran the tasks for (`acting_for`) and
+            the time range (`since`, `until`) of the tasks, if any, and the
+            grouping of the totals (`group_by`, checked against the API
+            spec).
 
     Returns:
         Whether resources are recorded (`recording`, cf.
@@ -145,6 +148,8 @@ def GetUsage(*args: Any, **kwargs: Any) -> dict[str, Any]:
         user_id=kwargs.get("user_id"),
         since=_parse_time(kwargs.get("since"), "since"),
         until=_parse_time(kwargs.get("until"), "until"),
+        acting_for=kwargs.get("acting_for"),
+        group_by=kwargs.get("group_by", "user_id"),
     )
     return {
         "recording": get_custom_config(CustomConfig).accounting.enabled,

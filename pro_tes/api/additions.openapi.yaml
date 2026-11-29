@@ -105,6 +105,27 @@ paths:
         description: Only the tasks of this user (their owner, `user_id`).
         schema:
           type: string
+      - name: acting_for
+        in: query
+        required: false
+        description: >-
+          Only the tasks that service clients ran for this user (named when
+          they created the tasks, in the form of owners; `acting_for`), not
+          those that the user owns.
+        schema:
+          type: string
+      - name: group_by
+        in: query
+        required: false
+        description: >-
+          Totals per owner of the tasks (`user_id`, the default), or per owner
+          and the user that a service client ran the tasks for (`acting_for`).
+        schema:
+          type: string
+          enum:
+          - user_id
+          - acting_for
+          default: user_id
       - name: since
         in: query
         required: false
@@ -129,7 +150,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/UsageReport'
         400:
-          description: '`since` or `until` is no valid time.'
+          description: >-
+            `since` or `until` is no valid time, or `group_by` is no grouping
+            of the list.
           content:
             application/json:
               schema:
@@ -238,6 +261,13 @@ components:
           nullable: true
           description: >-
             The user (owner of the tasks); null for tasks without owner.
+        acting_for:
+          type: string
+          nullable: true
+          description: >-
+            With `group_by=acting_for` only: the user that the service client
+            owning the tasks ran them for; null for tasks run for no one
+            (e.g., created by users, or by service clients for themselves).
         tasks:
           type: integer
           description: Number of tasks.

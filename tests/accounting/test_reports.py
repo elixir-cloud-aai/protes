@@ -156,6 +156,7 @@ def add(
         ]
     document = {
         "user_id": "alice@example.org",
+        "acting_for": "carol@example.org",
         "groups": ["secret-group"],
         "task": {
             "id": task_id,
@@ -240,6 +241,9 @@ def test_reports_without_personal_data(usage: Collection[dict[str, Any]]) -> Non
     for secret in SECRETS:
         assert secret not in text
     assert "alice" not in text
+    # nor the user that a service client ran the task for
+    assert "carol" not in text
+    assert "acting_for" not in text
     assert "user" not in text
 
 

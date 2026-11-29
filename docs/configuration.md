@@ -850,8 +850,10 @@ right before they store its final state:
 
 Each record (collection `usage` of the database of the tasks) holds the
 owner of the task (`user_id`, as in the task document, see [Task
-owners](operations.md#task-owners)), the task identifier, the URL of the TES
-instance, the final state, the times, the requested resources and the
+owners](operations.md#task-owners)), the user that a service client ran the
+task for (`acting_for`, as in the task document, see [Acting for
+users](access-control.md#acting-for-users); `null` for other tasks), the
+task identifier, the URL of the TES instance, the final state, the times, the requested resources and the
 products above, and, for [execution reports](#execution-reports), the tool
 (name, version and identifiers, from the image of the first executor, with
 no version if it is given with a digest, and the tags `biotools_id` and

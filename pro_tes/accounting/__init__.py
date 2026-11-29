@@ -12,7 +12,9 @@ logs of the TES instance (`logs[].start_time` and `end_time`, or else those
 of its executors).
 
 Each record holds the owner of the task (`user_id`, the subject identifier
-that the task document holds already), the task identifier, the TES
+that the task document holds already), the user that a service client ran
+the task for (`acting_for`, likewise; admins may get the totals per such
+user), the task identifier, the TES
 instance, its final state, the times and the numbers; nothing else of the
 task. Records are kept apart from the tasks, so that the retention of
 finished tasks (:py:mod:`pro_tes.retention`) doesn't remove them; operators
@@ -33,7 +35,7 @@ The module is self-contained: the Celery worker calls
 its final state is stored, and the controllers of `GET /usage` and `GET
 /usage/reports` call :py:func:`usage_totals` and
 :py:func:`execution_reports`. It uses no other part of proTES than the
-fields of stored tasks (`user_id`, `task.id`, `task.resources`,
+fields of stored tasks (`user_id`, `acting_for`, `task.id`, `task.resources`,
 `task.executors[].image`, `task.tags`).
 """
 

@@ -187,10 +187,11 @@ def usage_record(
     task.
 
     Args:
-        document: Stored task, with its owner (`user_id`), identifier
-            (`task.id`), requested resources (`task.resources`), and the
-            images of its executors (`task.executors[].image`) and its tags
-            with tool identifiers (`task.tags`), if any.
+        document: Stored task, with its owner (`user_id`), the user that the
+            service client owning it ran it for (`acting_for`, if any),
+            identifier (`task.id`), requested resources (`task.resources`),
+            and the images of its executors (`task.executors[].image`) and
+            its tags with tool identifiers (`task.tags`), if any.
         logs: Task logs of the TES instance (`tes.TaskLog`).
         backend: URL of the TES instance.
         state: Final state of the task at its TES instance.
@@ -208,6 +209,8 @@ def usage_record(
         "_id": task.get("id"),
         "task_id": task.get("id"),
         "user_id": document.get("user_id"),
+        # personal data, as `user_id`; not in execution reports
+        "acting_for": document.get("acting_for"),
         "backend": backend,
         "state": state,
         "start_time": min((start for start, _ in spans), default=None),
@@ -261,6 +264,7 @@ def record_usage(
         projection={
             "_id": False,
             "user_id": True,
+            "acting_for": True,
             "task.id": True,
             "task.resources": True,
             # for the tool of execution reports only

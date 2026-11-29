@@ -166,6 +166,9 @@ db:
             - keys:
                 user_id: 1
                 finished_at: 1
+            - keys:
+                acting_for: 1
+                finished_at: 1
 
 # API configuration
 # Cf. https://foca.readthedocs.io/en/latest/configuration/api/
