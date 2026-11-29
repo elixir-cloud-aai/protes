@@ -787,6 +787,52 @@ The release workflow installs a fixed Helm version (`version:` of
 `azure/setup-helm` in `release.yml`). Dependabot updates the action, but not
 that version: bump it by hand.
 
+### Pubgrade
+
+Once `release-image` has tagged the image `X.Y.Z` (without waiting for the
+GitHub release, which doesn't wait for it either), the job `notify`
+("Notify Pubgrade") registers that image (`elixircloud/protes:X.Y.Z`, or
+the organization in `DOCKERHUB_ORG`), with the release tag, at
+[Pubgrade](https://github.com/elixir-cloud-aai/Pubgrade) (`POST
+/repositories/{id}/builds`, through Pubgrade's action
+[`actions/notify`](https://github.com/elixir-cloud-aai/Pubgrade/tree/344a58adc1c871135f86c404eb33ed91011886ad/actions/notify),
+pinned to the commit of a Pubgrade release, which Dependabot updates).
+Pubgrade notifies the deployments that subscribed to upgrades, also for
+pre-releases, if they subscribed to those, and their
+[Pubgrade-Sidecar](https://github.com/elixir-cloud-aai/Pubgrade-Sidecar)
+rolls the image out. The action masks the token and retries a request only
+if it never reached Pubgrade, so that one run registers the build at most
+once. This needs Pubgrade's publish mode
+([#33](https://github.com/elixir-cloud-aai/Pubgrade/issues/33)) and these
+settings:
+
+Setting | Kind | Where | Meaning
+--- | --- | --- | ---
+`PUBGRADE_URL` | Variable | Organization or repository | Base URL of the Pubgrade API, with `https://`. Switches the notification on.
+`PUBGRADE_REPOSITORY_ID` | Variable | Repository, or the `release` environment | The identifier from registering the repository in Pubgrade
+`PUBGRADE_TOKEN` | Secret | The `release` environment | The access token from registering the repository in Pubgrade
+
+Without `PUBGRADE_URL`, the job is skipped (e.g., in forks), so releases
+don't wait for its approval; dry runs always skip it. Upstream,
+`PUBGRADE_URL` is an organization variable, so the job runs in every
+release: an admin registers the repository at Pubgrade and sets the other
+two settings before the first release with the job. Don't set
+`PUBGRADE_URL` in the `release` environment: a job's condition is evaluated
+before the job enters its environment, so a variable there doesn't switch
+the job on (and would override the URL within the job). With
+`PUBGRADE_URL`, the job waits for an approval in the `release` environment,
+like `push` and `release-image`, and fails if one of the other settings is
+missing or invalid: the identifier and the token may only hold letters,
+digits, `.`, `~` and `-` (as Pubgrade issues them). If only this job fails
+or is rejected, the image and the GitHub release are published all the
+same: fix the settings and re-run the failed job, which notifies the
+deployments without a new release, or leave it; don't release a new version
+for it. Unless it failed on an invalid setting or with "Could not reach
+Pubgrade (curl exit status 6)" or "(… 7)" (no connection), Pubgrade may
+have registered the build all the same: check the repository's builds
+(`GET /repositories/{id}/builds`) before re-running it, as re-running
+notifies the subscribed deployments again.
+
 ### Dry runs of the release
 
 The release workflow also runs as a dry run, without a tag and without
@@ -818,6 +864,8 @@ generated notes are those of that release), with these differences:
   `publish`, with the steps of `release-image`. The only permission to
   write of a dry run is that of `publish` to the repository's contents, for
   the draft release;
+- it never notifies Pubgrade: `notify` runs for tag pushes only (see
+  [Pubgrade](#pubgrade));
 - the chart is packaged and checked as for the release (with the published
   image as its default);
 - nothing is attested by GitHub or signed (both would add entries to the
