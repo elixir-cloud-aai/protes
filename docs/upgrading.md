@@ -71,13 +71,72 @@ Delete those you don't want by their `_id` (`db.policy_rules.deleteMany({
 _id: { $in: [...] } })`; rules added in the database directly may have no
 `id`), then restart all instances of proTES.
 
+**Listing tasks without the role `user` (behaviour change, rules
+renamed):** `GET /tasks` is now allowed for every authenticated caller, also
+without a role (it shows only the caller's own tasks, so nothing of others
+becomes visible). The rule
+`users-create-list-tasks` is split into `users-create-tasks` (`POST /tasks`,
+role `user`) and `authenticated-list-tasks` (`GET /tasks`, any authenticated
+caller), so that owners who lost the role `user` (e.g., whose group
+membership was revoked) still list their tasks, as they could already read
+and cancel them; the list still shows only the caller's own tasks. If a
+config overlay of yours names `users-create-list-tasks`, proTES refuses to
+start (before it stores any rule, so running instances keep theirs): a
+rule under the old name would be added next to the new ones, not change
+them, so the overlay that earlier versions documented to stop task
+creation (`users-create-list-tasks` with `(GET)|(HEAD)` only) would let
+users create tasks again. An overlay that removes it
+(`users-create-list-tasks: null`) stops the start too, with FOCA's error
+naming the unknown rule. Rename it; to stop task creation, set
+`users-create-tasks: null`. To keep listing for the role `user` only, set
+`authenticated-list-tasks: null` and add a rule of your own, e.g.,
+`users-list-tasks: [p, user, /ga4gh/tes/v1/tasks, (GET)|(HEAD)]`. Every
+token that your identity providers issue for proTES now reaches the task
+listing, which costs more than a refusal (see
+[Task ownership](access-control.md#task-ownership)): with a broad identity
+provider, limit request rates at the ingress, or list for the role `user`
+only as above.
+
 **API keys for TES instances (optional):** this release adds API keys for
-TES instances (`auth: api_key`), opt-in; apart from the permissions API
-above, configurations, values and stored data of 0.7.0 work unchanged. To
-reach a TES instance that accepts API keys but no tokens of
-proTES (e.g., Poiesis), see [API keys of TES
+TES instances (`auth: api_key`), opt-in; apart from the permissions API and
+the task listing above, configurations, values and stored data of 0.7.0
+work unchanged. To reach a TES instance that accepts API keys but no tokens
+of proTES (e.g., Poiesis), see [API keys of TES
 instances](access-control.md#api-keys-of-tes-instances), and with the Helm
 chart its README (`tes.backends`, Secrets).
+
+**Execution reports without URL queries (no action needed):** [execution
+reports](api.md#execution-reports) (`GET /usage/reports`) name TES
+instances that are not listed in `custom.accounting.reports.backends` by
+their URL as recorded. proTES records URLs normalized by FOCA, without
+query, fragment and user info, so reports of 0.7.0 held none either. As a
+safeguard for records that hold them anyway (e.g., imported or edited by
+hand), reports now leave out query, fragment and user info, and name no
+TES instance for malformed URLs and URLs with an `@` after their host (list
+such TES instances in `reports.backends` to credit them); recorded URLs
+are normalized to find their TES instance in `reports.backends`. This applies
+when reports are made, not when tasks are recorded: stored records are not
+changed, and need no migration.
+
+**Final states checked against the view `FULL`:** when a TES instance reports
+a final state, but another state in the view `FULL` that proTES gets for the
+logs (e.g., a TESK that briefly answers `SYSTEM_ERROR` while the Job of a task
+is finishing), proTES no longer stores the first state without logs. It
+polls the task again, up to 5 times, and stores a final state once both views
+agree; after that, the final state of the last poll, without logs, as before
+(see [Task tracking](operations.md#task-tracking)). Stored tasks get new
+fields, `tracking.disagreements` and `tracking.disagreed_poll`; tasks
+finished before stay as they are.
+
+**Task times of the TES instance:** once proTES has stored the logs of a
+finished task, `start_time` and `end_time` of each task log are now those
+that the TES instance reports, in UTC, no longer when proTES received and
+forwarded the task (see [Tasks](api.md#tasks), also for the exceptions);
+`creation_time` still says when proTES received it. Clients that read the
+first log's times as proTES's own get the run time of the task instead.
+Tasks finished before the upgrade keep proTES's times; the retention of
+finished tasks (`custom.retention`) is not affected, as it counts from their
+final state at the earliest.
 
 **Tested TES implementations:** CI tested this release against Funnel
 0.12.3 (TES 1.1, by the label `tes.version` and from its service info),
@@ -1035,7 +1094,8 @@ Remove the keys that had no effect from config overlays: all of
 
 API specifications (`api.specs`) and access control rules
 (`security.access_control.policies`) of the base config are named entries
-(the spec `tes`; rules `users-create-list-tasks`,
+(the spec `tes`; rules `users-create-list-tasks` (split in 0.8.0, see
+[To version 0.8.0](#to-version-080)),
 `owners-get-cancel-tasks`, `owners-get-provenance`, `admins-get-provenance`,
 `users-list-plugins`, `users-get-plugins`, `admins-list-add-permissions`
 and `admins-manage-permissions`; the last two removed in 0.8.0, see

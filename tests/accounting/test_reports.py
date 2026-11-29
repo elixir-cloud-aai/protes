@@ -357,12 +357,129 @@ def test_trusted_images_configured(usage: Collection[dict[str, Any]]) -> None:
     assert report["tool_identifier"][-1] == "docker://registry.example.org/team/bwa"
 
 
-def test_report_without_backend(usage: Collection[dict[str, Any]]) -> None:
+@pytest.mark.parametrize("backend", ["", None, 42])
+def test_report_without_backend(
+    usage: Collection[dict[str, Any]], backend: Any
+) -> None:
     """Records without valid URL of their TES instance name only proTES."""
-    add(usage, task_id="T1", backend="")
+    add(usage, task_id="T1")
+    usage.update_one({}, {"$set": {"backend": backend}})
     (report,) = execution_reports(usage, ExecutionReports())
     validate([report])
     assert [item["infra_name"] for item in report["infra"]] == ["proTES"]
+
+
+@pytest.mark.parametrize(
+    ("backend", "name", "identifier"),
+    [
+        (
+            "https://tes.example.org/ga4gh?token=TOKEN_VALUE",
+            "tes.example.org",
+            "https://tes.example.org/ga4gh",
+        ),
+        (
+            "https://tes.example.org#TOKEN_VALUE",
+            "tes.example.org",
+            "https://tes.example.org",
+        ),
+        (
+            "https://tes.example.org:8443/?key=TOKEN_VALUE#TOKEN_VALUE",
+            "tes.example.org",
+            "https://tes.example.org:8443/",
+        ),
+        ("https://tes.example.org?", "tes.example.org", "https://tes.example.org"),
+        (
+            "https://TOKEN_VALUE@tes.example.org",
+            "tes.example.org",
+            "https://tes.example.org",
+        ),
+        (
+            "https://alice:TOKEN_VALUE@[2001:db8::1]:8443/tes?k=TOKEN_VALUE",
+            "2001:db8::1",
+            "https://[2001:db8::1]:8443/tes",
+        ),
+    ],
+)
+def test_report_backend_url_stripped(
+    usage: Collection[dict[str, Any]], backend: str, name: str, identifier: str
+) -> None:
+    """TES instances named by URL are reported without query and fragment.
+
+    And without user info, in case a record holds any (proTES records
+    normalized URLs, without them): all of them may hold credentials (e.g.,
+    an API key in the query), which reports must not.
+    """
+    add(usage, backend=backend)
+    (report,) = execution_reports(usage, ExecutionReports())
+    validate([report])
+    assert report["infra"][0] == {
+        "infra_name": name,
+        "infra_identifier": [identifier],
+    }
+    text = json.dumps(report)
+    assert "TOKEN_VALUE" not in text
+    assert "alice" not in text
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        "https://alice:TOKEN/VALUE@tes.example.org/x",
+        "https://alice:TOKEN#VALUE@tes.example.org",
+        "https://alice:TOKEN?VALUE@tes.example.org",
+        "https://tes.example.org/ga4gh?user=alice@example.org",
+        "http://[::1/alice",
+        "//tes.example.org/alice",
+        "http://alice:TOKEN\uff03VALUE@tes.example.org/",
+    ],
+)
+def test_report_backend_ambiguous_url(
+    usage: Collection[dict[str, Any]], backend: str
+) -> None:
+    """Malformed URLs and URLs with an `@` after their host name no TES instance.
+
+    The host of the latter can't be told apart from user info (e.g., a
+    password with an unencoded `/`), so only proTES is named.
+    """
+    add(usage, backend=backend)
+    (report,) = execution_reports(usage, ExecutionReports())
+    validate([report])
+    assert [item["infra_name"] for item in report["infra"]] == ["proTES"]
+    text = json.dumps(report)
+    assert "TOKEN" not in text
+    assert "alice" not in text
+
+
+@pytest.mark.parametrize(
+    "backend",
+    [
+        "https://tes.example.org?token=TOKEN_VALUE",
+        "HTTPS://TES.example.org:443/#TOKEN_VALUE",
+        "https://tes.example.org/?",
+    ],
+)
+def test_report_configured_backend_url_normalized(
+    usage: Collection[dict[str, Any]], backend: str
+) -> None:
+    """Recorded URLs are normalized to find their TES instance in `backends`.
+
+    Like the URLs of `backends`, without query and fragment.
+    """
+    add(usage, backend=backend)
+    config = ExecutionReports.model_validate(
+        {
+            "backends": {
+                BACKEND: {
+                    "infra_name": "Example TES",
+                    "infra_identifier": ["https://registry.example.org/tes"],
+                }
+            }
+        }
+    )
+    (report,) = execution_reports(usage, config)
+    validate([report])
+    assert report["infra"][0]["infra_name"] == "Example TES"
+    assert "TOKEN_VALUE" not in json.dumps(report)
 
 
 @pytest.mark.parametrize(

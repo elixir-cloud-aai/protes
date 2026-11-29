@@ -10,6 +10,7 @@ from pro_tes.gateway import GATEWAY, add_plugin_listing
 from pro_tes.security import (
     check_backends,
     check_permissions_api,
+    check_renamed_rules,
     check_task_ownership,
     check_user_groups,
 )
@@ -68,6 +69,8 @@ def init_app() -> FlaskApp:
         custom_config_model="pro_tes.config_models.CustomConfig",
         gateway=GATEWAY,
     )
+    # Before the app is created, which stores the rules for all instances
+    check_renamed_rules(foca.conf)
     add_plugin_listing(foca.conf)
     try:
         app = foca.create_app()

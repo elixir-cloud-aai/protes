@@ -25,8 +25,9 @@ that don't exist, may name users.
 
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
+from foca.utils.urls import InvalidURL, normalize_url
 from pymongo.collection import Collection
 
 from pro_tes.accounting.config import ExecutionReports, canonical_image
@@ -109,6 +110,62 @@ def _cores(value: Any) -> int | None:
     return int(value)
 
 
+def _url_provider(url: str) -> dict[str, Any] | None:
+    """Get a TES instance that is named by its URL, as provider.
+
+    proTES records the URLs of TES instances normalized (by FOCA), without
+    query, fragment and user info. As a safeguard for records that hold them
+    anyway (e.g., imported or edited by hand), as they may hold credentials
+    (e.g., an API key or a token), reports leave them out. URLs with an `@`
+    after their host (in path, query or fragment), whose host can't be told
+    apart from user info (e.g., a password with an unencoded `/`, `?` or
+    `#`), and malformed URLs name no TES instance.
+
+    Args:
+        url: URL of the TES instance, as recorded.
+
+    Returns:
+        The provider, named by the host of the URL, with the URL (scheme,
+        host, port and path) as identifier; `None` if the URL is malformed,
+        has no scheme or no host, or has an `@` after its host.
+    """
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        # e.g., `http://[::1/x`; the message may quote the URL
+        return None
+    if (
+        not parts.scheme
+        or not parts.hostname
+        or "@" in parts.path + parts.query + parts.fragment
+    ):
+        return None
+    netloc = parts.netloc.rpartition("@")[2]
+    return {
+        "infra_name": parts.hostname,
+        "infra_identifier": [urlunsplit((parts.scheme, netloc, parts.path, "", ""))],
+    }
+
+
+def _lookup_url(url: str) -> str:
+    """Get the URL of a TES instance as the keys of `backends` are.
+
+    Normalized (cf. :py:func:`foca.utils.urls.normalize_url`), without query
+    and fragment; recorded URLs are, but records written otherwise (e.g.,
+    edited by hand) may not be.
+
+    Args:
+        url: URL of the TES instance, as recorded.
+
+    Returns:
+        The normalized URL; the URL as recorded if it is invalid.
+    """
+    try:
+        return normalize_url(url, name="URLs of records")
+    except InvalidURL:
+        return url
+
+
 def _backend(
     record: dict[str, Any], config: ExecutionReports
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
@@ -120,20 +177,21 @@ def _backend(
 
     Returns:
         The provider (as configured in `backends`, or else named by the host
-        of its URL) and the location (that of the TES instance, or else that
-        of all reports), if any.
+        of its URL, cf. :py:func:`_url_provider`) and the location (that of
+        the TES instance, or else that of all reports), if any.
     """
     url = record.get("backend")
-    reported = config.backends.get(url) if isinstance(url, str) else None
+    reported = config.backends.get(_lookup_url(url)) if isinstance(url, str) else None
     location = reported.location if reported is not None else None
     location = location or config.location
     location_fields = (
         location.model_dump(by_alias=True, exclude_none=True) if location else None
     )
+    provider: dict[str, Any] | None
     if reported is not None:
         provider = reported.model_dump(exclude_none=True, exclude={"location"})
-    elif isinstance(url, str) and urlsplit(url).hostname:
-        provider = {"infra_name": urlsplit(url).hostname, "infra_identifier": [url]}
+    elif isinstance(url, str):
+        provider = _url_provider(url)
     else:
         provider = None
     return provider, location_fields
