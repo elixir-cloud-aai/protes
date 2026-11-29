@@ -797,10 +797,13 @@ the organization in `DOCKERHUB_ORG`), with the release tag, at
 /repositories/{id}/builds`, through Pubgrade's action
 [`actions/notify`](https://github.com/elixir-cloud-aai/Pubgrade/tree/344a58adc1c871135f86c404eb33ed91011886ad/actions/notify),
 pinned to the commit of a Pubgrade release, which Dependabot updates).
-Pubgrade notifies the deployments that subscribed to upgrades, also for
-pre-releases, if they subscribed to those, and their
+Pubgrade notifies the deployments that subscribed to upgrades, and their
 [Pubgrade-Sidecar](https://github.com/elixir-cloud-aai/Pubgrade-Sidecar)
-rolls the image out. The action masks the token and retries a request only
+rolls the image out. Every release is registered, also pre-releases and
+patch releases of older minors, without a build type: a subscription to
+all tags (`*`) gets them all, so deployments choose what they roll out
+with the sidecar's settings (e.g., `allowedTags` for the patch releases of
+the running minor only, and `refuseDowngrades`), not at Pubgrade. The action masks the token and retries a request only
 if it never reached Pubgrade, so that one run registers the build at most
 once. This needs Pubgrade's publish mode
 ([#33](https://github.com/elixir-cloud-aai/Pubgrade/issues/33)) and these
