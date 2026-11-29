@@ -873,16 +873,17 @@ def test_release_state_check_runs(
 # all other events (dry runs)
 RELEASE = "github.event_name == 'push'"
 DRY_RUN = "github.event_name != 'push'"
-# The jobs of the release workflow that run in releases only: the only ones
-# that attest or sign, with the signing identity (`id-token: write`) and the
-# Docker Hub credentials, as the jobs that sign in `ci.yml`
+# The jobs of the release workflow that may sign: the only ones that attest
+# or sign, with the signing identity (`id-token: write`) and the Docker Hub
+# credentials, as the jobs that sign in `ci.yml`; they run in releases only
 RELEASE_JOBS = {"release-image"}
-# The jobs that run for tag pushes only, with their conditions: those of
-# `RELEASE_JOBS`, and `notify`, which registers the image at Pubgrade where
-# the variable `PUBGRADE_URL` is set (with a secret of the `release`
+# The condition of `notify`, which registers the image at Pubgrade where the
+# variable `PUBGRADE_URL` is set (with a secret of the `release`
 # environment, but no signing identity)
 NOTIFY_IF = RELEASE + " && vars.PUBGRADE_URL != ''"
-RELEASE_ONLY_JOBS = {"release-image": RELEASE, "notify": NOTIFY_IF}
+# All jobs that run for tag pushes only, with their conditions: the signing
+# jobs (`RELEASE_JOBS`) and `notify`
+TAG_PUSH_JOB_IFS = {**dict.fromkeys(RELEASE_JOBS, RELEASE), "notify": NOTIFY_IF}
 # The steps of the other jobs that use the Docker Hub credentials or the
 # signature: in releases only
 RELEASE_ONLY = {
@@ -954,7 +955,7 @@ def test_dry_run_environment() -> None:
     assert environments["push"] == "${{ " + RELEASE + " && 'release' || '' }}"
     assert environments["release-image"]["name"] == "release"
     assert environments["notify"] == "release"
-    for job_id, condition in RELEASE_ONLY_JOBS.items():
+    for job_id, condition in TAG_PUSH_JOB_IFS.items():
         assert jobs[job_id]["if"] == condition, job_id
 
 
@@ -966,8 +967,8 @@ def test_dry_run_skips_release_steps() -> None:
     """
     jobs = _load(WORKFLOWS / "release.yml")["jobs"]
     for job_id, job in jobs.items():
-        if job_id in RELEASE_ONLY_JOBS:
-            assert job["if"] == RELEASE_ONLY_JOBS[job_id], job_id
+        if job_id in TAG_PUSH_JOB_IFS:
+            assert job["if"] == TAG_PUSH_JOB_IFS[job_id], job_id
             continue
         # Nothing that all steps of the job inherit
         settings = {key: value for key, value in job.items() if key != "steps"}
@@ -1070,7 +1071,8 @@ def test_notify_job() -> None:
         ),
         "git-tag": "${{ github.ref_name }}",
     }
-    # Dependabot updates pins that name their release
+    # Dependabot updates pins that name their release; the YAML drops
+    # comments, so the file's text is searched
     text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
     assert re.search(
         re.escape(step["uses"]) + r" # v\d+\.\d+\.\d+$", text, re.MULTILINE

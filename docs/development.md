@@ -809,7 +809,7 @@ settings:
 Setting | Kind | Where | Meaning
 --- | --- | --- | ---
 `PUBGRADE_URL` | Variable | Organization or repository | Base URL of the Pubgrade API, with `https://`. Switches the notification on.
-`PUBGRADE_REPOSITORY_ID` | Variable | Repository, or the `release` environment | The identifier from registering the repository in Pubgrade
+`PUBGRADE_REPOSITORY_ID` | Variable | Repository, or the `release` environment (read within the job) | The identifier from registering the repository in Pubgrade
 `PUBGRADE_TOKEN` | Secret | The `release` environment | The access token from registering the repository in Pubgrade
 
 Without `PUBGRADE_URL`, the job is skipped (e.g., in forks), so releases
@@ -819,19 +819,21 @@ release: an admin registers the repository at Pubgrade and sets the other
 two settings before the first release with the job. Don't set
 `PUBGRADE_URL` in the `release` environment: a job's condition is evaluated
 before the job enters its environment, so a variable there doesn't switch
-the job on (and would override the URL within the job). With
-`PUBGRADE_URL`, the job waits for an approval in the `release` environment,
-like `push` and `release-image`, and fails if one of the other settings is
-missing or invalid: the identifier and the token may only hold letters,
-digits, `.`, `~` and `-` (as Pubgrade issues them). If only this job fails
-or is rejected, the image and the GitHub release are published all the
-same: fix the settings and re-run the failed job, which notifies the
-deployments without a new release, or leave it; don't release a new version
-for it. Unless it failed on an invalid setting or with "Could not reach
-Pubgrade (curl exit status 6)" or "(… 7)" (no connection), Pubgrade may
-have registered the build all the same: check the repository's builds
-(`GET /repositories/{id}/builds`) before re-running it, as re-running
-notifies the subscribed deployments again.
+the job on (and would override the URL within the job).
+
+With `PUBGRADE_URL`, the job waits for an approval in the `release`
+environment, like `push` and `release-image`, and fails if one of the other
+settings is missing or invalid: the identifier and the token may only hold
+letters, digits, `.`, `~` and `-` (as Pubgrade issues them).
+
+If only this job fails or is rejected, the image and the GitHub release are
+published all the same; don't release a new version for it. Fix the
+settings and re-run the failed job, which notifies the deployments without
+a new release, or leave it. Before re-running it, check the repository's
+builds (`GET /repositories/{id}/builds`): re-running notifies the
+subscribed deployments again, and Pubgrade may have registered the build
+already, unless the job failed on an invalid setting or with "Could not
+reach Pubgrade (curl exit status 6)" or "(… 7)" (no connection).
 
 ### Dry runs of the release
 
