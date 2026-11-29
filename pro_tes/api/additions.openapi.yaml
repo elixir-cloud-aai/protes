@@ -301,7 +301,10 @@ components:
           items:
             type: object
           description: >-
-            Providers: those configured, the TES instance and proTES.
+            Providers: those configured, the TES instance and proTES. TES
+            instances that are not configured are named by the host of their
+            URL, with the URL, without query, fragment and user info, as
+            identifier.
         location:
           type: object
           description: Physical location, as configured.

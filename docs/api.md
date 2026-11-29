@@ -35,10 +35,21 @@ the TES specification describes. The view `FULL` has the logs of the TES
 instance once the task has finished, as proTES gets them once then: earlier, it
 has none, and if that one request fails (also for responses over
 `custom.tes.max_response_size`, 10 MiB by default), the task
-stays without them. The final state appears together with them. proTES
+stays without them. The final state appears together with them, once the
+TES instance reports it in both views (see [Task
+tracking](operations.md#task-tracking)). proTES
 stores at most `max_log_size` of them per task, and keeps the end of longer ones
-(see [Tasks](configuration.md#tasks)). Times (`creation_time`, and `start_time`
-and `end_time` of proTES's log of a task) are in UTC, in RFC 3339 format.
+(see [Tasks](configuration.md#tasks)). Times are in UTC, in RFC 3339 format.
+`creation_time` is when proTES received the task. Once proTES has stored the
+logs of the finished task from its TES instance, `start_time` and `end_time`
+of each task log are those that the TES instance reports (left out if it
+reports none; times without time zone count as UTC, and times at the ends of
+the range of dates that can't be expressed in UTC keep their offset), as are
+the times of the executors' logs. Until then, the first task log has when proTES received the
+task (`start_time`) and forwarded it to the TES instance (`end_time`); so do
+tasks that finished without these logs (e.g., canceled tasks that the TES
+instance no longer had, tasks set to `SYSTEM_ERROR` by proTES, or tasks
+whose logs couldn't be stored), and tasks that earlier versions finished.
 
 ## Tasks
 
@@ -255,7 +266,7 @@ The fields come from the record of the task:
 | `tool_version` | the tag of that image, unless it is `latest` or the image is given with a digest (e.g., `ubuntu:24.04@sha256:<digest>`: container runtimes pull it by digest and don't check the tag, which could then hold any text); for tags of the form `<version>--<build>` (BioContainers), the part before `--` |
 | `tool_package_version` | the whole tag, if of the form `<version>--<build>` (not for images given with a digest) |
 | `tool_identifier` | `https://bio.tools/<id>` for a tag `biotools_id` of the task, `https://identifiers.org/RRID/RRID:SCR_<n>` for a tag `rrid` (`SCR_<n>` or `RRID:SCR_<n>`), if valid (checked against the pattern of such identifiers only, not looked up: the user who creates the task chooses its tags) and listed in `custom.accounting.reports.tags` (by default both), then the image repository (`docker://<repository>`, without tag and digest) |
-| `infra` | the providers of `custom.accounting.reports.infra`, the TES instance (as configured in `reports.backends`, or else named by the host of its URL, with its URL as identifier), and proTES with the version that recorded the task |
+| `infra` | the providers of `custom.accounting.reports.infra`, the TES instance (as configured in `reports.backends`, or else named by the host of its URL, with its URL as identifier, without query, fragment and user info; none for malformed URLs and URLs with an `@` after their host, in path, query or fragment, whose host can't be told apart from user info: list such TES instances in `reports.backends` to credit them), and proTES with the version that recorded the task |
 | `location` | that of the TES instance in `reports.backends`, or else `reports.location`; left out if neither is set |
 | `cpu_cores_assigned` | the CPU cores that the task requested (`resources.cpu_cores`): an allocation, not a measurement; left out if the task requested none |
 | `start_time`, `end_time` | the times of the attempt in the logs of the TES instance (as for the run time of [Usage](#usage)), each if known (e.g., a start without end); both left out if the end is before the start |

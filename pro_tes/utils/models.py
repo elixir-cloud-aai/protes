@@ -1,6 +1,6 @@
 """Class to convert py-tes to proTES TES task model."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from tes.models import Task, TaskLog
 
@@ -258,10 +258,18 @@ class TaskModelConverter:
         """Convert py-tes to proTES TES task time.
 
         Args:
-            timestamp: Time to convert.
+            timestamp: Time to convert; without time zone, it counts as UTC.
 
         Returns:
-            String representation of time in RFC3339 format, or `None` if
-                `timestamp` is `None`.
+            String representation of time in UTC, in RFC3339 format (with its
+                own offset if it can't be expressed in UTC, at the ends of the
+                range of dates), or `None` if `timestamp` is `None`.
         """
-        return None if timestamp is None else timestamp.isoformat()
+        if timestamp is None:
+            return None
+        if timestamp.tzinfo is None:
+            return timestamp.replace(tzinfo=UTC).isoformat()
+        try:
+            return timestamp.astimezone(UTC).isoformat()
+        except OverflowError:
+            return timestamp.isoformat()
