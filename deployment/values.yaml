@@ -495,8 +495,8 @@ worker:
   # time, and the polls of all unfinished tasks take turns (raise
   # `--concurrency`, with `resources`, or `replicas` if polls wait in the
   # queue); `--prefetch-multiplier` sizes the window for polls the worker
-  # holds until they are due (see the chart's README, "Celery worker and
-  # broker"); `--task-events` sends the events that Flower shows
+  # holds until they are due (see "Task tracking" in proTES's operations
+  # guide); `--task-events` sends the events that Flower shows
   command:
   - celery
   - --app
