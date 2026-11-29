@@ -64,6 +64,12 @@ FAILURES_FIELD = "tracking.failures"
 # Field of stored tasks with the time (seconds since the epoch) at which they
 # were canceled, after which their tracking gives up (`max_cancel_time`)
 CANCELED_AT_FIELD = "tracking.canceled_at"
+# Field of stored tasks with the time (seconds since the epoch) of the first of
+# consecutive polls that their backend answered that it no longer has the task
+# (`404`, `410`), after which their tracking gives up (`max_gone_time`)
+GONE_SINCE_FIELD = "tracking.gone_since"
+# Status codes of backends that no longer have a task
+GONE_STATUSES = frozenset({HTTPStatus.NOT_FOUND, HTTPStatus.GONE})
 # Field of stored tasks with the time (seconds since the epoch) at which a
 # final state was stored without a poll (`SYSTEM_ERROR` after recovery), as
 # the retention of finished tasks counts from it (`pro_tes.retention`)
@@ -162,11 +168,14 @@ def _schedule(
     kwargs: dict[str, Any],
     failures: int,
     unfinished: bool = False,
+    gone: bool = False,
 ) -> None:
     """Schedule the next poll of a task, and pass the tracking on to it.
 
     The next poll is scheduled first, so that it can take over if passing
-    the tracking on fails.
+    the tracking on fails. The time since which the backend no longer has
+    the task (`GONE_SINCE_FIELD`) is stored with the first of consecutive
+    polls that it answers so, and removed with any other answer.
 
     Args:
         collection: Database collection of the tasks.
@@ -176,6 +185,8 @@ def _schedule(
         unfinished: Whether the backend reported an unfinished state, which
             resets the count of final states that the view `FULL`
             contradicted (cf. :py:func:`_repoll_on_disagreement`).
+        gone: Whether the backend answered that it no longer has the task
+            (cf. :py:func:`_gone_timed_out`).
     """
     successor = uuid4().hex
     task__track_task_progress.apply_async(
@@ -188,8 +199,16 @@ def _schedule(
         countdown=backoff(failures),
     )
     update: dict[str, Any] = {"$set": {POLL_FIELD: successor, FAILURES_FIELD: failures}}
+    unset: dict[str, str] = {}
+    if gone:
+        # kept if stored by an earlier poll
+        update["$min"] = {GONE_SINCE_FIELD: time.time()}
+    else:
+        unset[GONE_SINCE_FIELD] = ""
     if unfinished:
-        update["$unset"] = {DISAGREEMENTS_FIELD: "", DISAGREED_POLL_FIELD: ""}
+        unset.update({DISAGREEMENTS_FIELD: "", DISAGREED_POLL_FIELD: ""})
+    if unset:
+        update["$unset"] = unset
     collection.update_one(
         {"worker_id": kwargs["worker_id"], POLL_FIELD: kwargs["poll"]}, update
     )
@@ -559,6 +578,19 @@ def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) 
     _store_within_limit(db_client, worker_id, document.task)
 
 
+def _backend_gone(exc: Exception) -> bool:
+    """Check whether a poll failed as the backend no longer has the task.
+
+    Args:
+        exc: Error of the poll.
+
+    Returns:
+        Whether the backend answered `404 Not Found` or `410 Gone`.
+    """
+    response = exc.response if isinstance(exc, requests.HTTPError) else None
+    return response is not None and response.status_code in GONE_STATUSES
+
+
 def _deleted_after_cancel(
     collection: Collection[dict[str, Any]], worker_id: str, exc: Exception
 ) -> bool:
@@ -576,11 +608,7 @@ def _deleted_after_cancel(
         Whether the task is `CANCELED` now (also if another delivery of the poll
         has set it), which ends its tracking.
     """
-    response = exc.response if isinstance(exc, requests.HTTPError) else None
-    if response is None or response.status_code not in (
-        HTTPStatus.NOT_FOUND,
-        HTTPStatus.GONE,
-    ):
+    if not _backend_gone(exc):
         return False
     result = collection.update_one(
         {
@@ -592,6 +620,68 @@ def _deleted_after_cancel(
     if not result.matched_count:
         return False
     logger.info("[%s] %s: deleted by its backend", worker_id, TesState.CANCELED.value)
+    return True
+
+
+def _gone_timed_out(collection: Collection[dict[str, Any]], worker_id: str) -> bool:
+    """End the tracking of a task that its backend no longer has.
+
+    That is, of an unfinished task whose backend has answered every poll for
+    more than `polling.max_gone_time` seconds that it no longer has the task
+    (`404`, `410`; since `GONE_SINCE_FIELD`), e.g., as it lost the task, or
+    deleted it: its state is set to `SYSTEM_ERROR`, with a system log in its
+    last task log saying why, and no poll claims it any longer (also not a
+    poll delivered again). Tasks being canceled are `CANCELED` then instead
+    (cf. :py:func:`_deleted_after_cancel`).
+
+    Args:
+        collection: Database collection of the tasks.
+        worker_id: Worker identifier of the task.
+
+    Returns:
+        Whether the tracking of the task ended.
+    """
+    max_gone_time = get_custom_config(
+        CustomConfig
+    ).controllers.post_task.polling.max_gone_time
+    message = (
+        "proTES: the TES instance no longer has the task (it answered"
+        f" 404 Not Found or 410 Gone for more than {max_gone_time} seconds);"
+        " the task is no longer tracked"
+    )
+    fields: dict[str, Any] = {
+        "task.state": TesState.SYSTEM_ERROR.value,
+        POLL_FIELD: TRACKING_ENDED,
+        FINISHED_AT_FIELD: time.time(),
+    }
+    document = collection.find_one(
+        {"worker_id": worker_id}, projection={"task.logs.system_logs": True}
+    )
+    logs = ((document or {}).get("task") or {}).get("logs")
+    if isinstance(logs, list) and logs and isinstance(logs[-1], dict):
+        # replaced rather than appended to, as it may be `null`
+        fields[f"task.logs.{len(logs) - 1}.system_logs"] = [
+            *(logs[-1].get("system_logs") or []),
+            message,
+        ]
+    result = collection.update_one(
+        {
+            "worker_id": worker_id,
+            "task.state": {"$in": States.UNFINISHED},
+            POLL_FIELD: {"$ne": TRACKING_ENDED},
+            GONE_SINCE_FIELD: {"$lt": time.time() - max_gone_time},
+        },
+        {"$set": fields},
+    )
+    if not result.modified_count:
+        return False
+    logger.warning(
+        "[%s] %s: its backend no longer has the task (for more than %d seconds,"
+        " `max_gone_time`); no longer tracked",
+        worker_id,
+        TesState.SYSTEM_ERROR.value,
+        max_gone_time,
+    )
     return True
 
 
@@ -707,9 +797,12 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False) -> None:
         # retried by the Celery task; not a failed poll
         raise
     except Exception as exc:
-        if _deleted_after_cancel(
-            collection=collection, worker_id=worker_id, exc=exc
-        ) or _cancel_timed_out(collection=collection, worker_id=worker_id):
+        gone = _backend_gone(exc)
+        if (
+            _deleted_after_cancel(collection=collection, worker_id=worker_id, exc=exc)
+            or _cancel_timed_out(collection=collection, worker_id=worker_id)
+            or (gone and _gone_timed_out(collection=collection, worker_id=worker_id))
+        ):
             return
         # also if the backend is no longer configured or discovered (for the
         # time being), as the task may still run there
@@ -738,7 +831,7 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False) -> None:
                 worker_id=worker_id,
                 state=TesState.UNKNOWN.value,
             )
-        _schedule(collection=collection, kwargs=kwargs, failures=failures)
+        _schedule(collection=collection, kwargs=kwargs, failures=failures, gone=gone)
         return
 
     stored = db_client.get_document(projection={"_id": False, "task.state": True})
@@ -860,7 +953,10 @@ def task__track_task_progress(
     stays `CANCELING` meanwhile, unless its backend answers that it no longer
     has the task (`404`): then it is `CANCELED`, and tracking ends; after
     `polling.max_cancel_time` seconds, it is `SYSTEM_ERROR`, and tracking ends
-    too. Polls that fail because MongoDB is unavailable are retried, with the
+    too. Other unfinished tasks are `SYSTEM_ERROR`, and tracking ends, once
+    their backend has answered for more than `polling.max_gone_time` seconds
+    that it no longer has them (`404`, `410`; any other answer resets the
+    time). Polls that fail because MongoDB is unavailable are retried, with the
     same arguments, after up to `polling.max_wait` seconds, until it is
     available again; polls that fail because the broker is unavailable go back
     to it.

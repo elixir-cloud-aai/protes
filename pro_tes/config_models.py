@@ -85,6 +85,11 @@ class Polling(ConfigModel):
             still being canceled (`CANCELING`: its backend has neither
             reported a final state nor that it no longer has the task) is set
             to `SYSTEM_ERROR`, and no longer tracked; at most a year.
+        max_gone_time: Seconds after the first of consecutive polls that the
+            backend answers with `404 Not Found` or `410 Gone` (it no longer
+            has the task) at which an unfinished task is set to
+            `SYSTEM_ERROR`, and no longer tracked; any other answer resets
+            the time; at most a year.
 
     Attributes:
         wait: Seconds between polls of the state of a task.
@@ -98,12 +103,16 @@ class Polling(ConfigModel):
         max_cancel_time: Seconds after a cancel at which a task that is
             still being canceled is set to `SYSTEM_ERROR`, and no longer
             tracked.
+        max_gone_time: Seconds after the first of consecutive polls that the
+            backend answers that it no longer has the task at which the task
+            is set to `SYSTEM_ERROR`, and no longer tracked.
     """
 
     wait: Annotated[int, Field(gt=0, lt=CONSUMER_TIMEOUT)] = 3
     attempts: PositiveInt = 100
     max_wait: Annotated[int, Field(gt=0, lt=CONSUMER_TIMEOUT)] = 600
     max_cancel_time: Annotated[int, Field(gt=0, le=MAX_SECONDS)] = 3600
+    max_gone_time: Annotated[int, Field(gt=0, le=MAX_SECONDS)] = 3600
 
 
 class PostTask(ConfigModel):

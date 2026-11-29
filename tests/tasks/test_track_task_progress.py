@@ -1561,6 +1561,218 @@ def test_ended_tracking_stays_failed(
     assert document["tracking"]["finished_at"] >= before
 
 
+def test_max_gone_time_default() -> None:
+    """Tasks that their backend no longer has end after an hour by default."""
+    assert Polling().max_gone_time == 3600
+
+
+@pytest.mark.parametrize(
+    ("seconds", "valid"), [(0, False), (31536000, True), (31536001, False)]
+)
+def test_max_gone_time_limits(seconds: int, valid: bool) -> None:
+    """The limit is positive, and at most a year."""
+    if valid:
+        assert Polling(max_gone_time=seconds).max_gone_time == seconds
+    else:
+        with pytest.raises(ValidationError):
+            Polling(max_gone_time=seconds)
+
+
+@pytest.fixture
+def answers(
+    client_class: type[FakeClient], monkeypatch: pytest.MonkeyPatch
+) -> list[int | str]:
+    """Answers of the backend to polls, in turn, the last one repeatedly.
+
+    Status codes of errors, or states of the task; `404` by default.
+    """
+    sequence: list[int | str] = [404]
+    get_task = client_class.get_task
+
+    def answer(self: FakeClient, task_id: str, **kwargs: Any) -> tes.Task:
+        """Answer with the next state, or the next error."""
+        value = sequence[0]
+        if len(sequence) > 1:
+            sequence.pop(0)
+        if isinstance(value, str):
+            client_class.states = [value]
+            return get_task(self, task_id, **kwargs)
+        response = requests.Response()
+        response.status_code = value
+        raise requests.HTTPError(str(value), response=response)
+
+    monkeypatch.setattr(client_class, "get_task", answer)
+    return sequence
+
+
+def gone_since(collection: Collection[dict[str, Any]]) -> float | None:
+    """Get the time since which the backend no longer has the task of `ARGS`.
+
+    Args:
+        collection: Database collection of the tasks.
+
+    Returns:
+        Seconds since the epoch, or `None` if none is stored.
+    """
+    document = collection.find_one({"worker_id": ARGS["worker_id"]})
+    assert document is not None
+    return (document.get("tracking") or {}).get("gone_since")
+
+
+def gone_expired(tasks: Collection[dict[str, Any]], polling: Polling) -> None:
+    """Store the task as gone at its backend for longer than `max_gone_time`.
+
+    Args:
+        tasks: Database collection of the tasks.
+        polling: Polling configuration of the app.
+    """
+    since = time.time() - polling.max_gone_time - 1
+    tasks.update_one({}, {"$set": {"tracking.gone_since": since}})
+
+
+@pytest.mark.parametrize("status", [404, 410])
+@pytest.mark.parametrize("state", ["QUEUED", "RUNNING", "UNKNOWN"])
+def test_backend_gone_ends_tracking(
+    tasks: Collection[dict[str, Any]],
+    answers: list[int | str],
+    scheduled: list[dict[str, Any]],
+    polling: Polling,
+    caplog: pytest.LogCaptureFixture,
+    status: int,
+    state: str,
+) -> None:
+    """Tasks gone at their backend for `max_gone_time` fail, untracked.
+
+    With a system log saying why, and no further polls (e.g., of tasks that
+    their backend lost, or deleted after a retention time).
+    """
+    answers[:] = [status]
+    tasks.update_one({}, {"$set": {"task.state": state}})
+    gone_expired(tasks, polling)
+    before = time.time()
+    run(poll="p1")
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "SYSTEM_ERROR"
+    assert document["tracking"]["poll"] == track_task_progress.TRACKING_ENDED
+    assert document["tracking"]["finished_at"] >= before
+    (system_log,) = document["task"]["logs"][-1]["system_logs"]
+    assert "no longer has the task" in system_log
+    assert not scheduled
+    assert "no longer has the task" in caplog.text
+    # neither another delivery of the poll nor a resume tracks it again
+    run(poll="p1")
+    tasks.update_one({}, {"$set": {"tracking.polled_at": 0.0}})
+    assert track_task_progress.task__resume_tracking.run() == 0
+    assert not scheduled
+
+
+@pytest.mark.parametrize(
+    ("logs", "expected"),
+    [
+        ([], []),
+        ([{"system_logs": None}], [["GONE"]]),
+        ([{"system_logs": ["first"]}], [["first", "GONE"]]),
+        ([{"system_logs": ["a"]}, {"logs": []}], [["a"], ["GONE"]]),
+    ],
+)
+def test_backend_gone_system_log(
+    tasks: Collection[dict[str, Any]],
+    answers: list[int | str],
+    scheduled: list[dict[str, Any]],
+    polling: Polling,
+    logs: list[dict[str, Any]],
+    expected: list[list[str]],
+) -> None:
+    """The system log is added to the last task log, also if it has none."""
+    tasks.update_one({}, {"$set": {"task.logs": logs}})
+    gone_expired(tasks, polling)
+    run()
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "SYSTEM_ERROR"
+    stored = [
+        [
+            "GONE" if "no longer has the task" in text else text
+            for text in log.get("system_logs") or []
+        ]
+        for log in document["task"]["logs"]
+    ]
+    assert stored == expected
+
+
+def test_backend_gone_counts_from_first_answer(
+    tasks: Collection[dict[str, Any]],
+    answers: list[int | str],
+    scheduled: list[dict[str, Any]],
+    stored_states: list[str],
+) -> None:
+    """The time counts from the first poll that the backend answers `404`.
+
+    The task stays as it is meanwhile, and is polled on, as a backend may
+    answer `404` briefly.
+    """
+    before = time.time()
+    run()
+    first = gone_since(tasks)
+    assert first is not None and first >= before
+    (call,) = scheduled
+    scheduled.clear()
+    TRACK.run(**call["kwargs"])
+    assert gone_since(tasks) == first
+    assert len(scheduled) == 1
+    assert stored_states == []
+
+
+def test_backend_gone_not_long_enough(
+    tasks: Collection[dict[str, Any]],
+    answers: list[int | str],
+    scheduled: list[dict[str, Any]],
+    polling: Polling,
+) -> None:
+    """Tasks gone at their backend are tracked until `max_gone_time` passed."""
+    since = time.time() - polling.max_gone_time + 60
+    tasks.update_one({}, {"$set": {"tracking.gone_since": since}})
+    run()
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "QUEUED"
+    assert len(scheduled) == 1
+
+
+@pytest.mark.parametrize("answer", ["RUNNING", 503])
+def test_backend_gone_reset(
+    tasks: Collection[dict[str, Any]],
+    answers: list[int | str],
+    scheduled: list[dict[str, Any]],
+    polling: Polling,
+    answer: int | str,
+) -> None:
+    """Only consecutive `404` answers count: any other answer resets them."""
+    answers[:] = [answer]
+    gone_expired(tasks, polling)
+    run()
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] != "SYSTEM_ERROR"
+    assert gone_since(tasks) is None
+    assert len(scheduled) == 1
+
+
+def test_backend_gone_tracked_elsewhere(
+    tasks: Collection[dict[str, Any]],
+    answers: list[int | str],
+    scheduled: list[dict[str, Any]],
+) -> None:
+    """A poll that no longer tracks the task stores no time of a `404`."""
+    run(poll="p1")
+    tasks.update_one(
+        {}, {"$set": {"tracking.poll": "other"}, "$unset": {"tracking.gone_since": ""}}
+    )
+    run(poll="p1", previous="p0")
+    assert gone_since(tasks) is None
+
+
 def test_cancelation_not_overwritten(tasks: Collection[dict[str, Any]]) -> None:
     """States of polls don't overwrite a cancelation stored meanwhile.
 
