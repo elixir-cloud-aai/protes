@@ -213,9 +213,20 @@ db.usage.deleteMany({ finished_at: { $lt: ISODate("2026-01-01T00:00:00Z") } })
 // records of a user (e.g., on request)
 db.usage.deleteMany({ user_id: "<sub>" })
 // a user named by service clients (e.g., on request): removed from the
-// records, which the clients' totals keep
+// records, which the clients' totals keep, and from the tasks
 db.usage.updateMany({ acting_for: "<sub>" }, { $set: { acting_for: null } })
+db.tasks.updateMany({ acting_for: "<sub>" }, { $set: { acting_for: null } })
 ```
+
+Records are written from the task documents when tasks finish (also again,
+when a poll is retried): a task that has not finished, or whose final poll
+is retried, gets a record with the user it holds. To erase a named user,
+clear `acting_for` in the tasks too, as above; the user was already passed
+on to the TES instances that get the identity of submitters (see [Acting
+for users](access-control.md#acting-for-users)). Likewise, the records of a
+user who still has unfinished tasks come back when those tasks finish:
+delete the user's tasks first (see [Task owners](#task-owners)), or delete
+the records again later.
 
 To delete records automatically some time after their tasks finished, add
 a TTL index on `finished_at` (e.g., after 400 days), in a [config
