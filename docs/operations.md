@@ -49,7 +49,17 @@ tracking has to be resumed first): then, e.g., if the TES instance was
 decommissioned, keeps failing or keeps reporting the task as running, the task
 is set to `SYSTEM_ERROR`, its tracking ends, and a warning is logged (`not
 canceled within ... seconds`); it may still run at the TES instance, so check
-there. After
+there. Other unfinished tasks that the TES instance keeps answering it no
+longer has (`404` or `410`; e.g., if it lost or deleted them) are polled on
+for `polling.max_gone_time` seconds (default 3600; counted from the first of
+these answers in a row, any other answer starts again): then the first poll
+after that time sets them to `SYSTEM_ERROR`, adds a system log to the task
+(`no longer has the task`), ends their tracking and logs a warning
+(`its backend no longer has the task`). This can't be undone: a TES
+instance (or a proxy in front of it) that answers `404` for all its tasks
+for that long, e.g., after its base path changed, ends the tracking of all of
+them, as does a first poll answered `404` after the workers were down for
+longer; raise `max_gone_time` (or stop the workers) for such changes. After
 `polling.attempts` consecutive failed polls (e.g., while the TES instance or
 the identity provider is down), the state of the task is `UNKNOWN` until the
 TES instance answers again, and polls back off to every `polling.max_wait`

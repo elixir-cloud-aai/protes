@@ -614,7 +614,16 @@ plugins:
   no longer has the task) is set to `SYSTEM_ERROR`, no longer tracked, and
   logged with a warning, e.g., if its TES instance was decommissioned or keeps
   failing; the task may still run there. The next poll after that time ends
-  it, so with failing polls, up to `max_wait` seconds later;
+  it, so with failing polls, up to `max_wait` seconds later.
+  `max_gone_time` (default 3600, at most 31536000) is the number of seconds
+  after which an unfinished task that its TES instance keeps answering it no
+  longer has (`404 Not Found` or `410 Gone` for every poll since the first
+  such answer; any other answer, also another error, starts the time again)
+  is set to `SYSTEM_ERROR`, with a system log saying why, no longer tracked,
+  and logged with a warning, e.g., if the TES instance lost the task or
+  deleted it; the next poll after that time ends it, so up to `max_wait`
+  seconds later (tasks being canceled are `CANCELED` at the first such
+  answer instead);
 - `post_task.url_credentials`: what happens to tasks with credentials in the
   URLs of their inputs or outputs (`https://user:password@host/...`): they
   are rejected with `400 Bad Request` (`reject`, the default), or the
@@ -840,10 +849,10 @@ right before they store its final state:
   with the run time would not be finite.
 - **Not recorded:** tasks that never reached a TES instance, tasks whose
   final state proTES set itself (e.g., `SYSTEM_ERROR` after
-  `max_cancel_time` or `max_create_time`, or `CANCELED` when the TES
-  instance no longer has a canceled task), tasks that finished while
-  accounting was off, and tasks whose record failed, also by any other
-  error of the MongoDB client than a lost connection (e.g., a refused
+  `max_cancel_time`, `max_gone_time` or `max_create_time`, or `CANCELED`
+  when the TES instance no longer has a canceled task), tasks that
+  finished while accounting was off, and tasks whose record failed, also
+  by any other error of the MongoDB client than a lost connection (e.g., a refused
   write or a timeout that MongoDB reported; logged as `Usage of the task
   not recorded`). If MongoDB can't be reached, the poll is retried until it
   can, and the task is recorded then.

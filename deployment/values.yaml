@@ -51,6 +51,10 @@ config:
       # post_task:
       #   polling:
       #     max_cancel_time: 7200
+      #     # Example: seconds after which tasks that their TES instance keeps
+      #     # answering it no longer has (`404`, `410`) are set to
+      #     # `SYSTEM_ERROR` and no longer tracked (default: 3600)
+      #     max_gone_time: 7200
       #   # Example: limits of the tasks per user, off by default (see
       #   # docs/configuration.md, Task limits)
       #   limits:

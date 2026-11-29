@@ -101,7 +101,11 @@ For `POST /tasks`, proTES:
 4. tracks the task at the TES instance in the background (a Celery worker
    polls its state until it has finished; see [Tasks](configuration.md#tasks)),
    and updates its state and logs; it gets the finished task once in the view
-   `FULL`, for the logs of the TES instance.
+   `FULL`, for the logs of the TES instance. If the TES instance keeps
+   answering that it no longer has the task (`404` or `410`) for
+   `polling.max_gone_time` seconds (default 3600), the task is set to
+   `SYSTEM_ERROR`, with a system log saying so, and no longer tracked (see
+   [Task tracking](operations.md#task-tracking)).
 
 proTES keeps the task as received (`task_original`) as well as the task as
 forwarded; the TES instance and the remote identifier of the task are in its
