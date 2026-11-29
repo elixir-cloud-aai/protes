@@ -30,15 +30,19 @@ add the owner roles in the database instead (see
 [Operations](operations.md#task-owners)).
 
 Rules added through the API earlier stay in the database (collection
-`policy_rules`) and in effect. Before upgrading, check them in the
-database, e.g., with `mongosh` after `use taskStore` (or the database in
-`MONGO_DBNAME` if set).
+`policy_rules`) and in effect. Check them in the database once no instance
+of an earlier version runs anymore (those still serve the API, also during
+a rolling upgrade), e.g., with `mongosh` after `use taskStore` (or the
+database in `MONGO_DBNAME` if set).
 
 First, owner roles (`g2` rules) whose subject isn't the owner of the task:
 `user:` and the `user_id` of its document, or `client:<client ID>` for
 [service clients](access-control.md#service-clients). Replace `user:` if
 your config sets `security.access_control.subject_prefix`. Owner roles of
-deleted tasks are listed, too (see [Operations](operations.md#task-owners)).
+deleted tasks are listed, too (see [Operations](operations.md#task-owners)),
+and those of users whose bare subject starts with `client:` (stored by
+versions before 0.7.0, see [Operations](operations.md#task-owners)): check
+the listed rules before deleting them.
 
 ```js
 db.policy_rules.find({ ptype: "g2", v1: "owner" }).forEach((rule) => {

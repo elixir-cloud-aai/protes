@@ -121,7 +121,10 @@ db.policy_rules.insertMany([
 ])
 ```
 
-and set `user_id` of the task to the user's `<sub>` in the database. To purge
+(with `user:` replaced if your config sets
+`security.access_control.subject_prefix`; check that both rules are
+stored, `db.policy_rules.find({ v2: /\/tasks\/<id>(:cancel)?$/ })`), and
+set `user_id` of the task to the user's `<sub>` in the database. To purge
 tasks, delete their documents and their owner roles, e.g., those without
 owner (leave tombstones, `deleted_at`, in place: see below):
 
