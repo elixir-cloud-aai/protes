@@ -1847,6 +1847,7 @@ wheels = [
 name = "pro-tes"
 source = { editable = "." }
 dependencies = [
+    { name = "celery" },
     { name = "connexion" },
     { name = "foca" },
     { name = "foca-plugins", extra = ["generic-routing", "tes-routing"] },
@@ -1892,6 +1893,7 @@ build-system = [
 requires-dist = [
     { name = "ast-grep-cli", marker = "extra == 'dev'", specifier = ">=0.51" },
     { name = "build", marker = "extra == 'dev'", specifier = ">=1.6" },
+    { name = "celery", specifier = ">=5.5,<6" },
     { name = "celery-types", marker = "extra == 'dev'", specifier = ">=0.20.0" },
     { name = "connexion", specifier = ">=2.15.1,<3.0.0" },
     { name = "coverage", marker = "extra == 'dev'", specifier = ">=7.16" },

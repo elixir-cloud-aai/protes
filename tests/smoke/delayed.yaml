@@ -1,0 +1,18 @@
+# Compose override of the smoke test of delayed polls (`delayed.sh`), on top
+# of `compose.yaml`: the Celery worker runs one process that reserves one
+# message at a time (`--concurrency=1 --prefetch-multiplier=1`), so that a
+# single poll held by the worker until it is due would keep every other poll
+# waiting
+
+services:
+
+    protes-worker:
+        command:
+            - celery
+            - --app
+            - pro_tes.celery_worker
+            - worker
+            - --concurrency=1
+            - --prefetch-multiplier=1
+            - --task-events
+            - --loglevel=info

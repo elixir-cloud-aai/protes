@@ -534,12 +534,16 @@ per process at a time (`--concurrency=2` by default), so a few processes
 track many tasks: raise the concurrency, `worker.replicas` and
 `worker.resources` if polls wait in the queue (see [Task
 tracking](https://protes.readthedocs.io/en/latest/operations/#task-tracking)).
-The worker holds the polls that are scheduled but not yet due in a window
-of `--concurrency` x `--prefetch-multiplier` messages (2 x 32 by default),
+RabbitMQ keeps polls that are scheduled but not yet due (in delay queues,
+Celery's native delayed delivery, with proTES's quorum queue `protes`), so
+the worker gets only polls that are due; a worker that can't set this up
+doesn't start. For polls that earlier versions scheduled in the queue
+`celery`, the worker holds them in a window of
+`--concurrency` x `--prefetch-multiplier` messages (2 x 32 by default),
 which doesn't grow with RabbitMQ 4: once held polls fill it, other polls
 wait (see [Task
 tracking](https://protes.readthedocs.io/en/latest/operations/#task-tracking)
-for how to size it).
+for the broker's requirements and how to size the window).
 Each process reads up to `config.custom.tes.max_response_size` bytes (10 MiB
 by default) of each response of a TES instance, which takes about 7 times
 as much memory: raise `worker.resources` (and `protes.resources`) with it.
@@ -571,7 +575,10 @@ change the password later, change it in the Secret and in RabbitMQ
 (`printf '%s' "${password}" | kubectl exec -i statefulset/protes-broker -n
 <namespace> -- rabbitmqctl change_password protes`), then restart the app,
 the worker and Flower. For an external broker, set `broker.enabled: false`
-and only `broker.existingSecret` (with `broker-url`). See [Deployment
+and only `broker.existingSecret` (with `broker-url`): RabbitMQ 3.10 or
+later, with the permissions in [Task
+tracking](https://protes.readthedocs.io/en/latest/operations/#task-tracking).
+See [Deployment
 notes](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.4.0/docs/helm-chart.md#deployment-notes)
 of the library chart for the persistence of queued tasks and the result
 backend (key `result-backend`; by default `jobs.backend` of the config).

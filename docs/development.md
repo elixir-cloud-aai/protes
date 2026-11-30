@@ -61,9 +61,18 @@ and access control. To run it locally (with curl and jq):
 export COMPOSE_FILE=docker-compose.yaml:tests/smoke/compose.yaml
 docker compose up -d --build --wait
 tests/smoke/check.sh
+tests/smoke/delayed.sh  # polls delayed in RabbitMQ
 tests/smoke/plugins.sh  # the derived-image recipe for plugins
 docker compose down
 ```
+
+`tests/smoke/delayed.sh` restarts the Celery worker with one process that
+reserves one message (`tests/smoke/delayed.yaml`), schedules polls an hour
+ahead, and checks that a new task is still tracked to its end within
+seconds (RabbitMQ delays scheduled polls, see [Task
+tracking](operations.md#task-tracking)), that the worker holds no scheduled
+polls and that the queue `protes` is a quorum queue; then it restarts the
+worker as before.
 
 `tests/smoke/plugins.sh` builds the image of the [recipe for
 plugins](plugin-images.md) from the app's image, with a test plugin
