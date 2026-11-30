@@ -383,6 +383,11 @@ jobs:
       # Relays a task to the fake backend and checks the API (see the script)
       - name: Check API with fake TES backend
         run: tests/smoke/check.sh "${PROBE_ENDPOINT%/ui/}"
+      # Polls scheduled far ahead wait in RabbitMQ, not in a worker that
+      # reserves one message, so a new task is still tracked within seconds
+      # (see the script)
+      - name: Check delayed polls
+        run: tests/smoke/delayed.sh "${PROBE_ENDPOINT%/ui/}"
       - name: Check app version
         run: |
           actual="$(docker compose exec -T protes python -c \

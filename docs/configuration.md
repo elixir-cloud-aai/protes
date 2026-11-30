@@ -607,7 +607,9 @@ plugins:
   never make a task fail, as it may still be running (see [Task
   tracking](operations.md#task-tracking)). `wait` and `max_wait` must be
   below 1800 seconds, RabbitMQ's default acknowledgement timeout
-  (`consumer_timeout`), as scheduled polls are acknowledged when they run.
+  (`consumer_timeout`), as polls are acknowledged when they run, and workers
+  hold scheduled polls until they are due where RabbitMQ doesn't delay them
+  (see [Task tracking](operations.md#task-tracking)).
   `max_cancel_time` (default 3600, at most 31536000, i.e., a year) is the
   number of seconds after a cancel at which a task still being canceled
   (`CANCELING`: its TES instance reported neither a final state nor that it
@@ -1024,10 +1026,15 @@ The Celery worker runs from the same image, with the command `celery --app
 pro_tes.celery_worker worker`; it connects to the broker at
 `CELERY_BROKER_URL` (with the RabbitMQ credentials; see
 [`docker-compose.yaml`](https://github.com/elixir-cloud-aai/protes/blob/dev/docker-compose.yaml)).
-Each worker process reserves up to `--prefetch-multiplier` messages
-(default 32), as the worker holds the polls of tracked tasks until they are
-due: size it to the number of tasks each worker process tracks at once,
-within the limits in [Task tracking](operations.md#task-tracking).
+Polls are sent to the queue `protes`, a quorum queue, and RabbitMQ delays
+scheduled polls until they are due (native delayed delivery; RabbitMQ 3.10
+or later, see [Task tracking](operations.md#task-tracking)); workers also
+consume the queue `celery` of earlier versions (see
+[Upgrading](upgrading.md#to-version-090)). Each worker process reserves up
+to `--prefetch-multiplier` messages (default 32); where RabbitMQ doesn't
+delay polls, the worker holds them in this window until they are due: then
+size it to the number of tasks each worker process tracks at once, within
+the limits in [Task tracking](operations.md#task-tracking).
 
 ## Service info
 
