@@ -26,7 +26,8 @@ broker must be RabbitMQ 3.10 or later and give proTES's user the
 permissions listed in [Task tracking](operations.md#task-tracking); workers
 that can't set up the delay queues don't start. Workers of this version log
 a warning when they start (`Exchange celery is a direct exchange ...`),
-which is expected (see below). The prefetch window (`--prefetch-multiplier`, 32 by default) now
+which is expected (it is about the queue `celery`, see the next
+paragraph). The prefetch window (`--prefetch-multiplier`, 32 by default) now
 holds polls that are due only, apart from those in the queue `celery`;
 values and overlays that set it keep working.
 

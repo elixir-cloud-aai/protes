@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock, patch
 
+from celery.signals import worker_init
 from celery.utils.quorum_queues import detect_quorum_queues
 from foca.models.config import Config
 from kombu.transport.native_delayed_delivery import (
@@ -197,54 +198,76 @@ def test_retry_delayed_in_broker(delivery_info: dict[str, str]) -> None:
 def test_delayed_delivery_set_up(monkeypatch: pytest.MonkeyPatch) -> None:
     """The worker declares the delay queues and binds proTES's queue.
 
-    Not the queue `celery`, whose exchange is direct.
+    After retrying to connect, and once it has declared the queue (which the
+    worker otherwise declares only later); not the queue `celery`, whose
+    exchange is direct.
     """
-    declare = MagicMock()
-    bind = MagicMock()
-    monkeypatch.setattr(celery_worker, "declare_delay_queues", declare)
-    monkeypatch.setattr(celery_worker, "bind_to_delay_exchange", bind)
+    calls = MagicMock()
+    monkeypatch.setattr(celery_worker, "declare_delay_queues", calls.declare)
+    monkeypatch.setattr(celery_worker, "bind_to_delay_exchange", calls.bind)
     monkeypatch.setattr(celery_worker, "uses_delayed_delivery", lambda: True)
-    monkeypatch.setattr(celery_worker.celery, "connection_for_write", MagicMock())
+    connect = MagicMock()
+    connection = connect.return_value.__enter__.return_value
+    connection.ensure_connection = calls.ensure_connection
+    connection.default_channel.queue_declare = calls.queue_declare
+    monkeypatch.setattr(celery_worker.celery, "connection_for_write", connect)
     celery_worker.set_up_delayed_delivery()
-    declare.assert_called_once()
-    assert declare.call_args.args[1] == celery_worker.DELAY_QUEUE_TYPE
-    assert [call.args[1].name for call in bind.call_args_list] == [celery_worker.QUEUE]
+    assert [call[0] for call in calls.mock_calls] == [
+        "ensure_connection",
+        "declare",
+        "queue_declare",
+        "bind",
+    ]
+    calls.ensure_connection.assert_called_once_with(
+        max_retries=celery_worker.CONNECT_RETRIES
+    )
+    assert calls.declare.call_args.args[1] == celery_worker.DELAY_QUEUE_TYPE
+    assert calls.queue_declare.call_args.kwargs["queue"] == celery_worker.QUEUE
+    assert calls.bind.call_args.args[1].name == celery_worker.QUEUE
 
 
+@pytest.mark.parametrize(
+    "step", ["ensure_connection", "declare_delay_queues", "bind_to_delay_exchange"]
+)
 def test_delayed_delivery_failure_stops_worker(
-    monkeypatch: pytest.MonkeyPatch,
+    step: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The worker doesn't start if it can't set up delayed delivery.
 
     Scheduled polls would be lost otherwise (e.g., if the delay queues
-    exist with another type).
+    exist with another type); also if it can't connect to the broker.
     """
-    monkeypatch.setattr(
-        celery_worker,
-        "declare_delay_queues",
-        MagicMock(side_effect=OSError("PRECONDITION_FAILED")),
-    )
+    error = MagicMock(side_effect=OSError("PRECONDITION_FAILED"))
+    monkeypatch.setattr(celery_worker, "declare_delay_queues", MagicMock())
+    monkeypatch.setattr(celery_worker, "bind_to_delay_exchange", MagicMock())
     monkeypatch.setattr(celery_worker, "uses_delayed_delivery", lambda: True)
-    monkeypatch.setattr(celery_worker.celery, "connection_for_write", MagicMock())
+    connect = MagicMock()
+    if step == "ensure_connection":
+        connect.return_value.__enter__.return_value.ensure_connection = error
+    else:
+        monkeypatch.setattr(celery_worker, step, error)
+    monkeypatch.setattr(celery_worker.celery, "connection_for_write", connect)
     with pytest.raises(SystemExit, match="PRECONDITION_FAILED"):
         celery_worker.set_up_delayed_delivery()
 
 
-def test_delayed_delivery_other_brokers(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Brokers other than RabbitMQ need no delayed delivery set up."""
+@pytest.mark.parametrize(("driver", "used"), [("amqp", True), ("redis", False)])
+def test_delayed_delivery_brokers(
+    driver: str, used: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Delayed delivery is set up with RabbitMQ only (transport `amqp`)."""
     declare = MagicMock()
     monkeypatch.setattr(celery_worker, "declare_delay_queues", declare)
-    with patch.object(
-        type(celery_worker.celery.connection_for_write().transport),
-        "driver_type",
-        "redis",
-    ):
-        assert not celery_worker.uses_delayed_delivery()
+    monkeypatch.setattr(celery_worker, "bind_to_delay_exchange", MagicMock())
+    with patch.object(celery_worker.celery, "connection_for_write") as connect:
+        connect.return_value.__enter__.return_value.transport.driver_type = driver
+        assert celery_worker.uses_delayed_delivery() is used
         celery_worker.set_up_delayed_delivery()
-    declare.assert_not_called()
-    with patch.object(
-        type(celery_worker.celery.connection_for_write().transport),
-        "driver_type",
-        "amqp",
-    ):
-        assert celery_worker.uses_delayed_delivery()
+    assert declare.called is used
+
+
+def test_delayed_delivery_on_worker_init() -> None:
+    """The worker sets up delayed delivery when it starts."""
+    # not typed in Celery's stubs
+    receivers = worker_init._live_receivers(celery_worker.celery)  # type: ignore[attr-defined]
+    assert celery_worker.set_up_delayed_delivery in receivers

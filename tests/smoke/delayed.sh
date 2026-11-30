@@ -24,12 +24,12 @@ held=4
 body="$(mktemp)"
 restore() {
   rm -f "${body}"
-  docker compose up -d --no-build --wait --wait-timeout 300 protes-worker
+  docker compose up -d --no-build --no-deps --wait --wait-timeout 300 protes-worker
 }
 trap restore EXIT
 
 COMPOSE_FILE="${COMPOSE_FILE}:tests/smoke/delayed.yaml" \
-  docker compose up -d --no-build --wait --wait-timeout 300 protes-worker
+  docker compose up -d --no-build --no-deps --wait --wait-timeout 300 protes-worker
 
 # Polls of tasks that don't exist, due in an hour (never in this test; when
 # due, they do nothing, as they can't claim a stored task)

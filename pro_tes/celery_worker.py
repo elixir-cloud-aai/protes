@@ -143,7 +143,8 @@ def uses_delayed_delivery() -> bool:
     Returns:
         Whether scheduled polls are sent to RabbitMQ's delay exchanges.
     """
-    driver = celery.connection_for_write().transport.driver_type
+    with celery.connection_for_write() as connection:
+        driver = connection.transport.driver_type
     return detect_quorum_queues(celery, driver)[0]
 
 

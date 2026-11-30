@@ -89,17 +89,25 @@ also of new ones. This needs RabbitMQ 3.10 or later with quorum queues
 an external broker, proTES's user must be allowed to declare (configure),
 write and read the queues `protes` and `celery_delayed_0` to
 `celery_delayed_27`, and the exchanges `protes`, `celery_delayed_0` to
-`celery_delayed_27` and `celery_delayed_delivery`, in its virtual host. Workers log a warning when they start (`Exchange celery is a
-direct exchange and native delayed delivery do not support direct
-exchanges`): it is about the queue `celery` of earlier versions, which they
-still consume until a later release (see
-[Upgrading](upgrading.md#to-version-090)), and expected.
+`celery_delayed_27` and `celery_delayed_delivery`, in its virtual host, in
+addition to the queues and exchanges that Celery always uses (`celery`,
+`celeryev`, `celery.pidbox`, `reply.celery.pidbox` and the queues of these
+exchanges).
+Workers log a warning when they start (`Exchange celery is a direct
+exchange and native delayed delivery do not support direct exchanges`): it
+is about the queue `celery` of earlier versions, which they still consume
+until a later release (see [Upgrading](upgrading.md#to-version-090)), and
+expected.
+
 A worker that can't set up the delay queues and their bindings (e.g.,
 without these permissions, or if the delay queues exist in the virtual host
 with another type, declared by another Celery app) doesn't start: it exits
 with `Celery worker can't set up delayed delivery in RabbitMQ` and the
-broker's error, as scheduled polls would be lost otherwise. Fix the broker's
-permissions or version then, or give proTES a virtual host of its own.
+broker's error, as scheduled polls would be lost otherwise. Fix the
+broker's permissions or version then, or give proTES a virtual host of its
+own. A worker that can't reach the broker when it starts exits the same
+way after 10 attempts (about 2 minutes), and is restarted (by Kubernetes or
+Docker Compose).
 
 RabbitMQ 4 limits how often a quorum queue delivers a message again (its
 delivery limit, 20 by default): a poll that goes back to the broker more

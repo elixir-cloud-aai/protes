@@ -521,7 +521,9 @@ worker:
   # `null` or replace them). The pod is ready
   # once its worker answers, so that a rolling update keeps the old pod
   # until the new worker runs, and its worker is restarted if it doesn't
-  # answer for 10 minutes (e.g., while it can't reach the broker). Each
+  # answer for 10 minutes (e.g., while it can't reach the broker; a worker
+  # that can't reach it for about 2 minutes when it starts exits, and is
+  # restarted, see "Task tracking" in proTES's operations guide). Each
   # check starts Python (about 0.4 CPU seconds and 50 MiB), hence the long
   # periods and timeouts. Helm merges values into these: set a probe to
   # `null` for none, and its `exec` to `null` for another type of probe

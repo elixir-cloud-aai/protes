@@ -110,6 +110,9 @@ description = "Proxy for GA4GH Task Execution Service (TES) instances by ELIXIR 
 license = "Apache-2.0"
 dynamic = ["version"]
 dependencies = [
+    # Used directly (native delayed delivery of scheduled polls, from 5.5;
+    # FOCA allows 5.4)
+    "celery>=5.5,<6",
     "connexion>=2.15.1,<3.0.0",
     # FOCA minors are bumped by hand, together with the base image in the
     # `Dockerfile` (`.github/dependabot.yml`).
