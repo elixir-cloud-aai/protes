@@ -75,49 +75,73 @@ Flower or RabbitMQ: if polls wait in the queue, tasks are polled less often
 than configured, but are still tracked.
 
 Each poll schedules the next one with a delay (`wait`, or up to `max_wait`
-seconds while polls back off), and the worker holds the message of a
-scheduled poll, unacknowledged, until it is due. A worker reserves at most
-concurrency x prefetch multiplier messages (`--concurrency`,
-`--prefetch-multiplier`; the multiplier is 32 by default, as in the Helm
-chart's `worker.command`, i.e., a window of 64 messages with the chart's 2
-processes). With RabbitMQ 4, Celery can't widen this window for held polls
-(it uses per-consumer prefetch limits, and a changed limit applies only to
-later consumers; with RabbitMQ 3, the window grew with each held poll).
-Once held polls fill it, further polls, also the first polls of new tasks,
-wait in the queue until a held poll is due: e.g., with a multiplier of 1,
-two tasks whose TES instance is down (polls backed off to 600 seconds)
-delayed the tracking of all other tasks by up to 10 minutes. The window
-only moves this limit: if more tasks than it holds back off at once (e.g.,
-64 tasks of a TES instance that is down), the others wait again.
+seconds while polls back off). With RabbitMQ, the broker keeps the delay
+(Celery's native delayed delivery): proTES sends its polls to its own queue,
+`protes`, a quorum queue on the topic exchange `protes`, and a scheduled
+poll waits in a chain of delay queues (`celery_delayed_0` to
+`celery_delayed_27`, quorum queues on topic exchanges of the same names,
+which the workers declare when they start, shared by all Celery apps of the
+RabbitMQ virtual host) until it is due, and only then reaches the queue. So
+a worker gets only polls that are due, and tasks whose polls back off (e.g.,
+because their TES instance is down) don't delay the polls of other tasks,
+also of new ones. This needs RabbitMQ 3.10 or later with quorum queues
+(the bundled RabbitMQ of the Helm chart and of Docker Compose has them); an
+external broker must allow proTES's user to declare quorum queues, topic
+exchanges and the delay queues and exchanges, and their bindings, in its
+virtual host. Workers log a warning when they start (`Exchange celery is a
+direct exchange and native delayed delivery do not support direct
+exchanges`): it is about the queue `celery` of earlier versions, which they
+still consume (see [Upgrading](upgrading.md#to-version-090)), and expected.
+If the workers can't set up the delay queues, they log `Failed to setup
+delayed delivery`; check the broker's permissions and version then.
 
-Size the multiplier to the number of tasks each worker process tracks at
-once (unfinished tasks divided by the processes of all workers), but not
-far beyond, as a larger window has costs:
+RabbitMQ 4 limits how often a quorum queue delivers a message again (its
+delivery limit, 20 by default): a poll that goes back to the broker more
+often (e.g., because the worker running it is lost again and again) is
+dropped, and its task's tracking is resumed later (see below).
+
+A worker reserves at most concurrency x prefetch multiplier messages that
+are due (`--concurrency`, `--prefetch-multiplier`; the multiplier is 32 by
+default, as in the Helm chart's `worker.command`, i.e., a window of 64
+messages with the chart's 2 processes). Without native delayed delivery,
+i.e., with other brokers, if the workers can't set up the delay queues, or
+for polls in the queue `celery` of earlier versions, the worker holds the
+message of a scheduled poll, unacknowledged, in this window until it is
+due. With RabbitMQ 4, Celery can't widen the window for held polls (it uses
+per-consumer prefetch limits, and a changed limit applies only to later
+consumers), so once held polls fill it, further polls, also the first polls
+of new tasks, wait in the queue until a held poll is due: e.g., with a
+multiplier of 1, two tasks whose TES instance is down (polls backed off to
+600 seconds) delayed the tracking of all other tasks by up to 10 minutes.
+For such setups, size the multiplier to the number of tasks each worker
+process tracks at once (unfinished tasks divided by the processes of all
+workers), but not far beyond, as a larger window has costs:
 
 - Reserved messages stay unacknowledged until their poll has run, also
   while they wait behind the other polls of the window, and RabbitMQ
   closes the channel of a worker that holds a message for longer than its
   acknowledgement timeout (`consumer_timeout`, 30 minutes by default),
-  which returns all of its messages. A message waits up to `max_wait`,
-  plus the polls ahead of it in its worker process once it is due (up to
-  the multiplier). A poll makes up to four requests (a token from the
-  identity provider, a probe of a discovered TES instance, and the task in
-  the views `MINIMAL` and, once it has finished, `FULL`), each limited by
-  the timeouts in [Configuration](configuration.md) (`custom.tes.timeout`
-  counts the time without data, so a TES instance that answers slowly can
-  take longer). With the defaults, polls of a TES instance that doesn't
-  answer take about 20 seconds each, so 32 of them plus a `max_wait` of 600
-  seconds stay below 30 minutes; with slower polls, a larger multiplier or
-  a larger `max_wait`, raise `consumer_timeout` in RabbitMQ's
-  configuration, or lower the multiplier.
+  which returns all of its messages. A message waits for the polls ahead
+  of it in its worker process once it is due (up to the multiplier), and,
+  if the worker holds it until it is due, up to `max_wait` before. A poll
+  makes up to four requests (a token from the identity provider, a probe
+  of a discovered TES instance, and the task in the views `MINIMAL` and,
+  once it has finished, `FULL`), each limited by the timeouts in
+  [Configuration](configuration.md) (`custom.tes.timeout` counts the time
+  without data, so a TES instance that answers slowly can take longer).
+  With the defaults, polls of a TES instance that doesn't answer take about
+  20 seconds each, so 32 of them plus a `max_wait` of 600 seconds stay
+  below 30 minutes; with slower polls, a larger multiplier or a larger
+  `max_wait`, raise `consumer_timeout` in RabbitMQ's configuration, or
+  lower the multiplier.
 - Polls are spread less evenly over several workers.
-- A worker that shuts down returns more held polls to the broker (see
+- A worker that shuts down returns more reserved polls to the broker (see
   below).
 
 Polls are acknowledged after they ran (`acks_late`), so the broker delivers
 the poll of a worker that is lost (e.g., killed after its grace period)
-again, and polls that are scheduled but not yet due go back to the broker
-when a worker shuts down. Polls that fail because MongoDB is unavailable
+again, and polls that a worker reserved but hasn't run yet go back to the
+broker when it shuts down. Polls that fail because MongoDB is unavailable
 are retried, with backoff up to `polling.max_wait` seconds, and those that
 fail because RabbitMQ is go back to it. Each
 task is tracked by one chain of polls (the stored task holds the identifier

@@ -6,6 +6,7 @@ from typing import Any
 from celery import Celery
 from celery.signals import worker_init
 from foca import Foca
+from kombu import Exchange, Queue
 
 from pro_tes.config_models import CustomConfig
 from pro_tes.gateway import GATEWAY
@@ -42,20 +43,58 @@ def create_celery_app(foca: Foca) -> Celery:
         raise
 
 
-# Messages each worker process reserves. Polls are scheduled with a
-# countdown: the worker holds their messages, unacknowledged, until they are
-# due (up to `polling.max_wait` seconds for tasks whose polls back off).
-# With RabbitMQ 4, Celery can't widen the window for them (per-consumer
-# QoS applies a changed prefetch count only to later consumers), so held
-# polls fill concurrency x multiplier messages, and further polls, also the
-# first ones of new tasks, wait in the broker until a held poll is due
-# (cf. issues #543 and #548). The window must exceed the polls held at
-# once (see "Task tracking" in `docs/operations.md`); the Helm chart passes
-# the same value (`--prefetch-multiplier`)
+# proTES's queue, exchange and routing key. Polls are scheduled with a
+# countdown; with RabbitMQ, Celery delays them in the broker (native delayed
+# delivery: a chain of delay queues, which forwards each message to the
+# queue when it is due), so the worker never holds polls that aren't due,
+# and they can't fill its prefetch window (cf. issues #543 and #549). That
+# needs a quorum queue on an exchange that isn't direct (on Celery's default
+# `celery` queue, on a direct exchange, the worker holds scheduled polls
+# until they are due); a new name, as the existing classic `celery` queue
+# can't be declared again as a quorum queue
+QUEUE = "protes"
+# Celery's default queue, to which earlier versions sent polls: still
+# consumed, so that the polls that their workers scheduled there run during
+# a rolling upgrade, and until it is deleted (see "Upgrading" in the docs)
+LEGACY_QUEUE = "celery"
+# Type of RabbitMQ's delay queues (`celery_delayed_0` to `_27`, shared by
+# all Celery apps of a virtual host): quorum queues (Celery's default, set
+# here so that it can't change unnoticed), which dead-letter messages from
+# one delay queue to the next at least once (classic queues: at most once).
+# Their cost is small: an idle RabbitMQ 4.3 needed about 2.5 MB more memory
+# and 0.4 MB more disk with them than with classic delay queues
+DELAY_QUEUE_TYPE = "quorum"
+# Messages each worker process reserves. With native delayed delivery, polls
+# reach the worker only when they are due; the window holds polls scheduled
+# in the legacy queue, and those of brokers without native delayed delivery,
+# which the worker holds until they are due (with RabbitMQ 4, Celery can't
+# widen the window for them, cf. issue #548; see "Task tracking" in
+# `docs/operations.md`). The Helm chart passes the same value
+# (`--prefetch-multiplier`)
 PREFETCH_MULTIPLIER = 32
 
 celery: Celery = create_celery_app(foca)
-celery.conf.worker_prefetch_multiplier = PREFETCH_MULTIPLIER
+celery.conf.update(
+    worker_prefetch_multiplier=PREFETCH_MULTIPLIER,
+    task_default_queue=QUEUE,
+    task_default_exchange=QUEUE,
+    task_default_exchange_type="topic",
+    task_default_routing_key=QUEUE,
+    task_queues=(
+        Queue(
+            QUEUE,
+            Exchange(QUEUE, type="topic"),
+            routing_key=QUEUE,
+            queue_arguments={"x-queue-type": "quorum"},
+        ),
+        Queue(
+            LEGACY_QUEUE,
+            Exchange(LEGACY_QUEUE, type="direct"),
+            routing_key=LEGACY_QUEUE,
+        ),
+    ),
+    broker_native_delayed_delivery_queue_type=DELAY_QUEUE_TYPE,
+)
 
 
 @worker_init.connect

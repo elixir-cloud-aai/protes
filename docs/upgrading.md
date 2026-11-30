@@ -2,7 +2,8 @@
 
 The [release notes](changelog.md) list the breaking changes of each release.
 This page describes how existing setups and data are affected, and what to
-change: first for upgrades from 0.7.0 ([To version
+change: first for upgrades from 0.8.0 ([To version
+0.9.0](#to-version-090)), then from 0.7.0 ([To version
 0.8.0](#to-version-080)), then from 0.6.0 ([To version
 0.7.0](#to-version-070)), then from 0.5.0 ([To version
 0.6.0](#to-version-060)), then from 0.4.0 ([To version
@@ -10,6 +11,48 @@ change: first for upgrades from 0.7.0 ([To version
 0.4.0](#to-version-040)), then for deployments from before 0.3.0, i.e.,
 images tagged by date, on FOCA 0.12 ([From versions before
 0.3.0](#from-versions-before-030)), which apply the steps of both parts.
+
+## To version 0.9.0
+
+**Polls delayed in RabbitMQ (broker change):** proTES now sends its polls
+to its own queue, `protes`, a quorum queue on the topic exchange `protes`,
+and RabbitMQ keeps scheduled polls until they are due (Celery's native
+delayed delivery, in the delay queues `celery_delayed_0` to
+`celery_delayed_27`), instead of the workers holding them: polls that back
+off no longer delay the polls of other tasks (see [Task
+tracking](operations.md#task-tracking)). With the bundled RabbitMQ of the
+Helm chart or of Docker Compose, nothing needs to change. An external
+broker must be RabbitMQ 3.10 or later, and proTES's user must be allowed to
+declare (configure), write and read the queues `protes` and
+`celery_delayed_0` to `celery_delayed_27` and the exchanges `protes`,
+`celery_delayed_0` to `celery_delayed_27` and `celery_delayed_delivery`
+in its virtual host. Workers of this version log a warning when they start
+(`Exchange celery is a direct exchange ...`), which is expected (see
+below). The prefetch window (`--prefetch-multiplier`, 32 by default) now
+holds polls that are due only, apart from those in the queue `celery`;
+values and overlays that set it keep working.
+
+Earlier versions sent polls to Celery's default queue, `celery` (a classic
+queue, which can't become a quorum queue). Workers of this version consume
+it as well, so that polls that the app and the workers of the earlier
+version scheduled there still run, also during a rolling upgrade; they hold
+those until they are due, as before. Once no instance of an earlier
+version runs anymore, no new polls go to `celery`, and it is empty after at
+most `polling.max_wait` seconds (600 by default). The following release
+will stop consuming it: after upgrading to that release, delete the queue
+if it is empty, e.g., for the bundled RabbitMQ of the Helm chart (release
+`protes`, broker `protes-broker`):
+
+```bash
+kubectl exec statefulset/protes-broker -n <namespace> -- \
+  rabbitmqctl delete_queue --if-empty celery
+```
+
+or with Docker Compose: `docker compose exec rabbitmq rabbitmqctl
+delete_queue --if-empty celery`. If the command reports messages, polls
+are still waiting there: wait `polling.max_wait` seconds and run it again
+(polls deleted with the queue are not lost for good: the workers resume the
+tracking of their tasks, see [Task tracking](operations.md#task-tracking)).
 
 ## To version 0.8.0
 
