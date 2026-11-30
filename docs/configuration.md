@@ -1030,7 +1030,7 @@ Polls are sent to the queue `protes`, a quorum queue, and RabbitMQ delays
 scheduled polls until they are due (native delayed delivery; RabbitMQ 3.10
 or later, see [Task tracking](operations.md#task-tracking)); workers also
 consume the queue `celery` of earlier versions (see
-[Upgrading](upgrading.md#to-version-090)). Each worker process reserves up
+[Upgrading](upgrading.md#to-version-080)). Each worker process reserves up
 to `--prefetch-multiplier` messages (default 32); where RabbitMQ doesn't
 delay polls, the worker holds them in this window until they are due: then
 size it to the number of tasks each worker process tracks at once, within

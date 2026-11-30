@@ -96,7 +96,7 @@ exchanges).
 Workers log a warning when they start (`Exchange celery is a direct
 exchange and native delayed delivery do not support direct exchanges`): it
 is about the queue `celery` of earlier versions, which they still consume
-until a later release (see [Upgrading](upgrading.md#to-version-090)), and
+until a later release (see [Upgrading](upgrading.md#to-version-080)), and
 expected.
 
 A worker that can't set up the delay queues and their bindings (e.g.,
