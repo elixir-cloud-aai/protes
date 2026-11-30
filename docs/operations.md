@@ -85,15 +85,21 @@ RabbitMQ virtual host) until it is due, and only then reaches the queue. So
 a worker gets only polls that are due, and tasks whose polls back off (e.g.,
 because their TES instance is down) don't delay the polls of other tasks,
 also of new ones. This needs RabbitMQ 3.10 or later with quorum queues
-(the bundled RabbitMQ of the Helm chart and of Docker Compose has them); an
-external broker must allow proTES's user to declare quorum queues, topic
-exchanges and the delay queues and exchanges, and their bindings, in its
-virtual host. Workers log a warning when they start (`Exchange celery is a
+(the bundled RabbitMQ of the Helm chart and of Docker Compose has them). On
+an external broker, proTES's user must be allowed to declare (configure),
+write and read the queues `protes` and `celery_delayed_0` to
+`celery_delayed_27`, and the exchanges `protes`, `celery_delayed_0` to
+`celery_delayed_27` and `celery_delayed_delivery`, in its virtual host. Workers log a warning when they start (`Exchange celery is a
 direct exchange and native delayed delivery do not support direct
 exchanges`): it is about the queue `celery` of earlier versions, which they
-still consume (see [Upgrading](upgrading.md#to-version-090)), and expected.
-If the workers can't set up the delay queues, they log `Failed to setup
-delayed delivery`; check the broker's permissions and version then.
+still consume until a later release (see
+[Upgrading](upgrading.md#to-version-090)), and expected.
+A worker that can't set up the delay queues and their bindings (e.g.,
+without these permissions, or if the delay queues exist in the virtual host
+with another type, declared by another Celery app) doesn't start: it exits
+with `Celery worker can't set up delayed delivery in RabbitMQ` and the
+broker's error, as scheduled polls would be lost otherwise. Fix the broker's
+permissions or version then, or give proTES a virtual host of its own.
 
 RabbitMQ 4 limits how often a quorum queue delivers a message again (its
 delivery limit, 20 by default): a poll that goes back to the broker more
@@ -104,8 +110,8 @@ A worker reserves at most concurrency x prefetch multiplier messages that
 are due (`--concurrency`, `--prefetch-multiplier`; the multiplier is 32 by
 default, as in the Helm chart's `worker.command`, i.e., a window of 64
 messages with the chart's 2 processes). Without native delayed delivery,
-i.e., with other brokers, if the workers can't set up the delay queues, or
-for polls in the queue `celery` of earlier versions, the worker holds the
+i.e., with brokers other than RabbitMQ, or for polls in the queue `celery`
+of earlier versions, the worker holds the
 message of a scheduled poll, unacknowledged, in this window until it is
 due. With RabbitMQ 4, Celery can't widen the window for held polls (it uses
 per-consumer prefetch limits, and a changed limit applies only to later

@@ -536,9 +536,9 @@ track many tasks: raise the concurrency, `worker.replicas` and
 tracking](https://protes.readthedocs.io/en/latest/operations/#task-tracking)).
 RabbitMQ keeps polls that are scheduled but not yet due (in delay queues,
 Celery's native delayed delivery, with proTES's quorum queue `protes`), so
-the worker gets only polls that are due. Without that (e.g., for polls that
-earlier versions scheduled in the queue `celery`, or with an external broker
-that doesn't allow it), the worker holds them in a window of
+the worker gets only polls that are due; a worker that can't set this up
+doesn't start. For polls that earlier versions scheduled in the queue
+`celery`, the worker holds them in a window of
 `--concurrency` x `--prefetch-multiplier` messages (2 x 32 by default),
 which doesn't grow with RabbitMQ 4: once held polls fill it, other polls
 wait (see [Task
@@ -575,10 +575,9 @@ change the password later, change it in the Secret and in RabbitMQ
 (`printf '%s' "${password}" | kubectl exec -i statefulset/protes-broker -n
 <namespace> -- rabbitmqctl change_password protes`), then restart the app,
 the worker and Flower. For an external broker, set `broker.enabled: false`
-and only `broker.existingSecret` (with `broker-url`); RabbitMQ 3.10 or
-later, where proTES's user may declare quorum queues, topic exchanges and
-Celery's delay queues (see [Task
-tracking](https://protes.readthedocs.io/en/latest/operations/#task-tracking)).
+and only `broker.existingSecret` (with `broker-url`): RabbitMQ 3.10 or
+later, with the permissions in [Task
+tracking](https://protes.readthedocs.io/en/latest/operations/#task-tracking).
 See [Deployment
 notes](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.4.0/docs/helm-chart.md#deployment-notes)
 of the library chart for the persistence of queued tasks and the result

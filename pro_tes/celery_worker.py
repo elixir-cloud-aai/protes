@@ -5,8 +5,15 @@ from typing import Any
 
 from celery import Celery
 from celery.signals import worker_init
+from celery.utils.quorum_queues import detect_quorum_queues
 from foca import Foca
 from kombu import Exchange, Queue
+from kombu.transport.native_delayed_delivery import (
+    bind_queue_to_native_delayed_delivery_exchange as bind_to_delay_exchange,
+)
+from kombu.transport.native_delayed_delivery import (
+    declare_native_delayed_delivery_exchanges_and_queues as declare_delay_queues,
+)
 
 from pro_tes.config_models import CustomConfig
 from pro_tes.gateway import GATEWAY
@@ -66,7 +73,7 @@ LEGACY_QUEUE = "celery"
 DELAY_QUEUE_TYPE = "quorum"
 # Messages each worker process reserves. With native delayed delivery, polls
 # reach the worker only when they are due; the window holds polls scheduled
-# in the legacy queue, and those of brokers without native delayed delivery,
+# in the legacy queue, and those of brokers other than RabbitMQ,
 # which the worker holds until they are due (with RabbitMQ 4, Celery can't
 # widen the window for them, cf. issue #548; see "Task tracking" in
 # `docs/operations.md`). The Helm chart passes the same value
@@ -119,3 +126,63 @@ def check_worker_backends(**kwargs: Any) -> None:
         check_backends(conf=custom.tes, public_url=celery.conf.foca.server.public_url)
     except RuntimeError as exc:
         raise SystemExit(str(exc)) from exc
+
+
+# Times the worker retries to connect to the broker when it starts, to set
+# up delayed delivery (with kombu's default intervals, about 2 minutes in
+# all), before it exits
+CONNECT_RETRIES = 10
+
+
+def uses_delayed_delivery() -> bool:
+    """Tell whether Celery delays scheduled polls in the broker.
+
+    That is, with RabbitMQ (transport driver `amqp`), as proTES's queue is a
+    quorum queue (cf. :py:func:`celery.utils.quorum_queues.detect_quorum_queues`).
+
+    Returns:
+        Whether scheduled polls are sent to RabbitMQ's delay exchanges.
+    """
+    driver = celery.connection_for_write().transport.driver_type
+    return detect_quorum_queues(celery, driver)[0]
+
+
+@worker_init.connect
+def set_up_delayed_delivery(**kwargs: Any) -> None:
+    """Set up RabbitMQ's delay queues when the worker starts, or stop it.
+
+    Declares the delay queues and exchanges, and proTES's queue, and binds
+    the latter to them, as Celery's own bootstep does once the worker consumes (cf.
+    :py:class:`celery.worker.consumer.delayed_delivery.DelayedDelivery`),
+    which only logs its errors: Celery sends scheduled polls to the delay
+    exchanges whether or not that worked, so polls would be lost (e.g., if
+    the delay queues exist with another type, or proTES's user may not
+    declare them). Queues on direct exchanges (`celery`) are not bound.
+
+    Args:
+        **kwargs: Arguments of the signal; ignored.
+
+    Raises:
+        SystemExit: Delayed delivery can't be set up (Celery logs other
+            exceptions of signal handlers, and starts anyway).
+    """
+    if not uses_delayed_delivery():
+        return
+    try:
+        with celery.connection_for_write() as connection:
+            # a broker that is starting up, e.g., gets some time
+            connection.ensure_connection(max_retries=CONNECT_RETRIES)
+            declare_delay_queues(connection, DELAY_QUEUE_TYPE)
+            for queue in celery.amqp.queues.values():
+                if queue.exchange.type != "direct":
+                    # the worker declares its queues only later
+                    queue(connection.default_channel).declare()
+                    bind_to_delay_exchange(connection, queue)
+    # any error of the broker or the connection (kombu and py-amqp have no
+    # common base class for them)
+    except Exception as exc:
+        raise SystemExit(
+            f"Celery worker can't set up delayed delivery in RabbitMQ "
+            f"(see 'Task tracking' in the operations guide): "
+            f"{type(exc).__name__}: {exc}"
+        ) from exc

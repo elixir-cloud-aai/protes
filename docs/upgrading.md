@@ -22,13 +22,11 @@ delayed delivery, in the delay queues `celery_delayed_0` to
 off no longer delay the polls of other tasks (see [Task
 tracking](operations.md#task-tracking)). With the bundled RabbitMQ of the
 Helm chart or of Docker Compose, nothing needs to change. An external
-broker must be RabbitMQ 3.10 or later, and proTES's user must be allowed to
-declare (configure), write and read the queues `protes` and
-`celery_delayed_0` to `celery_delayed_27` and the exchanges `protes`,
-`celery_delayed_0` to `celery_delayed_27` and `celery_delayed_delivery`
-in its virtual host. Workers of this version log a warning when they start
-(`Exchange celery is a direct exchange ...`), which is expected (see
-below). The prefetch window (`--prefetch-multiplier`, 32 by default) now
+broker must be RabbitMQ 3.10 or later and give proTES's user the
+permissions listed in [Task tracking](operations.md#task-tracking); workers
+that can't set up the delay queues don't start. Workers of this version log
+a warning when they start (`Exchange celery is a direct exchange ...`),
+which is expected (see below). The prefetch window (`--prefetch-multiplier`, 32 by default) now
 holds polls that are due only, apart from those in the queue `celery`;
 values and overlays that set it keep working.
 
@@ -38,9 +36,9 @@ it as well, so that polls that the app and the workers of the earlier
 version scheduled there still run, also during a rolling upgrade; they hold
 those until they are due, as before. Once no instance of an earlier
 version runs anymore, no new polls go to `celery`, and it is empty after at
-most `polling.max_wait` seconds (600 by default). The following release
-will stop consuming it: after upgrading to that release, delete the queue
-if it is empty, e.g., for the bundled RabbitMQ of the Helm chart (release
+most `polling.max_wait` seconds (600 by default). A later release will
+stop consuming it: after upgrading to that release, delete the queue if it
+is empty, e.g., for the bundled RabbitMQ of the Helm chart (release
 `protes`, broker `protes-broker`):
 
 ```bash
@@ -53,6 +51,13 @@ delete_queue --if-empty celery`. If the command reports messages, polls
 are still waiting there: wait `polling.max_wait` seconds and run it again
 (polls deleted with the queue are not lost for good: the workers resume the
 tracking of their tasks, see [Task tracking](operations.md#task-tracking)).
+
+To downgrade to an earlier version, note that its workers consume neither
+`protes` nor the delay queues: the polls that this version scheduled there
+are not run, and the workers of the earlier version resume the tracking of
+the tasks after three times `polling.max_wait` seconds (30 minutes by
+default; see [Task tracking](operations.md#task-tracking)). Delete the queue
+`protes` then (`rabbitmqctl delete_queue protes`).
 
 ## To version 0.8.0
 

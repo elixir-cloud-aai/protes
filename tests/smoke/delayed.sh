@@ -4,21 +4,29 @@
 # (`delayed.yaml`), schedules polls far ahead (as for tasks whose polls back
 # off), and checks that a new task is still tracked to its end (its logs
 # stored) within seconds: scheduled polls wait in RabbitMQ (native delayed
-# delivery), not in the worker, so they can't fill its prefetch window. Also checks that the
-# worker holds no scheduled polls, and that proTES's queue is a quorum queue.
-# Restores the worker of `COMPOSE_FILE` at the end. Run it from the
+# delivery), not in the worker, so they can't fill its prefetch window.
+# Also checks that the worker holds no scheduled polls (the queue `celery`
+# of earlier versions is empty here), and that proTES's queue is a quorum
+# queue. Restores the worker of `COMPOSE_FILE` on exit, also after a
+# failure; the scheduled polls stay in RabbitMQ's delay queues (in its
+# volume) until they are due, and then do nothing. Run it from the
 # repository root, with `COMPOSE_FILE` set as for `check.sh` and the base URL
 # of the TES API as argument (default `http://localhost:8080/ga4gh/tes/v1`);
 # `DELAYED_WAIT` is the number of seconds the new task may take (default 20).
 # Needs curl, jq and docker compose.
 set -euo pipefail
+: "${COMPOSE_FILE:?set COMPOSE_FILE as for check.sh}"
 
 api="${1:-http://localhost:8080/ga4gh/tes/v1}"
 max_wait="${DELAYED_WAIT:-20}"
 # More polls than the worker reserves (1 x 1)
 held=4
 body="$(mktemp)"
-trap 'rm -f "${body}"' EXIT
+restore() {
+  rm -f "${body}"
+  docker compose up -d --no-build --wait --wait-timeout 300 protes-worker
+}
+trap restore EXIT
 
 COMPOSE_FILE="${COMPOSE_FILE}:tests/smoke/delayed.yaml" \
   docker compose up -d --no-build --wait --wait-timeout 300 protes-worker
@@ -77,11 +85,12 @@ fi
 echo "Task ${id} tracked to its end after $(($(date +%s) - start)) seconds"
 
 # The worker holds none of the scheduled polls
-scheduled="$(docker compose exec -T protes-worker sh -c \
-  'celery --app pro_tes.celery_worker inspect scheduled --json --timeout 10 --destination "celery@${HOSTNAME}"' \
-  | jq '[.[] | length] | add')"
-if [ "${scheduled}" != 0 ]; then
-  echo "::error::The worker holds ${scheduled} scheduled polls, expected none"
+inspect="$(docker compose exec -T protes-worker sh -c \
+  'celery --app pro_tes.celery_worker inspect scheduled --json --timeout 10 --destination "celery@${HOSTNAME}"')"
+if ! jq -e 'length == 1 and ([.[] | length] | add) == 0' <<< "${inspect}" \
+    > /dev/null; then
+  echo "::error::The worker holds scheduled polls (or didn't answer), expected none"
+  echo "${inspect}"
   exit 1
 fi
 
@@ -93,5 +102,3 @@ if ! grep -Eq '^protes[[:space:]]+quorum$' <<< "${queues}"; then
   echo "${queues}"
   exit 1
 fi
-
-docker compose up -d --no-build --wait --wait-timeout 300 protes-worker
