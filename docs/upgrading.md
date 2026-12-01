@@ -18,8 +18,8 @@ changes](#unreleased-changes)).
 **Stale polls fenced (behaviour change, new field):** each run of a poll
 claims the tracking of its task with a token of its own, stored in
 `tracking.claim`, and only the run that claimed it last stores states and
-schedules the next poll; unfinished states no longer replace a stored final
-state (see [Task tracking](operations.md#task-tracking)). Before, a poll that
+schedules the next poll; unfinished states no longer replace a final state
+that a poll stored (see [Task tracking](operations.md#task-tracking)). Before, a poll that
 RabbitMQ delivered again while it still ran (after `consumer_timeout`) could
 store an unfinished state over the final state that the other run stored,
 and reopen a finished task. No changes to configs are needed. During a

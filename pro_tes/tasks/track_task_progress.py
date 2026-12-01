@@ -230,6 +230,9 @@ def _schedule(
             (cf. :py:func:`_gone_timed_out`).
     """
     worker_id = kwargs["worker_id"]
+    # not atomic with scheduling: a run that claims the tracking right after
+    # this check leaves a successor that may take over (`previous`) and poll
+    # the task once more, which stores nothing new for a finished task
     if not _holds(collection=collection, worker_id=worker_id, claim=claim):
         logger.debug("[%s] Tracked by another run of the poll", worker_id)
         return
@@ -272,7 +275,7 @@ def _store_state(
     Only while the run of the poll holds the tracking (cf. :py:func:`_claim`),
     so that a stale run (e.g., one that the broker delivered again while it
     still ran) doesn't write over the state that a later run stored.
-    Unfinished states never replace final ones.
+    Unfinished states never replace final states that a poll stored.
 
     Args:
         collection: Database collection of the tasks.
@@ -288,12 +291,19 @@ def _store_state(
             the poll.
     """
     query: dict[str, Any] = {"worker_id": worker_id, CLAIM_FIELD: claim}
-    kept: list[str] = [] if state in States.FINISHED else list(States.FINISHED)
     if keep_canceled:
-        kept += [TesState.CANCELED.value, TesState.CANCELING.value]
+        query["task.state"] = {
+            "$nin": [TesState.CANCELED.value, TesState.CANCELING.value]
+        }
         query[POLL_FIELD] = {"$ne": TRACKING_ENDED}
-    if kept:
-        query["task.state"] = {"$nin": kept}
+    if state not in States.FINISHED:
+        # final states that a poll stored; not those stored without one
+        # (`FINISHED_AT_FIELD`), e.g., of a task whose creation seemed cut off
+        # (cf. :py:func:`_fail_cut_off`), but whose tracking started after all
+        query["$or"] = [
+            {"task.state": {"$nin": States.FINISHED}},
+            {FINISHED_AT_FIELD: {"$exists": True}},
+        ]
     result = collection.update_one(query, {"$set": {"task.state": state}})
     if result.modified_count:
         logger.info("[%s] %s", worker_id, state)
@@ -1058,7 +1068,10 @@ def task__track_task_progress(
     time). Polls that fail because MongoDB is unavailable are retried, with the
     same arguments, after up to `polling.max_wait` seconds, until it is
     available again; polls that fail because the broker is unavailable go back
-    to it.
+    to it. Each run of a poll claims the tracking with a token of its own, and
+    a stale run (e.g., delivered again after `consumer_timeout` while it still
+    ran) stores no state and schedules no poll once a later run has claimed it
+    (see :py:func:`_claim`).
 
     proTES authenticates at the TES service as configured for it (see
     :py:mod:`pro_tes.ga4gh.tes.backends`), with fresh credentials for each

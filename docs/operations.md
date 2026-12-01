@@ -159,16 +159,7 @@ broker when it shuts down. Polls that fail because MongoDB is unavailable
 are retried, with backoff up to `polling.max_wait` seconds, and those that
 fail because RabbitMQ is go back to it. Each
 task is tracked by one chain of polls (the stored task holds the identifier
-of its current poll and when it ran, `tracking`). The same poll may run
-twice at once, e.g., if RabbitMQ delivers it again after `consumer_timeout`
-while its first run still waits for the TES instance: each run claims the
-tracking with a token of its own (`tracking.claim`), and only the run that
-claimed it last stores states and schedules the next poll, so that a stale
-run neither writes over the state that the later run stored (e.g., reopens
-a task that it finished) nor starts a second chain of polls. A stale run
-that gets the final state of the task still stores it with its logs (final
-states don't change at the TES instance). Unfinished states never replace
-a stored final state. When a worker starts, and
+of its current poll and when it ran, `tracking`). When a worker starts, and
 then every `polling.max_wait` seconds, it resumes the tracking of stored
 unfinished tasks that were forwarded to a TES instance but haven't been
 polled for three times `polling.max_wait` seconds (or ever), e.g., because
@@ -177,6 +168,20 @@ stop the tracking of tasks; they only delay their next polls. Tasks being
 canceled (`CANCELING`) are resumed too (for those canceled by versions before
 0.6.0, which didn't store the time of the cancel, `max_cancel_time` counts
 from then on); those that earlier versions stored as `CANCELED` are not.
+
+The same poll may run twice at once, e.g., if RabbitMQ delivers it again
+after `consumer_timeout` while its first run still waits for the TES
+instance. Each run claims the tracking with a token of its own
+(`tracking.claim`), and only the run that claimed it last stores states and
+schedules the next poll, so that a stale run doesn't write over the state
+that the later run stored (e.g., reopen a task that it finished). A stale
+run that checks its token just before the later run claims the tracking may
+still leave one more poll, which finds nothing new to store. A stale run
+that gets the final state of the task still stores it with its logs (final
+states don't change at the TES instance). Unfinished states never replace a
+final state that a poll stored; they do replace one that the workers stored
+without a poll (`tracking.finished_at`), e.g., `SYSTEM_ERROR` of a task
+whose creation seemed cut off, but whose tracking started after all.
 
 Tasks whose creation was cut off (e.g., if a Gunicorn worker was stopped
 while it forwarded them, during an upgrade) stay in state `UNKNOWN`

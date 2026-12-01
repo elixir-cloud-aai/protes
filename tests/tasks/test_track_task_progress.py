@@ -2306,6 +2306,30 @@ def test_final_state_not_reopened(
     assert document["task"]["state"] == state
 
 
+def test_recovered_final_state_corrected(tasks: Collection[dict[str, Any]]) -> None:
+    """Polls correct a final state stored without a poll.
+
+    E.g., `SYSTEM_ERROR` of a task whose creation seemed cut off, but whose
+    tracking started after all (cf. `_fail_cut_off`).
+    """
+    tasks.update_one(
+        {},
+        {
+            "$set": {
+                "task.state": "SYSTEM_ERROR",
+                "tracking.claim": "c",
+                "tracking.finished_at": time.time(),
+            }
+        },
+    )
+    track_task_progress._store_state(
+        collection=tasks, worker_id=ARGS["worker_id"], state="RUNNING", claim="c"
+    )
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "RUNNING"
+
+
 def test_runs_claim_with_own_tokens(tasks: Collection[dict[str, Any]]) -> None:
     """Each run of a poll claims the tracking with a token of its own.
 
@@ -2320,8 +2344,12 @@ def test_runs_claim_with_own_tokens(tasks: Collection[dict[str, Any]]) -> None:
     ]
     first, second = claims
     assert first is not None and second is not None and first != second
-    assert not track_task_progress._holds(tasks, ARGS["worker_id"], first)
-    assert track_task_progress._holds(tasks, ARGS["worker_id"], second)
+    assert not track_task_progress._holds(
+        collection=tasks, worker_id=ARGS["worker_id"], claim=first
+    )
+    assert track_task_progress._holds(
+        collection=tasks, worker_id=ARGS["worker_id"], claim=second
+    )
 
 
 def test_superseded_chain_ends(
