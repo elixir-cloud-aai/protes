@@ -19,13 +19,14 @@ changes](#unreleased-changes)).
 claims the tracking of its task with a token of its own, stored in
 `tracking.claim`, and only the run that claimed it last stores states and
 schedules the next poll; unfinished states no longer replace a final state
-that a poll stored (see [Task tracking](operations.md#task-tracking)). Before, a poll that
-RabbitMQ delivered again while it still ran (after `consumer_timeout`) could
-store an unfinished state over the final state that the other run stored,
-and reopen a finished task. No changes to configs are needed. During a
-rolling upgrade, workers of earlier versions don't set the token, so their
-runs don't fence out the runs of upgraded workers (as before); tasks stored
-before get the field with their next poll.
+that a poll stored (see [Task tracking](operations.md#task-tracking)).
+Before, a poll that RabbitMQ delivered again while it still ran (after
+`consumer_timeout`) could store an unfinished state over the final state
+that the other run stored, and reopen a finished task. No changes to
+configs are needed. During a rolling upgrade, workers of earlier versions
+don't set the token, so their runs don't fence out the runs of upgraded
+workers (as before); tasks stored before get the field with their next
+poll.
 
 ## To version 0.8.0
 

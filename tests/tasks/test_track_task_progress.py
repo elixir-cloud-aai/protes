@@ -2287,6 +2287,33 @@ def test_stale_run_counts_no_disagreement(
     assert not scheduled
 
 
+def test_stale_run_stores_final_logs(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+) -> None:
+    """A stale run of a poll still stores a final state with its logs.
+
+    Final states don't change at the backend, and the logs of the view `FULL`
+    that the stale run got may be fuller than those of a run delivered again,
+    which skips that view.
+    """
+    client_class.full_logs = {"system_logs": ["node failed"]}
+
+    def run_again() -> None:
+        """Let the poll run again meanwhile, while it gets the view `FULL`."""
+        client_class.on_full = None
+        tasks.update_one({}, {"$set": {"tracking.claim": "later"}})
+
+    client_class.on_full = run_again
+    run()
+    document = tasks.find_one({"worker_id": ARGS["worker_id"]})
+    assert document is not None
+    assert document["task"]["state"] == "COMPLETE"
+    assert stored_log(tasks)["system_logs"] == ["node failed"]
+    assert not scheduled
+
+
 @pytest.mark.parametrize("state", ["COMPLETE", "EXECUTOR_ERROR", "SYSTEM_ERROR"])
 def test_final_state_not_reopened(
     tasks: Collection[dict[str, Any]], state: str
