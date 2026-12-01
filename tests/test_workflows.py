@@ -877,10 +877,12 @@ DRY_RUN = "github.event_name != 'push'"
 # or sign, with the signing identity (`id-token: write`) and the Docker Hub
 # credentials, as the jobs that sign in `ci.yml`; they run in releases only
 RELEASE_JOBS = {"release-image"}
-# The condition of `notify`, which registers the image at Pubgrade where the
-# variable `PUBGRADE_URL` is set (with a secret of the `release`
-# environment, but no signing identity)
-NOTIFY_IF = RELEASE + " && vars.PUBGRADE_URL != ''"
+# The condition of `notify`, which registers the image at Pubgrade once the
+# repository is registered there: the organization variable `PUBGRADE_URL`
+# alone gates nothing, so the repository variable `PUBGRADE_REPOSITORY_ID`
+# must be set too (with a secret of the `release` environment, but no
+# signing identity)
+NOTIFY_IF = RELEASE + " && vars.PUBGRADE_URL != '' && vars.PUBGRADE_REPOSITORY_ID != ''"
 # All jobs that run for tag pushes only, with their conditions: the signing
 # jobs (`RELEASE_JOBS`) and `notify`
 TAG_PUSH_JOB_IFS = {**dict.fromkeys(RELEASE_JOBS, RELEASE), "notify": NOTIFY_IF}
@@ -1042,10 +1044,11 @@ def test_publish_after_release_image() -> None:
 
 
 def test_notify_job() -> None:
-    """`notify` registers the tagged image at Pubgrade, if it is configured.
+    """`notify` registers the tagged image at Pubgrade, once registered there.
 
     It runs after `release-image`, which tags the image `X.Y.Z` that the
-    sidecars pull, for tag pushes where the variable `PUBGRADE_URL` is set,
+    sidecars pull, for tag pushes where the variables `PUBGRADE_URL`
+    (organization) and `PUBGRADE_REPOSITORY_ID` (repository) are both set,
     in the `release` environment (secret `PUBGRADE_TOKEN`), without
     permissions, with Pubgrade's action pinned to the commit of a release.
     `publish` doesn't wait for it.
