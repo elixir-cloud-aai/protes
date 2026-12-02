@@ -30,6 +30,18 @@ of earlier versions don't check the token, so their runs can still write
 over the state of upgraded workers, as before: the protection applies once
 all workers are upgraded.
 
+**Logs of polls delivered again (behaviour change, new field):** each poll
+records that it started, with its attempt (retries count as attempts of
+their own), in `tracking.started` of the stored task. A poll
+that RabbitMQ delivers again now gets the view `FULL` of a finished task,
+and stores its logs, unless it had started before (see [Task
+tracking](operations.md#task-tracking)). Before, every poll delivered again
+skipped that view, also one that a worker returned unstarted when it shut
+down, so tasks that finished meanwhile were stored without the logs of the
+view `FULL`. No changes to configs are needed. Polls that workers of
+earlier versions started don't record it, so during a rolling upgrade such
+a poll, if delivered again, gets the view `FULL` once more.
+
 ## To version 0.8.0
 
 **Permissions API off (behaviour change, rules removed):** FOCA's

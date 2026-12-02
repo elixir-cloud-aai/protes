@@ -498,10 +498,34 @@ def test_too_large_state_kept(
     assert "not stored" in caplog.text
 
 
+def lost_mid_run(
+    collection: Collection[dict[str, Any]], poll: str | None = None, attempt: int = 0
+) -> None:
+    """Mark a poll as started, as if its worker was lost while it ran.
+
+    Args:
+        collection: Database collection of the tasks.
+        poll: Identifier of the poll.
+        attempt: Number of retries of the poll before the run.
+    """
+    collection.update_one(
+        {"worker_id": ARGS["worker_id"]},
+        {
+            "$set": {
+                track_task_progress.STARTED_FIELD: {"poll": poll, "attempt": attempt}
+            }
+        },
+    )
+
+
 def test_redelivered_poll_without_full_logs(
     tasks: Collection[dict[str, Any]], client_class: type[FakeClient]
 ) -> None:
-    """A poll delivered again skips the logs, which may have cost its worker."""
+    """A poll delivered again skips the logs, which may have cost its worker.
+
+    That is, a poll that started before, and whose worker was lost.
+    """
+    lost_mid_run(tasks)
     TRACK.push_request(delivery_info={"redelivered": True})
     try:
         run()
@@ -511,6 +535,59 @@ def test_redelivered_poll_without_full_logs(
     document = tasks.find_one({"worker_id": ARGS["worker_id"]})
     assert document is not None
     assert document["task"]["state"] == "COMPLETE"
+
+
+@pytest.mark.parametrize(
+    ("started", "retries"),
+    [
+        pytest.param(None, 0, id="field-absent"),
+        pytest.param("other", 0, id="other-poll"),
+        pytest.param(None, 1, id="retry-of-poll"),
+    ],
+)
+def test_redelivered_poll_never_run(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    started: str | None,
+    retries: int,
+) -> None:
+    """A poll delivered again that never ran stores the task with its logs.
+
+    E.g., a poll that a worker reserved and returned to the broker when it
+    shut down; also if an earlier poll of the task started (`started`), or
+    an earlier attempt of the same poll, which a retry follows (`retries`).
+    """
+    client_class.full_logs = {"system_logs": ["node failed"]}
+    if started is not None or retries:
+        lost_mid_run(tasks, poll=started)
+    TRACK.push_request(delivery_info={"redelivered": True}, retries=retries)
+    try:
+        run()
+    finally:
+        TRACK.pop_request()
+    assert client_class.views == ["BASIC", "FULL"]
+    assert stored_log(tasks)["system_logs"] == ["node failed"]
+
+
+def test_poll_start_stored(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+) -> None:
+    """Polls store that they started, also the first poll (without identifier)."""
+    client_class.states = ["RUNNING"]
+    run()
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["tracking"]["started"] == {"poll": None, "attempt": 0}
+    (call,) = scheduled
+    TRACK.run(**call["kwargs"])
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["tracking"]["started"] == {
+        "poll": call["kwargs"]["poll"],
+        "attempt": 0,
+    }
 
 
 def test_redelivered_poll_keeps_logs(
@@ -881,6 +958,7 @@ def test_redelivered_poll_after_disagreement(
             }
         },
     )
+    lost_mid_run(tasks)
     TRACK.push_request(delivery_info={"redelivered": True})
     try:
         run()
@@ -2570,8 +2648,11 @@ def test_runs_claim_with_own_tokens(tasks: Collection[dict[str, Any]]) -> None:
         )
         for _ in range(2)
     ]
-    first, second = claims
-    assert first is not None and second is not None and first != second
+    assert claims[0] is not None and claims[1] is not None
+    first, second = claims[0].token, claims[1].token
+    assert first != second
+    assert not claims[0].rerun
+    assert claims[1].rerun
     assert not track_task_progress._may_schedule(
         collection=tasks, worker_id=ARGS["worker_id"], claim=first
     )

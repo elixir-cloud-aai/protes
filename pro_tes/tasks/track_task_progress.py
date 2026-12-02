@@ -30,7 +30,7 @@ from http import HTTPStatus
 import logging
 from threading import Event, Thread
 import time
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import uuid4
 
 from bson.errors import InvalidDocument
@@ -67,6 +67,10 @@ POLLED_AT_FIELD = "tracking.polled_at"
 # the tracking last, which fences writes of earlier runs of the same poll
 # (e.g., one that the broker delivered again while it still ran)
 CLAIM_FIELD = "tracking.claim"
+# Field of stored tasks with the identifier of the last poll that started, so
+# that a poll delivered again can tell whether it ran before (and its worker
+# was lost) or never ran (e.g., returned to the broker unstarted)
+STARTED_FIELD = "tracking.started"
 # Field of stored tasks with the number of consecutive failed polls, which
 # resumed polls continue from
 FAILURES_FIELD = "tracking.failures"
@@ -152,17 +156,33 @@ def interval(doublings: int) -> int:
     return max(polling.wait, min(doubled, polling.max_wait))
 
 
+class Claim(NamedTuple):
+    """Claim of the tracking of a task by a run of a poll.
+
+    Attributes:
+        token: Token of the run.
+        rerun: Whether a run of the same poll started before.
+    """
+
+    token: str
+    rerun: bool
+
+
 def _claim(
     collection: Collection[dict[str, Any]],
     worker_id: str,
     poll: str | None,
     previous: str | None,
-) -> str | None:
+    attempt: int = 0,
+) -> Claim | None:
     """Claim the tracking of a task for a run of a poll.
 
     Each run gets a new token, also another run of the same poll, so that
     only the run that claimed the tracking last stores states and schedules
-    the next poll (cf. :py:func:`_store_state`, :py:func:`_schedule`).
+    the next poll (cf. :py:func:`_store_state`, :py:func:`_schedule`). The
+    attempt of the poll is recorded as started (`STARTED_FIELD`), so that
+    another delivery of it can tell whether it ran before; a retry of the poll
+    (cf. :py:func:`task__track_task_progress`) is another attempt.
 
     Args:
         collection: Database collection of the tasks.
@@ -170,22 +190,31 @@ def _claim(
         poll: Identifier of the poll.
         previous: Identifier of the poll that scheduled it, which it may take
             over from.
+        attempt: Number of retries of the poll before this run.
 
     Returns:
-        Token of the run, if the poll tracks the task; `None` otherwise.
+        The claim, if the poll tracks the task; `None` otherwise.
     """
-    claim = uuid4().hex
-    result = collection.update_one(
+    token = uuid4().hex
+    started = {"poll": poll, "attempt": attempt}
+    before = collection.find_one_and_update(
         {"worker_id": worker_id, POLL_FIELD: {"$in": [poll, previous]}},
         {
             "$set": {
                 POLL_FIELD: poll,
                 POLLED_AT_FIELD: time.time(),
-                CLAIM_FIELD: claim,
+                CLAIM_FIELD: token,
+                STARTED_FIELD: started,
             }
         },
+        projection={STARTED_FIELD: True},
+        return_document=ReturnDocument.BEFORE,
     )
-    return claim if result.matched_count else None
+    if before is None:
+        return None
+    # missing in tasks that no poll of this version claimed yet
+    rerun = (before.get("tracking") or {}).get("started") == started
+    return Claim(token=token, rerun=rerun)
 
 
 def _may_schedule(
@@ -898,28 +927,38 @@ def _record_usage(
         logger.exception("[%s] Usage of the task not recorded", worker_id)
 
 
-def _poll(kwargs: dict[str, Any], redelivered: bool = False) -> None:
+def _poll(
+    kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0
+) -> None:
     """Poll a task at its backend once, and schedule the next poll.
 
     Args:
         kwargs: Arguments of the poll (cf.
             :py:func:`task__track_task_progress`).
         redelivered: Whether the broker delivers the poll again.
+        attempt: Number of retries of the poll before this run.
 
     Raises:
         ValueError: The task finished, but has no logs.
     """
     worker_id = kwargs["worker_id"]
     collection = get_collection(TASK_DB, TASK_COLLECTION)
-    claim = _claim(
+    claimed = _claim(
         collection=collection,
         worker_id=worker_id,
         poll=kwargs["poll"],
         previous=kwargs["previous"],
+        attempt=attempt,
     )
-    if claim is None:
+    if claimed is None:
         logger.debug("[%s] Tracked by another chain of polls", worker_id)
         return
+    claim = claimed.token
+    if redelivered and not claimed.rerun:
+        # e.g., reserved by a worker that returned it to the broker when it
+        # shut down: nothing of it ran, so it is polled as if delivered first
+        logger.debug("[%s] Poll delivered again, but never started", worker_id)
+        redelivered = False
     db_client = DbDocumentConnector(collection=collection, worker_id=worker_id)
 
     try:
@@ -1049,14 +1088,15 @@ def _finish(
             :py:func:`task__track_task_progress`).
         claim: Token of the run of the poll (cf. :py:func:`_claim`).
         response: Task as served in the view of the poll, in a final state.
-        redelivered: Whether the broker delivers the poll again.
+        redelivered: Whether the broker delivers the poll again after a run of
+            it started (cf. :py:func:`_claim`).
 
     Raises:
         ValueError: The task has no logs.
     """
     worker_id = kwargs["worker_id"]
-    # not if the message is delivered again: getting the logs may have cost its
-    # worker (e.g., out of memory), which must not keep the task from finishing
+    # not if the poll started before: getting the logs may have cost its worker
+    # (e.g., out of memory), which must not keep the task from finishing
     if redelivered:
         # a poll that counted a contradicted final state, and was lost before
         # the next poll took over, is polled again, without the view `FULL`
@@ -1123,8 +1163,10 @@ def task__track_task_progress(
 
     The state is stored if it changed (a stored cancelation only once the
     backend has finished the task); a finished task is got once more in the view
-    `FULL`, unless the poll is delivered again, its final state, logs and outputs
-    are stored together, and tracking ends; if the view `FULL` has another
+    `FULL`, unless the poll is delivered again after a run of it started.
+    A poll delivered again that never started (e.g., returned unstarted by a
+    worker that shut down) gets the view as usual. The final state, logs and
+    outputs are stored together, and tracking ends; if the view `FULL` has another
     state, the task is polled again first (up to `MAX_DISAGREEMENTS` times,
     see :py:func:`_repoll_on_disagreement`). Failed polls are retried, also if
     the backend is not (or no longer) configured or discovered; after
@@ -1180,7 +1222,11 @@ def task__track_task_progress(
     }
     delivery_info = self.request.delivery_info or {}
     try:
-        _poll(kwargs, redelivered=bool(delivery_info.get("redelivered")))
+        _poll(
+            kwargs,
+            redelivered=bool(delivery_info.get("redelivered")),
+            attempt=self.request.retries or 0,
+        )
     except OperationalError as exc:
         # the retry couldn't be published either: the broker delivers the
         # poll again
