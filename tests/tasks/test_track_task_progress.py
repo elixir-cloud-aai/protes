@@ -2333,28 +2333,87 @@ def test_final_state_not_reopened(
     assert document["task"]["state"] == state
 
 
-def test_recovered_final_state_corrected(tasks: Collection[dict[str, Any]]) -> None:
-    """Polls correct a final state stored without a poll.
+def recover(collection: Collection[dict[str, Any]], **fields: Any) -> None:
+    """Set the task to `SYSTEM_ERROR` without a poll, as `_fail_cut_off` does.
 
-    E.g., `SYSTEM_ERROR` of a task whose creation seemed cut off, but whose
-    tracking started after all (cf. `_fail_cut_off`).
+    Args:
+        collection: Database collection of the tasks.
+        **fields: Further fields to set (by dotted path).
     """
-    tasks.update_one(
-        {},
+    collection.update_one(
+        {"worker_id": ARGS["worker_id"]},
         {
             "$set": {
                 "task.state": "SYSTEM_ERROR",
-                "tracking.claim": "c",
                 "tracking.finished_at": time.time(),
+                **fields,
             }
         },
     )
+
+
+def test_recovered_final_state_corrected(tasks: Collection[dict[str, Any]]) -> None:
+    """Polls correct a final state stored without a poll, once.
+
+    E.g., `SYSTEM_ERROR` of a task whose creation seemed cut off, but whose
+    tracking started after all (cf. `_fail_cut_off`). The task is no longer
+    recovered then, so a final state that a poll stores later is kept again.
+    """
+    recover(tasks, **{"tracking.claim": "c"})
     track_task_progress._store_state(
         collection=tasks, worker_id=ARGS["worker_id"], state="RUNNING", claim="c"
     )
     document = tasks.find_one({})
     assert document is not None
     assert document["task"]["state"] == "RUNNING"
+    assert "finished_at" not in document["tracking"]
+    tasks.update_one({}, {"$set": {"task.state": "COMPLETE"}})
+    track_task_progress._store_state(
+        collection=tasks, worker_id=ARGS["worker_id"], state="RUNNING", claim="c"
+    )
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "COMPLETE"
+
+
+def test_recovered_task_finished_by_poll(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+) -> None:
+    """A poll stores the final state of a recovered task with its logs.
+
+    The task is no longer recovered then (cf. `_unfinished_or_recovered`).
+    """
+    client_class.full_logs = {"system_logs": ["node failed"]}
+    recover(tasks)
+    run()
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "COMPLETE"
+    assert "finished_at" not in document["tracking"]
+    assert stored_log(tasks)["system_logs"] == ["node failed"]
+    assert not scheduled
+
+
+def test_recovered_task_polled_again_on_disagreement(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+) -> None:
+    """A recovered task whose views disagree is polled again.
+
+    E.g., a TESK that briefly reports a final state while the Job of the task
+    is finishing; the recovered state counts as no final state of a poll.
+    """
+    client_class.states = ["COMPLETE", "COMPLETE"]
+    client_class.full_state = "RUNNING"
+    recover(tasks)
+    run()
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["tracking"]["disagreements"] == 1
+    assert len(scheduled) == 1
 
 
 def test_runs_claim_with_own_tokens(tasks: Collection[dict[str, Any]]) -> None:

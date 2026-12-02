@@ -181,7 +181,10 @@ that gets the final state of the task still stores it with its logs (final
 states don't change at the TES instance). Unfinished states never replace a
 final state that a poll stored; they do replace one that the workers stored
 without a poll (`tracking.finished_at`), e.g., `SYSTEM_ERROR` of a task
-whose creation seemed cut off, but whose tracking started after all.
+whose creation seemed cut off, but whose tracking started after all. Its
+tracking then goes on as for any other task, and `tracking.finished_at` is
+removed once a poll stores a state, so that the final state that a poll
+stores is kept.
 
 Tasks whose creation was cut off (e.g., if a Gunicorn worker was stopped
 while it forwarded them, during an upgrade) stay in state `UNKNOWN`

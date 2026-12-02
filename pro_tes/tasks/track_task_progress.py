@@ -263,6 +263,23 @@ def _schedule(
     )
 
 
+def _unfinished_or_recovered() -> list[dict[str, Any]]:
+    """Get the conditions of tasks whose tracking may still change their state.
+
+    That is, of unfinished tasks, and of tasks in a final state stored without
+    a poll (`FINISHED_AT_FIELD`), e.g., of a task whose creation seemed cut off
+    (cf. :py:func:`_fail_cut_off`), but whose tracking started after all; not
+    of tasks in a final state that a poll stored.
+
+    Returns:
+        Conditions of a MongoDB query, of which one must hold (`$or`).
+    """
+    return [
+        {"task.state": {"$nin": States.FINISHED}},
+        {FINISHED_AT_FIELD: {"$exists": True}},
+    ]
+
+
 def _store_state(
     collection: Collection[dict[str, Any]],
     worker_id: str,
@@ -296,15 +313,13 @@ def _store_state(
             "$nin": [TesState.CANCELED.value, TesState.CANCELING.value]
         }
         query[POLL_FIELD] = {"$ne": TRACKING_ENDED}
+    update: dict[str, Any] = {"$set": {"task.state": state}}
     if state not in States.FINISHED:
-        # final states that a poll stored; not those stored without one
-        # (`FINISHED_AT_FIELD`), e.g., of a task whose creation seemed cut off
-        # (cf. :py:func:`_fail_cut_off`), but whose tracking started after all
-        query["$or"] = [
-            {"task.state": {"$nin": States.FINISHED}},
-            {FINISHED_AT_FIELD: {"$exists": True}},
-        ]
-    result = collection.update_one(query, {"$set": {"task.state": state}})
+        query["$or"] = _unfinished_or_recovered()
+        # a recovered task that is unfinished again is no longer one, so the
+        # final state that a poll stores later is kept again
+        update["$unset"] = {FINISHED_AT_FIELD: ""}
+    result = collection.update_one(query, update)
     if result.modified_count:
         logger.info("[%s] %s", worker_id, state)
 
@@ -425,7 +440,8 @@ def _repoll_on_disagreement(
             POLL_FIELD: kwargs["poll"],
             CLAIM_FIELD: claim,
             # not once another delivery of the poll has stored a final state
-            "task.state": {"$nin": States.FINISHED},
+            # (but of a recovered task, cf. :py:func:`_unfinished_or_recovered`)
+            "$or": _unfinished_or_recovered(),
         },
         {
             "$inc": {DISAGREEMENTS_FIELD: 1},
@@ -1026,6 +1042,12 @@ def _finish(
             keep_canceled=False,
         )
         raise
+    # a poll stored the final state of a recovered task (cf.
+    # :py:func:`_unfinished_or_recovered`), so it is kept from now on
+    collection.update_one(
+        {"worker_id": worker_id, FINISHED_AT_FIELD: {"$exists": True}},
+        {"$unset": {FINISHED_AT_FIELD: ""}},
+    )
     logger.info("[%s] %s", worker_id, response.state)
 
 
