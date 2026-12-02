@@ -820,22 +820,28 @@ settings:
 
 Setting | Kind | Where | Meaning
 --- | --- | --- | ---
-`PUBGRADE_URL` | Variable | Organization or repository | Base URL of the Pubgrade API, with `https://`. Switches the notification on.
-`PUBGRADE_REPOSITORY_ID` | Variable | Repository, or the `release` environment (read within the job) | The identifier from registering the repository in Pubgrade
+`PUBGRADE_URL` | Variable | Organization | Base URL of the Pubgrade API, with `https://`
+`PUBGRADE_REPOSITORY_ID` | Variable | Repository | The identifier from registering the repository in Pubgrade. Switches the notification on.
 `PUBGRADE_TOKEN` | Secret | The `release` environment | The access token from registering the repository in Pubgrade
 
-Without `PUBGRADE_URL`, the job is skipped (e.g., in forks), so releases
-don't wait for its approval; dry runs always skip it. Upstream,
-`PUBGRADE_URL` is an organization variable, so the job runs in every
-release: an admin registers the repository at Pubgrade and sets the other
-two settings before the first release with the job. Don't set
-`PUBGRADE_URL` in the `release` environment: a job's condition is evaluated
-before the job enters its environment, so a variable there doesn't switch
-the job on (and would override the URL within the job).
+`PUBGRADE_URL` is an organization variable, so every repository it is
+shared with sees it. The job is skipped until the repository variable
+`PUBGRADE_REPOSITORY_ID` is set too, i.e. until the repository is
+registered at Pubgrade (and in forks, which have neither), so releases
+don't wait for its approval; dry runs always skip it. An admin registers
+the repository at Pubgrade, sets `PUBGRADE_TOKEN` in the `release`
+environment and then `PUBGRADE_REPOSITORY_ID` for the repository. Set
+`PUBGRADE_REPOSITORY_ID` for the repository, not in the `release`
+environment: a job's condition is evaluated before the job enters its
+environment, so a variable there doesn't switch the job on (and would
+override the repository's identifier within the job: remove it there).
+Up to and including 0.8.0, `PUBGRADE_URL` alone switched the job on: an
+identifier set only in the `release` environment now leaves the job
+skipped, without an error; move it to the repository.
 
-With `PUBGRADE_URL`, the job waits for an approval in the `release`
-environment, like `push` and `release-image`, and fails if one of the other
-settings is missing or invalid: the identifier and the token may only hold
+Once it is set, the job waits for an approval in the `release`
+environment, like `push` and `release-image`, and fails if the token is
+missing, or the identifier or the token is invalid: both may only hold
 letters, digits, `.`, `~` and `-` (as Pubgrade issues them).
 
 If only this job fails or is rejected, the image and the GitHub release are
