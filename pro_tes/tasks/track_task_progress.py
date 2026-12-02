@@ -927,9 +927,7 @@ def _record_usage(
         logger.exception("[%s] Usage of the task not recorded", worker_id)
 
 
-def _poll(
-    kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0
-) -> None:
+def _poll(kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0) -> None:
     """Poll a task at its backend once, and schedule the next poll.
 
     Args:
