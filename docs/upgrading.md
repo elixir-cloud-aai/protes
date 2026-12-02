@@ -10,6 +10,25 @@ change: first for upgrades from 0.7.0 ([To version
 0.4.0](#to-version-040)), then for deployments from before 0.3.0, i.e.,
 images tagged by date, on FOCA 0.12 ([From versions before
 0.3.0](#from-versions-before-030)), which apply the steps of both parts.
+Changes on `dev` since the latest release come first ([Unreleased
+changes](#unreleased-changes)).
+
+## Unreleased changes
+
+**Stale polls fenced (behaviour change, new field):** each run of a poll
+claims the tracking of its task with a token of its own, stored in
+`tracking.claim`, and only the run that claimed it last stores unfinished
+states, ends the tracking and schedules the next poll (an earlier run may
+still store the final state with its logs); unfinished states no longer
+replace a final state that a poll stored, and no poll is scheduled after one
+(see [Task tracking](operations.md#task-tracking)). Before, a poll that
+RabbitMQ delivered again while it still ran (after `consumer_timeout`) could
+store an unfinished state over the final state that the other run stored,
+and reopen a finished task. No changes to configs are needed. Tasks stored
+before get the field with their next poll. During a rolling upgrade, workers
+of earlier versions don't check the token, so their runs can still write
+over the state of upgraded workers, as before: the protection applies once
+all workers are upgraded.
 
 ## To version 0.8.0
 

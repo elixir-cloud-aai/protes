@@ -47,6 +47,8 @@ ARGS: dict[str, Any] = {
 }
 OUTPUT = tes.OutputFileLog(url="s3://bucket/out", path="/out", size_bytes=10)
 TRACK = track_task_progress.task__track_task_progress
+# Token of the run of a poll, for helpers called directly
+CLAIM = "claim-1"
 
 
 class FakeClient:
@@ -1442,8 +1444,9 @@ def test_cancel_time_exceeded_concurrently(
 
     def ended_meanwhile(self: FakeClient, task_id: str, **kwargs: Any) -> tes.Task:
         """End the tracking, as another delivery would, then answer."""
+        tasks.update_one({}, {"$set": {"tracking.claim": "other"}})
         track_task_progress._cancel_timed_out(
-            collection=tasks, worker_id=ARGS["worker_id"]
+            collection=tasks, worker_id=ARGS["worker_id"], claim="other"
         )
         return get_task(self, task_id, **kwargs)
 
@@ -1627,7 +1630,9 @@ def gone_expired(tasks: Collection[dict[str, Any]], polling: Polling) -> None:
         polling: Polling configuration of the app.
     """
     since = time.time() - polling.max_gone_time - 1
-    tasks.update_one({}, {"$set": {"tracking.gone_since": since}})
+    tasks.update_one(
+        {}, {"$set": {"tracking.gone_since": since, "tracking.claim": CLAIM}}
+    )
 
 
 @pytest.mark.parametrize("status", [404, 410])
@@ -1734,14 +1739,14 @@ def test_backend_gone_log_added_meanwhile(
     gone_expired(tasks, polling)
     collection: Any = AddsLog(tasks)
     assert not track_task_progress._gone_timed_out(
-        collection=collection, worker_id=ARGS["worker_id"], poll=None
+        collection=collection, worker_id=ARGS["worker_id"], poll=None, claim=CLAIM
     )
     document = tasks.find_one({})
     assert document is not None
     assert document["task"]["state"] == "QUEUED"
     assert all(not log.get("system_logs") for log in document["task"]["logs"])
     assert track_task_progress._gone_timed_out(
-        collection=tasks, worker_id=ARGS["worker_id"], poll=None
+        collection=tasks, worker_id=ARGS["worker_id"], poll=None, claim=CLAIM
     )
 
 
@@ -1756,7 +1761,7 @@ def test_backend_gone_last_log_not_document(
     tasks.update_one({}, {"$set": {"task.logs": [{"system_logs": ["a"]}, None]}})
     gone_expired(tasks, polling)
     assert track_task_progress._gone_timed_out(
-        collection=tasks, worker_id=ARGS["worker_id"], poll=None
+        collection=tasks, worker_id=ARGS["worker_id"], poll=None, claim=CLAIM
     )
     document = tasks.find_one({})
     assert document is not None
@@ -1774,7 +1779,7 @@ def test_backend_gone_canceled_meanwhile(
     tasks.update_one({}, {"$set": {"task.state": "CANCELING"}})
     gone_expired(tasks, polling)
     assert not track_task_progress._gone_timed_out(
-        collection=tasks, worker_id=ARGS["worker_id"], poll=None
+        collection=tasks, worker_id=ARGS["worker_id"], poll=None, claim=CLAIM
     )
     document = tasks.find_one({})
     assert document is not None
@@ -1791,7 +1796,7 @@ def test_backend_gone_other_chain(
     tasks.update_one({}, {"$set": {"tracking.poll": "newer"}})
     gone_expired(tasks, polling)
     assert not track_task_progress._gone_timed_out(
-        collection=tasks, worker_id=ARGS["worker_id"], poll="older"
+        collection=tasks, worker_id=ARGS["worker_id"], poll="older", claim=CLAIM
     )
     document = tasks.find_one({})
     assert document is not None
@@ -1880,9 +1885,9 @@ def test_cancelation_not_overwritten(tasks: Collection[dict[str, Any]]) -> None:
     E.g., if the task is canceled after the poll read its state; final
     states do.
     """
-    tasks.update_one({}, {"$set": {"task.state": "CANCELED"}})
+    tasks.update_one({}, {"$set": {"task.state": "CANCELED", "tracking.claim": "c"}})
     track_task_progress._store_state(
-        collection=tasks, worker_id=ARGS["worker_id"], state="RUNNING"
+        collection=tasks, worker_id=ARGS["worker_id"], state="RUNNING", claim="c"
     )
     document = tasks.find_one({})
     assert document is not None
@@ -1891,6 +1896,7 @@ def test_cancelation_not_overwritten(tasks: Collection[dict[str, Any]]) -> None:
         collection=tasks,
         worker_id=ARGS["worker_id"],
         state="COMPLETE",
+        claim="c",
         keep_canceled=False,
     )
     document = tasks.find_one({})
@@ -2177,6 +2183,401 @@ def test_backoff_capped(polling: Polling) -> None:
     assert track_task_progress.backoff(10**6) == polling.max_wait
     polling.max_wait = 1
     assert track_task_progress.backoff(10**6) == polling.wait
+
+
+def redelivered(**kwargs: Any) -> None:
+    """Run one poll of the Celery task, delivered again by the broker.
+
+    Args:
+        **kwargs: Arguments that replace those of `ARGS` or are added.
+    """
+    TRACK.push_request(delivery_info={"redelivered": True})
+    try:
+        run(**kwargs)
+    finally:
+        TRACK.pop_request()
+
+
+@pytest.mark.parametrize("stale_state", ["RUNNING", None])
+def test_stale_run_keeps_final_state(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    polling: Polling,
+    stale_state: str | None,
+) -> None:
+    """A stale run of a poll doesn't reopen a task that another run finished.
+
+    E.g., if the broker delivers a poll again after `consumer_timeout` while
+    its first run still waits for the backend, and the task finishes in the
+    meantime: the run delivered again stores the final state, and the first
+    run, which got an unfinished state (or failed), neither stores its state
+    over it nor schedules another poll.
+    """
+    polling.attempts = 1
+    get_task = FakeClient.get_task
+    stale: list[bool] = []
+
+    def slow_get_task(self: FakeClient, task_id: str, view: str = "BASIC") -> Any:
+        """Let the poll run again meanwhile on the first request."""
+        if stale:
+            return get_task(self, task_id, view)
+        stale.append(True)
+        redelivered()
+        if stale_state is None:
+            raise requests.HTTPError("503")
+        return tes.Task(id=task_id, state=stale_state, logs=[])
+
+    monkeypatch.setattr(FakeClient, "get_task", slow_get_task)
+    run()
+    document = tasks.find_one({"worker_id": ARGS["worker_id"]})
+    assert document is not None
+    assert document["task"]["state"] == "COMPLETE"
+    assert not scheduled
+
+
+def test_stale_run_keeps_later_state(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stale run of a poll doesn't replace the state of a later run.
+
+    The later run passes the tracking on; the stale run schedules nothing.
+    """
+    get_task = FakeClient.get_task
+    stale: list[bool] = []
+
+    def slow_get_task(self: FakeClient, task_id: str, view: str = "BASIC") -> Any:
+        """Let the poll run again meanwhile on the first request."""
+        if stale:
+            return get_task(self, task_id, view)
+        stale.append(True)
+        redelivered()
+        return tes.Task(id=task_id, state="INITIALIZING", logs=[])
+
+    client_class.states = ["RUNNING"]
+    monkeypatch.setattr(FakeClient, "get_task", slow_get_task)
+    run()
+    document = tasks.find_one({"worker_id": ARGS["worker_id"]})
+    assert document is not None
+    assert document["task"]["state"] == "RUNNING"
+    (call,) = scheduled
+    assert current_poll(tasks) == call["kwargs"]["poll"]
+
+
+def test_stale_run_counts_no_disagreement(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+) -> None:
+    """A stale run of a poll counts no contradicted final state.
+
+    Nor does it poll again: the run that claimed the tracking last goes on.
+    """
+    client_class.full_state = "RUNNING"
+
+    def run_again() -> None:
+        """Let the poll run again meanwhile, while it gets the view `FULL`."""
+        client_class.on_full = None
+        tasks.update_one({}, {"$set": {"tracking.claim": "later"}})
+
+    client_class.on_full = run_again
+    run()
+    document = tasks.find_one({"worker_id": ARGS["worker_id"]})
+    assert document is not None
+    assert "disagreements" not in document.get("tracking", {})
+    assert not scheduled
+
+
+def test_stale_run_stores_final_logs(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+) -> None:
+    """A stale run of a poll still stores a final state with its logs.
+
+    Final states don't change at the backend, and the logs of the view `FULL`
+    that the stale run got may be fuller than those of a run delivered again,
+    which skips that view.
+    """
+    client_class.full_logs = {"system_logs": ["node failed"]}
+
+    def run_again() -> None:
+        """Let the poll run again meanwhile, while it gets the view `FULL`."""
+        client_class.on_full = None
+        tasks.update_one({}, {"$set": {"tracking.claim": "later"}})
+
+    client_class.on_full = run_again
+    run()
+    document = tasks.find_one({"worker_id": ARGS["worker_id"]})
+    assert document is not None
+    assert document["task"]["state"] == "COMPLETE"
+    assert stored_log(tasks)["system_logs"] == ["node failed"]
+    assert not scheduled
+
+
+@pytest.mark.parametrize("state", ["COMPLETE", "EXECUTOR_ERROR", "SYSTEM_ERROR"])
+def test_final_state_not_reopened(
+    tasks: Collection[dict[str, Any]], state: str
+) -> None:
+    """Unfinished states never replace a stored final state."""
+    tasks.update_one({}, {"$set": {"task.state": state, "tracking.claim": "c"}})
+    for unfinished in ("RUNNING", "UNKNOWN"):
+        track_task_progress._store_state(
+            collection=tasks,
+            worker_id=ARGS["worker_id"],
+            state=unfinished,
+            claim="c",
+            keep_canceled=False,
+        )
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == state
+
+
+def recover(collection: Collection[dict[str, Any]], **fields: Any) -> None:
+    """Set the task to `SYSTEM_ERROR` without a poll, as `_fail_cut_off` does.
+
+    Args:
+        collection: Database collection of the tasks.
+        **fields: Further fields to set (by dotted path).
+    """
+    collection.update_one(
+        {"worker_id": ARGS["worker_id"]},
+        {
+            "$set": {
+                "task.state": "SYSTEM_ERROR",
+                "tracking.finished_at": time.time(),
+                **fields,
+            }
+        },
+    )
+
+
+def test_recovered_final_state_corrected(tasks: Collection[dict[str, Any]]) -> None:
+    """Polls correct a final state stored without a poll, once.
+
+    E.g., `SYSTEM_ERROR` of a task whose creation seemed cut off, but whose
+    tracking started after all (cf. `_fail_cut_off`). The task is no longer
+    recovered then, so a final state that a poll stores later is kept again.
+    """
+    recover(tasks, **{"tracking.claim": "c"})
+    track_task_progress._store_state(
+        collection=tasks, worker_id=ARGS["worker_id"], state="RUNNING", claim="c"
+    )
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "RUNNING"
+    assert "finished_at" not in document["tracking"]
+    tasks.update_one({}, {"$set": {"task.state": "COMPLETE"}})
+    track_task_progress._store_state(
+        collection=tasks, worker_id=ARGS["worker_id"], state="RUNNING", claim="c"
+    )
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "COMPLETE"
+
+
+def test_recovered_task_finished_by_poll(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+) -> None:
+    """A poll stores the final state of a recovered task with its logs.
+
+    The task is no longer recovered then (cf. `_unfinished_or_recovered`).
+    """
+    client_class.full_logs = {"system_logs": ["node failed"]}
+    recover(tasks)
+    run()
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "COMPLETE"
+    assert "finished_at" not in document["tracking"]
+    assert stored_log(tasks)["system_logs"] == ["node failed"]
+    assert not scheduled
+
+
+def test_recovered_task_polled_again_on_disagreement(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+) -> None:
+    """A recovered task whose views disagree is polled again.
+
+    E.g., a TESK that briefly reports a final state while the Job of the task
+    is finishing; the recovered state counts as no final state of a poll.
+    """
+    client_class.states = ["COMPLETE", "COMPLETE"]
+    client_class.full_state = "RUNNING"
+    recover(tasks)
+    run()
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["tracking"]["disagreements"] == 1
+    assert len(scheduled) == 1
+
+
+def test_stale_run_ends_no_gone_tracking(
+    tasks: Collection[dict[str, Any]], polling: Polling
+) -> None:
+    """A stale run of a poll doesn't end the tracking of a task gone too long.
+
+    E.g., if a later run of the poll got another answer meanwhile.
+    """
+    gone_expired(tasks, polling)
+    assert not track_task_progress._gone_timed_out(
+        collection=tasks, worker_id=ARGS["worker_id"], poll=None, claim="stale"
+    )
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "QUEUED"
+
+
+def test_stale_run_ends_no_cancel_tracking(
+    tasks: Collection[dict[str, Any]], polling: Polling
+) -> None:
+    """A stale run of a poll doesn't end the tracking of a cancel timed out.
+
+    E.g., if a later run of the poll got the final state meanwhile.
+    """
+    cancel_expired(tasks, polling)
+    tasks.update_one({}, {"$set": {"tracking.claim": CLAIM}})
+    assert not track_task_progress._cancel_timed_out(
+        collection=tasks, worker_id=ARGS["worker_id"], claim="stale"
+    )
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "CANCELING"
+
+
+def test_recovered_fallback_final_state_kept(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A final state stored without logs ends the recovery of a task too.
+
+    I.e., if storing the logs fails (cf. `test_final_state_kept_on_failure`).
+    """
+
+    def fail(**kwargs: Any) -> None:
+        """Fail to store the logs."""
+        raise ValueError("no logs")
+
+    recover(tasks)
+    monkeypatch.setattr(track_task_progress, "_store_final", fail)
+    with pytest.raises(ValueError, match="no logs"):
+        run()
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "COMPLETE"
+    assert "finished_at" not in document["tracking"]
+
+
+def test_recovered_final_state_kept_while_stored(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No unfinished state replaces the final state of a recovered task.
+
+    Also not one that the run holding the tracking stores right after a stale
+    run of the poll stored the final state.
+    """
+    store_final = track_task_progress._store_final
+
+    def store_then_unfinished(**kwargs: Any) -> None:
+        """Store the final state, then an unfinished one as the later run."""
+        store_final(**kwargs)
+        document = tasks.find_one({})
+        assert document is not None
+        track_task_progress._store_state(
+            collection=tasks,
+            worker_id=ARGS["worker_id"],
+            state="RUNNING",
+            claim=document["tracking"]["claim"],
+        )
+
+    recover(tasks)
+    monkeypatch.setattr(track_task_progress, "_store_final", store_then_unfinished)
+    run()
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "COMPLETE"
+
+
+@pytest.mark.parametrize(("state", "polled"), [("COMPLETE", 0), ("CANCELED", 1)])
+def test_no_poll_after_final_state_stored_meanwhile(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+    polled: int,
+) -> None:
+    """No next poll is scheduled for a task that a poll finished meanwhile.
+
+    E.g., a stale run of the poll that got the final state, while this run
+    got an unfinished one. Not for `CANCELED`, which versions before 0.6.0
+    stored while the task still ran at its backend.
+    """
+
+    def finished_meanwhile(
+        self: FakeClient, task_id: str, view: str = "BASIC"
+    ) -> tes.Task:
+        """Store the final state, as another run would, then answer."""
+        tasks.update_one({}, {"$set": {"task.state": state}})
+        return tes.Task(id=task_id, state="RUNNING", logs=[])
+
+    monkeypatch.setattr(FakeClient, "get_task", finished_meanwhile)
+    run()
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == state
+    assert len(scheduled) == polled
+
+
+def test_redelivered_poll_stores_recovered_task(
+    tasks: Collection[dict[str, Any]], client_class: type[FakeClient]
+) -> None:
+    """A poll delivered again stores a recovered task in the same final state.
+
+    Its state was stored without a poll, so its logs are still missing.
+    """
+    client_class.states = ["SYSTEM_ERROR"]
+    recover(tasks)
+    redelivered()
+    assert stored_log(tasks)["outputs"]
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "SYSTEM_ERROR"
+    assert "finished_at" not in document["tracking"]
+
+
+def test_runs_claim_with_own_tokens(tasks: Collection[dict[str, Any]]) -> None:
+    """Each run of a poll claims the tracking with a token of its own.
+
+    Also two runs of the same poll; the token of the earlier one then no
+    longer holds the tracking.
+    """
+    claims = [
+        track_task_progress._claim(
+            collection=tasks, worker_id=ARGS["worker_id"], poll=None, previous=None
+        )
+        for _ in range(2)
+    ]
+    first, second = claims
+    assert first is not None and second is not None and first != second
+    assert not track_task_progress._may_schedule(
+        collection=tasks, worker_id=ARGS["worker_id"], claim=first
+    )
+    assert track_task_progress._may_schedule(
+        collection=tasks, worker_id=ARGS["worker_id"], claim=second
+    )
 
 
 def test_superseded_chain_ends(
@@ -2525,11 +2926,32 @@ def test_document_missing(app: FlaskApp) -> None:
 def test_deleted_after_cancel_set_by_other_delivery() -> None:
     """Tracking ends if another delivery of a poll has set `CANCELED`."""
     collection: Any = mongomock.MongoClient().db.tasks
-    collection.insert_one({"worker_id": "w", "task": {"state": "CANCELED"}})
+    collection.insert_one(
+        {"worker_id": "w", "task": {"state": "CANCELED"}, "tracking": {"claim": "b"}}
+    )
     response = requests.Response()
     response.status_code = 404
     error = requests.HTTPError(response=response)
-    assert track_task_progress._deleted_after_cancel(collection, "w", error)
+    assert track_task_progress._deleted_after_cancel(collection, "w", error, "a")
+
+
+def test_deleted_after_cancel_not_by_stale_run() -> None:
+    """A stale run of a poll doesn't set a task being canceled to `CANCELED`.
+
+    E.g., if a later run of the poll got an answer that the task still runs.
+    """
+    collection: Any = mongomock.MongoClient().db.tasks
+    collection.insert_one(
+        {"worker_id": "w", "task": {"state": "CANCELING"}, "tracking": {"claim": "b"}}
+    )
+    response = requests.Response()
+    response.status_code = 404
+    error = requests.HTTPError(response=response)
+    assert not track_task_progress._deleted_after_cancel(collection, "w", error, "a")
+    document = collection.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "CANCELING"
+    assert track_task_progress._deleted_after_cancel(collection, "w", error, "b")
 
 
 START = datetime(2026, 11, 13, 10, 0, tzinfo=UTC)

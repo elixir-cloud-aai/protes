@@ -14,10 +14,15 @@ poll passes the tracking on to the next one, which gets a new identifier;
 polls whose identifier is no longer current do nothing, which ends their
 chain. A poll may also take over from the poll that scheduled it
 (`previous`), if that one didn't pass the tracking on (e.g., because its
-worker was lost). When a worker starts, and then periodically, the tracking
-of stored unfinished tasks that haven't been polled for long is resumed
-(:py:func:`task__resume_tracking`), e.g., of tasks whose polls the broker
-lost.
+worker was lost). The broker may run the same poll twice at once, e.g., if
+it delivers it again after `consumer_timeout` while the first run still
+goes on: each run claims the tracking with a token of its own
+(`tracking.claim`), and stores states and schedules the next poll only
+while its token is current, so that a stale run doesn't write over what the
+later one stored (e.g., reopen a finished task). When a worker starts, and
+then periodically, the tracking of stored unfinished tasks that haven't
+been polled for long is resumed (:py:func:`task__resume_tracking`), e.g., of
+tasks whose polls the broker lost.
 """
 
 from datetime import UTC, datetime
@@ -58,6 +63,10 @@ logger = logging.getLogger(__name__)
 # the time (seconds since the epoch) at which it claimed the tracking
 POLL_FIELD = "tracking.poll"
 POLLED_AT_FIELD = "tracking.polled_at"
+# Field of stored tasks with the token of the run of the poll that claimed
+# the tracking last, which fences writes of earlier runs of the same poll
+# (e.g., one that the broker delivered again while it still ran)
+CLAIM_FIELD = "tracking.claim"
 # Field of stored tasks with the number of consecutive failed polls, which
 # resumed polls continue from
 FAILURES_FIELD = "tracking.failures"
@@ -74,6 +83,11 @@ GONE_STATUSES = frozenset({HTTPStatus.NOT_FOUND, HTTPStatus.GONE})
 # final state was stored without a poll (`SYSTEM_ERROR` after recovery), as
 # the retention of finished tasks counts from it (`pro_tes.retention`)
 FINISHED_AT_FIELD = "tracking.finished_at"
+# Final states after which no poll is scheduled any more: not `CANCELED`,
+# which versions before 0.6.0 stored while the task still ran at its backend
+FINISHED_BY_POLLS = [
+    state for state in States.FINISHED if state != TesState.CANCELED.value
+]
 # Identifier of the poll of tasks whose tracking ended without a final state
 # of their backend (`SYSTEM_ERROR`): no poll claims it, and polls running
 # meanwhile (e.g., another delivery of the same poll) store no unfinished
@@ -143,8 +157,12 @@ def _claim(
     worker_id: str,
     poll: str | None,
     previous: str | None,
-) -> bool:
-    """Claim the tracking of a task for a poll.
+) -> str | None:
+    """Claim the tracking of a task for a run of a poll.
+
+    Each run gets a new token, also another run of the same poll, so that
+    only the run that claimed the tracking last stores states and schedules
+    the next poll (cf. :py:func:`_store_state`, :py:func:`_schedule`).
 
     Args:
         collection: Database collection of the tasks.
@@ -154,18 +172,60 @@ def _claim(
             over from.
 
     Returns:
-        Whether the poll tracks the task.
+        Token of the run, if the poll tracks the task; `None` otherwise.
     """
+    claim = uuid4().hex
     result = collection.update_one(
         {"worker_id": worker_id, POLL_FIELD: {"$in": [poll, previous]}},
-        {"$set": {POLL_FIELD: poll, POLLED_AT_FIELD: time.time()}},
+        {
+            "$set": {
+                POLL_FIELD: poll,
+                POLLED_AT_FIELD: time.time(),
+                CLAIM_FIELD: claim,
+            }
+        },
     )
-    return result.matched_count > 0
+    return claim if result.matched_count else None
+
+
+def _may_schedule(
+    collection: Collection[dict[str, Any]], worker_id: str, claim: str
+) -> bool:
+    """Check whether a run of a poll may schedule the next poll of a task.
+
+    That is, whether the run still holds the tracking of the task, which no
+    poll has finished meanwhile (e.g., a stale run of the poll that got the
+    final state), and whose tracking hasn't ended.
+
+    Args:
+        collection: Database collection of the tasks.
+        worker_id: Worker identifier of the task.
+        claim: Token of the run (cf. :py:func:`_claim`).
+
+    Returns:
+        Whether no other run claimed the tracking since, and the task is
+        unfinished, recovered (cf. :py:func:`_unfinished_or_recovered`) or
+        `CANCELED` (stored so by earlier versions while the task still ran).
+    """
+    document = collection.find_one(
+        {
+            "worker_id": worker_id,
+            CLAIM_FIELD: claim,
+            POLL_FIELD: {"$ne": TRACKING_ENDED},
+            "$or": [
+                {"task.state": {"$nin": FINISHED_BY_POLLS}},
+                {FINISHED_AT_FIELD: {"$exists": True}},
+            ],
+        },
+        projection={"_id": True},
+    )
+    return document is not None
 
 
 def _schedule(
     collection: Collection[dict[str, Any]],
     kwargs: dict[str, Any],
+    claim: str,
     failures: int,
     unfinished: bool = False,
     gone: bool = False,
@@ -173,14 +233,18 @@ def _schedule(
     """Schedule the next poll of a task, and pass the tracking on to it.
 
     The next poll is scheduled first, so that it can take over if passing
-    the tracking on fails. The time since which the backend no longer has
-    the task (`GONE_SINCE_FIELD`) is stored with the first of consecutive
-    polls that it answers so, and removed with any other answer.
+    the tracking on fails; not if another run of the poll has claimed the
+    tracking since, which then goes on with it, or if a poll has stored a
+    final state meanwhile (cf. :py:func:`_may_schedule`). The time since
+    which the backend no longer has the task (`GONE_SINCE_FIELD`) is stored
+    with the first of consecutive polls that it answers so, and removed with
+    any other answer.
 
     Args:
         collection: Database collection of the tasks.
         kwargs: Arguments of the current poll (cf.
             :py:func:`task__track_task_progress`).
+        claim: Token of the run of the poll (cf. :py:func:`_claim`).
         failures: Number of consecutive failed polls.
         unfinished: Whether the backend reported an unfinished state, which
             resets the count of final states that the view `FULL`
@@ -188,6 +252,13 @@ def _schedule(
         gone: Whether the backend answered that it no longer has the task
             (cf. :py:func:`_gone_timed_out`).
     """
+    worker_id = kwargs["worker_id"]
+    # not atomic with scheduling: a run that claims the tracking right after
+    # this check leaves a successor that may take over (`previous`) and poll
+    # the task once more, which stores nothing new for a finished task
+    if not _may_schedule(collection=collection, worker_id=worker_id, claim=claim):
+        logger.debug("[%s] Tracked by another run of the poll, or finished", worker_id)
+        return
     successor = uuid4().hex
     task__track_task_progress.apply_async(
         kwargs={
@@ -210,22 +281,47 @@ def _schedule(
     if unset:
         update["$unset"] = unset
     collection.update_one(
-        {"worker_id": kwargs["worker_id"], POLL_FIELD: kwargs["poll"]}, update
+        {"worker_id": worker_id, POLL_FIELD: kwargs["poll"], CLAIM_FIELD: claim},
+        update,
     )
+
+
+def _unfinished_or_recovered() -> list[dict[str, Any]]:
+    """Get the conditions of tasks whose tracking may still change their state.
+
+    That is, of unfinished tasks, and of tasks in a final state stored without
+    a poll (`FINISHED_AT_FIELD`), e.g., of a task whose creation seemed cut off
+    (cf. :py:func:`_fail_cut_off`), but whose tracking started after all; not
+    of tasks in a final state that a poll stored.
+
+    Returns:
+        Conditions of a MongoDB query, of which one must hold (`$or`).
+    """
+    return [
+        {"task.state": {"$nin": States.FINISHED}},
+        {FINISHED_AT_FIELD: {"$exists": True}},
+    ]
 
 
 def _store_state(
     collection: Collection[dict[str, Any]],
     worker_id: str,
     state: str,
+    claim: str,
     keep_canceled: bool = True,
 ) -> None:
     """Store the state of a task.
+
+    Only while the run of the poll holds the tracking (cf. :py:func:`_claim`),
+    so that a stale run (e.g., one that the broker delivered again while it
+    still ran) doesn't write over the state that a later run stored.
+    Unfinished states never replace final states that a poll stored.
 
     Args:
         collection: Database collection of the tasks.
         worker_id: Worker identifier of the task.
         state: State of the task.
+        claim: Token of the run of the poll (cf. :py:func:`_claim`).
         keep_canceled: Whether a stored cancelation (`CANCELING`, or
             `CANCELED` of tasks stored by earlier versions) is kept: backends
             cancel tasks asynchronously, and may report them as running (or
@@ -234,13 +330,20 @@ def _store_state(
             (cf. :py:func:`_cancel_timed_out`), e.g., by another delivery of
             the poll.
     """
-    query: dict[str, Any] = {"worker_id": worker_id}
+    query: dict[str, Any] = {"worker_id": worker_id, CLAIM_FIELD: claim}
     if keep_canceled:
         query["task.state"] = {
             "$nin": [TesState.CANCELED.value, TesState.CANCELING.value]
         }
         query[POLL_FIELD] = {"$ne": TRACKING_ENDED}
-    result = collection.update_one(query, {"$set": {"task.state": state}})
+    if state not in States.FINISHED:
+        query["$or"] = _unfinished_or_recovered()
+    # a recovered task whose state a poll stored is no longer one, so the
+    # final state that a poll stores is kept from then on
+    result = collection.update_one(
+        query,
+        {"$set": {"task.state": state}, "$unset": {FINISHED_AT_FIELD: ""}},
+    )
     if result.modified_count:
         logger.info("[%s] %s", worker_id, state)
 
@@ -325,7 +428,10 @@ def _tracked_disagreements(document: dict[str, Any] | None) -> int:
 
 
 def _repoll_on_disagreement(
-    collection: Collection[dict[str, Any]], kwargs: dict[str, Any], state: Any
+    collection: Collection[dict[str, Any]],
+    kwargs: dict[str, Any],
+    claim: str,
+    state: Any,
 ) -> bool:
     """Count a final state that the view `FULL` contradicts, and poll again.
 
@@ -342,20 +448,24 @@ def _repoll_on_disagreement(
         collection: Database collection of the tasks.
         kwargs: Arguments of the poll (cf.
             :py:func:`task__track_task_progress`).
+        claim: Token of the run of the poll (cf. :py:func:`_claim`).
         state: Final state reported by the poll.
 
     Returns:
         Whether the poll ends without storing a state: the task is polled
-        again, or another poll tracks it now, or another delivery of the
-        poll has stored a final state; `False` once the limit is reached.
+        again, or another poll (or another run of the poll) tracks it now, or
+        another delivery of the poll has stored a final state; `False` once
+        the limit is reached.
     """
     worker_id = kwargs["worker_id"]
     document = collection.find_one_and_update(
         {
             "worker_id": worker_id,
             POLL_FIELD: kwargs["poll"],
+            CLAIM_FIELD: claim,
             # not once another delivery of the poll has stored a final state
-            "task.state": {"$nin": States.FINISHED},
+            # (but of a recovered task, cf. :py:func:`_unfinished_or_recovered`)
+            "$or": _unfinished_or_recovered(),
         },
         {
             "$inc": {DISAGREEMENTS_FIELD: 1},
@@ -381,7 +491,7 @@ def _repoll_on_disagreement(
         worker_id,
         state,
     )
-    _schedule(collection=collection, kwargs=kwargs, failures=0)
+    _schedule(collection=collection, kwargs=kwargs, claim=claim, failures=0)
     return True
 
 
@@ -592,7 +702,10 @@ def _backend_gone(exc: Exception) -> bool:
 
 
 def _deleted_after_cancel(
-    collection: Collection[dict[str, Any]], worker_id: str, exc: Exception
+    collection: Collection[dict[str, Any]],
+    worker_id: str,
+    exc: Exception,
+    claim: str,
 ) -> bool:
     """Set a task being canceled to `CANCELED` if its backend deleted it.
 
@@ -603,6 +716,8 @@ def _deleted_after_cancel(
         collection: Database collection of the tasks.
         worker_id: Worker identifier of the task.
         exc: Error of the poll.
+        claim: Token of the run of the poll, which must still hold the
+            tracking to set the state (cf. :py:func:`_claim`).
 
     Returns:
         Whether the task is `CANCELED` now (also if another delivery of the poll
@@ -613,7 +728,10 @@ def _deleted_after_cancel(
     result = collection.update_one(
         {
             "worker_id": worker_id,
-            "task.state": {"$in": [TesState.CANCELING.value, TesState.CANCELED.value]},
+            "$or": [
+                {"task.state": TesState.CANCELING.value, CLAIM_FIELD: claim},
+                {"task.state": TesState.CANCELED.value},
+            ],
         },
         {"$set": {"task.state": TesState.CANCELED.value}},
     )
@@ -624,7 +742,10 @@ def _deleted_after_cancel(
 
 
 def _gone_timed_out(
-    collection: Collection[dict[str, Any]], worker_id: str, poll: str | None
+    collection: Collection[dict[str, Any]],
+    worker_id: str,
+    poll: str | None,
+    claim: str,
 ) -> bool:
     """End the tracking of a task that its backend no longer has.
 
@@ -641,6 +762,8 @@ def _gone_timed_out(
         worker_id: Worker identifier of the task.
         poll: Identifier of the poll, which must still track the task (not
             another chain of polls, which may have got another answer).
+        claim: Token of the run of the poll, which must still hold the
+            tracking (not another run of the poll, cf. :py:func:`_claim`).
 
     Returns:
         Whether the tracking of the task ended.
@@ -664,6 +787,7 @@ def _gone_timed_out(
         # :py:func:`_deleted_after_cancel`)
         "task.state": {"$in": States.CANCELABLE + States.UNDEFINED},
         POLL_FIELD: poll,
+        CLAIM_FIELD: claim,
         GONE_SINCE_FIELD: {"$lt": time.time() - max_gone_time},
     }
     # logs whole, as projections of their fields drop elements that aren't
@@ -697,7 +821,9 @@ def _gone_timed_out(
     return True
 
 
-def _cancel_timed_out(collection: Collection[dict[str, Any]], worker_id: str) -> bool:
+def _cancel_timed_out(
+    collection: Collection[dict[str, Any]], worker_id: str, claim: str
+) -> bool:
     """End the tracking of a task still being canceled after `max_cancel_time`.
 
     That is, of a task in state `CANCELING` that was canceled more than
@@ -709,6 +835,8 @@ def _cancel_timed_out(collection: Collection[dict[str, Any]], worker_id: str) ->
     Args:
         collection: Database collection of the tasks.
         worker_id: Worker identifier of the task.
+        claim: Token of the run of the poll, which must still hold the
+            tracking (cf. :py:func:`_claim`).
 
     Returns:
         Whether the tracking of the task ended.
@@ -720,6 +848,7 @@ def _cancel_timed_out(collection: Collection[dict[str, Any]], worker_id: str) ->
         {
             "worker_id": worker_id,
             "task.state": TesState.CANCELING.value,
+            CLAIM_FIELD: claim,
             CANCELED_AT_FIELD: {"$lt": time.time() - max_cancel_time},
         },
         {
@@ -790,12 +919,13 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False) -> None:
     """
     worker_id = kwargs["worker_id"]
     collection = get_collection(TASK_DB, TASK_COLLECTION)
-    if not _claim(
+    claim = _claim(
         collection=collection,
         worker_id=worker_id,
         poll=kwargs["poll"],
         previous=kwargs["previous"],
-    ):
+    )
+    if claim is None:
         logger.debug("[%s] Tracked by another chain of polls", worker_id)
         return
     db_client = DbDocumentConnector(collection=collection, worker_id=worker_id)
@@ -811,12 +941,19 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False) -> None:
     except Exception as exc:
         gone = _backend_gone(exc)
         if (
-            _deleted_after_cancel(collection=collection, worker_id=worker_id, exc=exc)
-            or _cancel_timed_out(collection=collection, worker_id=worker_id)
+            _deleted_after_cancel(
+                collection=collection, worker_id=worker_id, exc=exc, claim=claim
+            )
+            or _cancel_timed_out(
+                collection=collection, worker_id=worker_id, claim=claim
+            )
             or (
                 gone
                 and _gone_timed_out(
-                    collection=collection, worker_id=worker_id, poll=kwargs["poll"]
+                    collection=collection,
+                    worker_id=worker_id,
+                    poll=kwargs["poll"],
+                    claim=claim,
                 )
             )
         ):
@@ -847,14 +984,21 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False) -> None:
                 collection=collection,
                 worker_id=worker_id,
                 state=TesState.UNKNOWN.value,
+                claim=claim,
             )
-        _schedule(collection=collection, kwargs=kwargs, failures=failures, gone=gone)
+        _schedule(
+            collection=collection,
+            kwargs=kwargs,
+            claim=claim,
+            failures=failures,
+            gone=gone,
+        )
         return
 
     stored = db_client.get_document(projection={"_id": False, "task.state": True})
     if response.state not in States.FINISHED:
         if stored.task.state == TesState.CANCELING.value and _cancel_timed_out(
-            collection=collection, worker_id=worker_id
+            collection=collection, worker_id=worker_id, claim=claim
         ):
             return
         if response.state != stored.task.state:
@@ -862,18 +1006,35 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False) -> None:
                 collection=collection,
                 worker_id=worker_id,
                 state=str(response.state),
+                claim=claim,
             )
-        _schedule(collection=collection, kwargs=kwargs, failures=0, unfinished=True)
+        _schedule(
+            collection=collection,
+            kwargs=kwargs,
+            claim=claim,
+            failures=0,
+            unfinished=True,
+        )
         return
     # the worker was lost after storing it, before the message was acknowledged:
-    # the view of this poll would replace the logs
-    if redelivered and response.state == stored.task.state:
+    # the view of this poll would replace the logs; not of a recovered task,
+    # whose state no poll stored (cf. :py:func:`_unfinished_or_recovered`)
+    if (
+        redelivered
+        and response.state == stored.task.state
+        and collection.find_one(
+            {"worker_id": worker_id, FINISHED_AT_FIELD: {"$exists": True}},
+            projection={"_id": True},
+        )
+        is None
+    ):
         return
     _finish(
         collection=collection,
         db_client=db_client,
         cli=cli,
         kwargs=kwargs,
+        claim=claim,
         response=response,
         redelivered=redelivered,
     )
@@ -884,6 +1045,7 @@ def _finish(
     db_client: DbDocumentConnector,
     cli: Any,
     kwargs: dict[str, Any],
+    claim: str,
     response: Any,
     redelivered: bool,
 ) -> None:
@@ -895,6 +1057,7 @@ def _finish(
         cli: Client of the backend.
         kwargs: Arguments of the poll (cf.
             :py:func:`task__track_task_progress`).
+        claim: Token of the run of the poll (cf. :py:func:`_claim`).
         response: Task as served in the view of the poll, in a final state.
         redelivered: Whether the broker delivers the poll again.
 
@@ -919,18 +1082,29 @@ def _finish(
         if not disagreed:
             response = full
     if disagreed and _repoll_on_disagreement(
-        collection=collection, kwargs=kwargs, state=response.state
+        collection=collection, kwargs=kwargs, claim=claim, state=response.state
     ):
         return
+    # a poll stores the final state of a recovered task (cf.
+    # :py:func:`_unfinished_or_recovered`): kept from now on, also while it is
+    # stored, so that no unfinished state replaces it meanwhile
+    collection.update_one(
+        {"worker_id": worker_id, FINISHED_AT_FIELD: {"$exists": True}},
+        {"$unset": {FINISHED_AT_FIELD: ""}},
+    )
     if get_custom_config(CustomConfig).accounting.enabled:
         _record_usage(collection=collection, kwargs=kwargs, response=response)
     try:
+        # also by a stale run of the poll (cf. :py:func:`_claim`): final
+        # states don't change at the backend, and its logs may be fuller
+        # (another delivery of the poll skips the view `FULL`)
         _store_final(db_client=db_client, worker_id=worker_id, response=response)
     except Exception:
         _store_state(
             collection=collection,
             worker_id=worker_id,
             state=str(response.state),
+            claim=claim,
             keep_canceled=False,
         )
         raise
@@ -976,7 +1150,11 @@ def task__track_task_progress(
     time). Polls that fail because MongoDB is unavailable are retried, with the
     same arguments, after up to `polling.max_wait` seconds, until it is
     available again; polls that fail because the broker is unavailable go back
-    to it.
+    to it. Each run of a poll claims the tracking with a token of its own, and
+    a stale run (e.g., delivered again after `consumer_timeout` while it still
+    ran) stores no unfinished state, ends no tracking and schedules no poll
+    once a later run has claimed it (see :py:func:`_claim`); it may still store
+    a final state with its logs, which don't change at the backend.
 
     proTES authenticates at the TES service as configured for it (see
     :py:mod:`pro_tes.ga4gh.tes.backends`), with fresh credentials for each
