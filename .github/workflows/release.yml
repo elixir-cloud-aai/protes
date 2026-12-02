@@ -12,9 +12,10 @@
 # chart and its signature attached, in a job without secrets and signing
 # identity (`publish`; see "Verifying images and charts" in
 # `docs/operations.md`), and, independently of it, register the tagged image
-# at Pubgrade, if it is configured (`notify`). `push` and `release-image`
-# each need approval in the `release` environment (in releases; dry runs
-# never enter it), and so does `notify` if Pubgrade is configured.
+# at Pubgrade, once the repository is registered there (`notify`). `push`
+# and `release-image` each need approval in the `release` environment (in
+# releases; dry runs never enter it), and so does `notify` once the
+# repository is registered at Pubgrade.
 # Re-running all jobs builds, scans, signs and tags a new digest (and
 # packages the chart again), unless the GitHub release is published
 # already: then `release-image` fails before it attests, signs or tags
@@ -678,17 +679,19 @@ jobs:
   # `release` environment, like the other release credentials, so this job
   # needs an approval there, too. The job only runs for tag pushes (dry runs
   # never enter the `release` environment; they skip `release-image` anyway)
-  # and if the variable `PUBGRADE_URL` is set (an organization variable):
-  # variables of an environment aren't visible to a job's `if:` (it is
-  # evaluated before the job enters the environment), and a check in a step
-  # would leave every release without Pubgrade waiting for an approval that
-  # serves nothing. The step fails if `PUBGRADE_REPOSITORY_ID` or
-  # `PUBGRADE_TOKEN` is missing or invalid. See "Pubgrade" in
-  # `docs/development.md` for where to set them
+  # and once the repository is registered at Pubgrade: `PUBGRADE_URL` is an
+  # organization variable, visible to many repositories, so the job also
+  # needs the repository variable `PUBGRADE_REPOSITORY_ID`. Both have to be
+  # visible to the job's `if:`, which is evaluated before the job enters its
+  # environment (variables of the environment don't count), and a check in a
+  # step would leave every release of an unregistered repository waiting for
+  # an approval that serves nothing. With the identifier set, the step fails
+  # if `PUBGRADE_TOKEN` is missing, or the identifier or token is invalid.
+  # See "Pubgrade" in `docs/development.md` for where to set them
   notify:
     name: Notify Pubgrade
     needs: [prepare, release-image]
-    if: github.event_name == 'push' && vars.PUBGRADE_URL != ''
+    if: github.event_name == 'push' && vars.PUBGRADE_URL != '' && vars.PUBGRADE_REPOSITORY_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: release
