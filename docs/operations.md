@@ -181,7 +181,8 @@ The same poll may run twice at once, e.g., if RabbitMQ delivers it again
 after `consumer_timeout` while its first run still waits for the TES
 instance. Each run claims the tracking with a token of its own
 (`tracking.claim`), and only the run that claimed it last stores unfinished
-states, ends the tracking (after `max_gone_time` or `max_cancel_time`) and
+states, ends the tracking (after `max_gone_time` or `max_cancel_time`, or
+as the TES instance deleted a task being canceled) and
 schedules the next poll, so that a stale run doesn't write over the state
 that the later run stored (e.g., reopen a task that it finished). A stale
 run that gets the final state of the task still stores it with its logs

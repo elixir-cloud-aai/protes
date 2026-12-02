@@ -731,7 +731,10 @@ def _backend_gone(exc: Exception) -> bool:
 
 
 def _deleted_after_cancel(
-    collection: Collection[dict[str, Any]], worker_id: str, exc: Exception
+    collection: Collection[dict[str, Any]],
+    worker_id: str,
+    exc: Exception,
+    claim: str,
 ) -> bool:
     """Set a task being canceled to `CANCELED` if its backend deleted it.
 
@@ -742,6 +745,8 @@ def _deleted_after_cancel(
         collection: Database collection of the tasks.
         worker_id: Worker identifier of the task.
         exc: Error of the poll.
+        claim: Token of the run of the poll, which must still hold the
+            tracking to set the state (cf. :py:func:`_claim`).
 
     Returns:
         Whether the task is `CANCELED` now (also if another delivery of the poll
@@ -752,7 +757,10 @@ def _deleted_after_cancel(
     result = collection.update_one(
         {
             "worker_id": worker_id,
-            "task.state": {"$in": [TesState.CANCELING.value, TesState.CANCELED.value]},
+            "$or": [
+                {"task.state": TesState.CANCELING.value, CLAIM_FIELD: claim},
+                {"task.state": TesState.CANCELED.value},
+            ],
         },
         {"$set": {"task.state": TesState.CANCELED.value}},
     )
@@ -970,7 +978,9 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0) -
     except Exception as exc:
         gone = _backend_gone(exc)
         if (
-            _deleted_after_cancel(collection=collection, worker_id=worker_id, exc=exc)
+            _deleted_after_cancel(
+                collection=collection, worker_id=worker_id, exc=exc, claim=claim
+            )
             or _cancel_timed_out(
                 collection=collection, worker_id=worker_id, claim=claim
             )
