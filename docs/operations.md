@@ -172,19 +172,25 @@ from then on); those that earlier versions stored as `CANCELED` are not.
 The same poll may run twice at once, e.g., if RabbitMQ delivers it again
 after `consumer_timeout` while its first run still waits for the TES
 instance. Each run claims the tracking with a token of its own
-(`tracking.claim`), and only the run that claimed it last stores states and
+(`tracking.claim`), and only the run that claimed it last stores unfinished
+states, ends the tracking (after `max_gone_time` or `max_cancel_time`) and
 schedules the next poll, so that a stale run doesn't write over the state
 that the later run stored (e.g., reopen a task that it finished). A stale
-run that checks its token just before the later run claims the tracking may
-still leave one more poll, which finds nothing new to store. A stale run
-that gets the final state of the task still stores it with its logs (final
-states don't change at the TES instance). Unfinished states never replace a
-final state that a poll stored; they do replace one that the workers stored
-without a poll (`tracking.finished_at`), e.g., `SYSTEM_ERROR` of a task
-whose creation seemed cut off, but whose tracking started after all. Its
-tracking then goes on as for any other task, and `tracking.finished_at` is
-removed once a poll stores a state, so that the final state that a poll
-stores is kept.
+run that gets the final state of the task still stores it with its logs
+(final states don't change at the TES instance); no poll is scheduled after
+that (except for tasks that versions before 0.6.0 stored as `CANCELED`). A
+stale run that checks its token just before the later run claims the
+tracking may still leave one more poll, which finds nothing new to store.
+Workers of earlier versions don't check the token: their runs can still
+write over the state of upgraded workers until all workers are upgraded.
+
+Unfinished states never replace a final state that a poll stored; they do
+replace one that the workers stored without a poll (`tracking.finished_at`),
+e.g., `SYSTEM_ERROR` of a task whose creation seemed cut off, but whose
+tracking started after all. Its tracking then goes on as for any other task:
+a poll that gets the same final state stores its logs (also a poll delivered
+again), and `tracking.finished_at` is removed as soon as a poll stores a
+state, so that the final state that a poll stores is kept.
 
 Tasks whose creation was cut off (e.g., if a Gunicorn worker was stopped
 while it forwarded them, during an upgrade) stay in state `UNKNOWN`
