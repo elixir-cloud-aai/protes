@@ -2926,11 +2926,32 @@ def test_document_missing(app: FlaskApp) -> None:
 def test_deleted_after_cancel_set_by_other_delivery() -> None:
     """Tracking ends if another delivery of a poll has set `CANCELED`."""
     collection: Any = mongomock.MongoClient().db.tasks
-    collection.insert_one({"worker_id": "w", "task": {"state": "CANCELED"}})
+    collection.insert_one(
+        {"worker_id": "w", "task": {"state": "CANCELED"}, "tracking": {"claim": "b"}}
+    )
     response = requests.Response()
     response.status_code = 404
     error = requests.HTTPError(response=response)
-    assert track_task_progress._deleted_after_cancel(collection, "w", error)
+    assert track_task_progress._deleted_after_cancel(collection, "w", error, "a")
+
+
+def test_deleted_after_cancel_not_by_stale_run() -> None:
+    """A stale run of a poll doesn't set a task being canceled to `CANCELED`.
+
+    E.g., if a later run of the poll got an answer that the task still runs.
+    """
+    collection: Any = mongomock.MongoClient().db.tasks
+    collection.insert_one(
+        {"worker_id": "w", "task": {"state": "CANCELING"}, "tracking": {"claim": "b"}}
+    )
+    response = requests.Response()
+    response.status_code = 404
+    error = requests.HTTPError(response=response)
+    assert not track_task_progress._deleted_after_cancel(collection, "w", error, "a")
+    document = collection.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "CANCELING"
+    assert track_task_progress._deleted_after_cancel(collection, "w", error, "b")
 
 
 START = datetime(2026, 11, 13, 10, 0, tzinfo=UTC)
