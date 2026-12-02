@@ -155,7 +155,15 @@ workers), but not far beyond, as a larger window has costs:
 Polls are acknowledged after they ran (`acks_late`), so the broker delivers
 the poll of a worker that is lost (e.g., killed after its grace period)
 again, and polls that a worker reserved but hasn't run yet go back to the
-broker when it shuts down. Polls that fail because MongoDB is unavailable
+broker when it shuts down. A poll delivered again that had started before
+(the stored task records the last poll that started, and its attempt, in
+`tracking.started`)
+doesn't get the view `FULL` of a finished task, as getting the logs may have
+cost its worker (e.g., out of memory): it stores the final state with the
+logs of its own view. A poll delivered again that never started (e.g., one
+returned by a worker that shut down, also a retry of a poll that failed
+because MongoDB was unavailable) gets the view `FULL` as usual, so the task
+is stored with its logs. Polls that fail because MongoDB is unavailable
 are retried, with backoff up to `polling.max_wait` seconds, and those that
 fail because RabbitMQ is go back to it. Each
 task is tracked by one chain of polls (the stored task holds the identifier
