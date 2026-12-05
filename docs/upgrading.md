@@ -472,9 +472,10 @@ instance, with its owner, and admins get the totals per user at `GET /usage`
 you set it (see [Accounting of resource
 usage](configuration.md#accounting-of-resource-usage)). Tasks that finished
 before are not recorded. The endpoint needs the new rule `admins-get-usage`
-(renamed later, see [Unreleased changes](#unreleased-changes)) of the base
-config: overlays whose policies are a list (which replaces all
-rules) must add it, or admins get `403`. proTES creates the collection
+of the base config: overlays whose policies are a list (which replaces all
+rules) must add it, or admins get `403`. Since the [unreleased
+changes](#unreleased-changes), the rule is named `authenticated-get-usage`
+instead, and overlays that still name `admins-get-usage` stop the start. proTES creates the collection
 `usage` with two indexes (`finished_at`; `user_id`, `finished_at`) on its
 first start, also while accounting is off; the records are kept until you
 delete them (see [Usage records](operations.md#usage-records)).
