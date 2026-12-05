@@ -2,8 +2,9 @@
 
 `GET /tasks/{id}/provenance` serves the provenance stored with a task, with
 the plugin builds and pipelines that it refers to expanded, to the task's
-owner only, not to admins (#568); tasks have the gateway tags of FOCA (`gateway.*`) that
-summarize it (and replace `forwarded_to`, removed in 0.4.0, cf. #324).
+owner only, not to admins (#568); tasks have the gateway tags of FOCA
+(`gateway.*`) that summarize it (and replace `forwarded_to`, removed in
+0.4.0, cf. #324).
 """
 
 import json
@@ -276,31 +277,82 @@ def test_admins_provenance_not_configured() -> None:
     ]
 
 
+def _app_with_policies(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, policies: dict[str, Any]
+) -> FlaskClient:
+    """Start the app with an overlay of access control rules.
+
+    Args:
+        monkeypatch: Pytest's monkeypatch fixture.
+        tmp_path: Directory for the overlay.
+        policies: Rules of the overlay, by name.
+
+    Returns:
+        A test client of the app, with the token of the default user.
+    """
+    overlay = tmp_path / "policies.yaml"
+    overlay.write_text(
+        yaml.safe_dump({"security": {"access_control": {"policies": policies}}}),
+        encoding="utf-8",
+    )
+    set_overlays(monkeypatch, overlay)
+    reset_gateway()
+    client = init_app().app.test_client()
+    client.environ_base["HTTP_AUTHORIZATION"] = make_headers()["Authorization"]
+    return client
+
+
+def test_admins_provenance_upgrade(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    app_env: None,
+    backend: type[FakeBackend],
+) -> None:
+    """The stored rule of earlier versions stops applying on upgrade (#568).
+
+    An app with the former rule `admins-get-provenance` (as stored by 0.8.0)
+    lets admins read the provenance; the app started next without it
+    replaces the stored rules, so that admins get `403`.
+    """
+    old_rule = ["p", "admin", "/ga4gh/tes/v1/tasks/:id/provenance", "(GET)|(HEAD)"]
+    client = _app_with_policies(
+        monkeypatch, tmp_path, {"admins-get-provenance": old_rule}
+    )
+    task_id = client.post(f"{BASE_PATH}/tasks", json=TASK).get_json()["id"]
+    path = provenance_path(task_id)
+    assert client.get(path, headers=make_headers(ADMIN)).status_code == 200
+    client = _app_with_policies(monkeypatch, tmp_path, {})
+    assert client.get(path).status_code == 200
+    assert client.get(path, headers=make_headers(ADMIN)).status_code == 403
+
+
+@pytest.mark.parametrize(
+    "suffix", ["/provenance/", "//provenance", "%2Fprovenance", "/PROVENANCE"]
+)
+def test_get_provenance_path_variants(
+    client: FlaskClient, task_id: str, suffix: str
+) -> None:
+    """Variants of the provenance path never give admins the provenance.
+
+    Redirects (e.g., of double slashes) are followed.
+    """
+    path = f"{BASE_PATH}/tasks/{task_id}{suffix}"
+    response = client.get(path, headers=make_headers(ADMIN), follow_redirects=True)
+    assert response.status_code in {403, 404}
+
+
 def test_admins_provenance_removed_null(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     app_env: None,
 ) -> None:
-    """Overlays that remove the former rule `admins-get-provenance` stop the start.
+    """Overlays removing the former rule `admins-get-provenance` stop the start.
 
     The rule is no longer in the base config, and FOCA refuses to remove
     unknown rules (see the upgrade notes).
     """
-    overlay = tmp_path / "policies.yaml"
-    overlay.write_text(
-        yaml.safe_dump(
-            {
-                "security": {
-                    "access_control": {"policies": {"admins-get-provenance": None}}
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-    set_overlays(monkeypatch, overlay)
-    reset_gateway()
     with pytest.raises(ValueError, match="admins-get-provenance"):
-        init_app()
+        _app_with_policies(monkeypatch, tmp_path, {"admins-get-provenance": None})
 
 
 def test_gateway_tags_not_built(

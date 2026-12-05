@@ -58,10 +58,11 @@ The roles and their permissions are the policies of
 `security.access_control.policies` in the base config (see
 [FOCA's access control](https://foca.readthedocs.io/en/latest/access-control/)),
 named rules (`users-create-tasks`, `authenticated-list-tasks`,
-`owners-get-cancel-tasks`, `owners-get-provenance`, `admins-get-usage`, `admins-get-usage-reports`, `users-list-plugins` and
-`users-get-plugins`): a config overlay adds, changes or removes (`null`)
-single rules by name, e.g., rules that let only users list their tasks, and
-owners only read them:
+`owners-get-cancel-tasks`, `owners-get-provenance`, `admins-get-usage`,
+`admins-get-usage-reports`, `users-list-plugins` and `users-get-plugins`):
+a config overlay adds, changes or removes (`null`) single rules by name,
+e.g., rules that let only users list their tasks, and owners only read
+them:
 
 ```yaml
 security:

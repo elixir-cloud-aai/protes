@@ -31,8 +31,10 @@ tasks on its own client). Overlays that remove the rule
 (`admins-get-provenance: null`, as these docs suggested before) stop the
 start, with FOCA's error naming the unknown rule: drop that entry. An
 overlay that still sets the rule adds it again, as a rule of your own; drop
-it. During a rolling upgrade, instances of earlier versions that start
-store the rule again, until the last of them is replaced.
+it. Custom lists of `security.access_control.policies` (which replace the
+rules of the base config) must drop it too, or admins keep the access.
+During a rolling upgrade, instances of earlier versions that start store
+the rule again, until the last of them is replaced.
 
 **Stale polls fenced (behaviour change, new field):** each run of a poll
 claims the tracking of its task with a token of its own, stored in
@@ -888,7 +890,8 @@ Check each item; the sections below have the details.
 5. **Access control rules:** custom lists of
    `security.access_control.policies` must add the new rules
    `users-list-plugins`, `users-get-plugins`, `owners-get-provenance` and
-   `admins-get-provenance`, or users get `403` (see [Task
+   `admins-get-provenance` (removed again, see [Unreleased
+   changes](#unreleased-changes)), or users get `403` (see [Task
    provenance](#task-provenance)); overlays that change rules by name keep
    them.
 6. **Database:** proTES uses new collections in the database of the tasks:
