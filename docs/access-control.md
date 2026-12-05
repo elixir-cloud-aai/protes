@@ -98,8 +98,9 @@ claim set in `security.access_control.claim_identity`) becomes its owner:
   `404 Not Found` for a task that was deleted from the database.
 
 - `GET /tasks/{id}/provenance` is allowed for the owner only (rule
-  `owners-get-provenance`); everyone else gets `403 Forbidden`, also admins
-  and for unknown tasks, as for `GET /tasks/{id}`. The provenance holds no
+  `owners-get-provenance`); every other caller gets `403 Forbidden`, also
+  admins and for unknown tasks, as for `GET /tasks/{id}` (requests without
+  a valid access token get `401 Unauthorized`). The provenance holds no
   inputs or logs of the task, but tells which plugins and TES instances
   processed it and when, i.e., details of someone's task (see
   [Provenance](api.md#provenance)).

@@ -179,9 +179,10 @@ resolved pipeline (`pipeline.resolved`), e.g., shortened:
 }
 ```
 
-Only the owner of the task may get it; everyone else gets `403
+Only the owner of the task may get it; every other caller gets `403
 Forbidden`, also admins and for unknown tasks, as for `GET /tasks/{id}`
-(see [Access control](access-control.md#task-ownership)). Tasks without
+(see [Access control](access-control.md#task-ownership)); requests
+without a valid access token get `401 Unauthorized`. Tasks without
 provenance (e.g., created by earlier versions) give `404 Not Found`. The
 record holds no inputs, logs, IP addresses, tokens, header values or
 claims: plugins' changes are recorded as paths and hashes only.

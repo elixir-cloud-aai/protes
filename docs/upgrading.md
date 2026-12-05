@@ -889,11 +889,12 @@ Check each item; the sections below have the details.
    (see [TES instance list](#tes-instance-list)).
 5. **Access control rules:** custom lists of
    `security.access_control.policies` must add the new rules
-   `users-list-plugins`, `users-get-plugins`, `owners-get-provenance` and
-   `admins-get-provenance` (removed again, see [Unreleased
-   changes](#unreleased-changes)), or users get `403` (see [Task
-   provenance](#task-provenance)); overlays that change rules by name keep
-   them.
+   `users-list-plugins`, `users-get-plugins` and `owners-get-provenance`,
+   or users get `403` (see [Task provenance](#task-provenance)); overlays
+   that change rules by name keep them. The rule `admins-get-provenance`
+   of 0.4.0 is removed again in later versions: leave it out, or admins
+   can read the provenance of any task (see [Unreleased
+   changes](#unreleased-changes)).
 6. **Database:** proTES uses new collections in the database of the tasks:
    `plugin_builds`, `pipelines` and `failed_runs` (see [Task
    provenance](#task-provenance)) and `plugin_store` (see [Plugin
