@@ -2,7 +2,7 @@
 
 `GET /tasks/{id}/provenance` serves the provenance stored with a task, with
 the plugin builds and pipelines that it refers to expanded, to the task's
-owner and to admins; tasks have the gateway tags of FOCA (`gateway.*`) that
+owner only, not to admins (#568); tasks have the gateway tags of FOCA (`gateway.*`) that
 summarize it (and replace `forwarded_to`, removed in 0.4.0, cf. #324).
 """
 
@@ -16,6 +16,7 @@ import pytest
 import tes
 import yaml
 
+from pro_tes import app as app_module
 from pro_tes.app import init_app
 from pro_tes.exceptions import BackendOutcomeUnknown
 from pro_tes.ga4gh.tes import task_runs
@@ -27,6 +28,7 @@ from tests.conftest import (
     DB,
     OTHER_USER,
     OUTSIDER,
+    USER,
     make_headers,
     reset_gateway,
     set_overlays,
@@ -39,6 +41,8 @@ from tests.ga4gh.tes.conftest import (
     relayed,
     stored,
 )
+
+BASE_CONFIG = Path(app_module.__file__).parent / "config.yaml"
 
 
 def provenance_path(task_id: str) -> str:
@@ -53,16 +57,13 @@ def provenance_path(task_id: str) -> str:
     return f"{BASE_PATH}/tasks/{task_id}/provenance"
 
 
-@pytest.mark.parametrize("user", [None, ADMIN, ADMIN_USER])
 def test_get_provenance(
     client: FlaskClient,
     task_id: str,
     mongo_client: MongoClient[dict[str, Any]],
-    user: str | None,
 ) -> None:
-    """Owners and admins get the provenance, with its references expanded."""
-    headers = make_headers(user) if user else None
-    response = client.get(provenance_path(task_id), headers=headers)
+    """Owners get the provenance, with its references expanded."""
+    response = client.get(provenance_path(task_id))
     assert response.status_code == 200
     provenance = response.get_json()
     record = stored(mongo_client, task_id)["provenance"]
@@ -83,18 +84,35 @@ def test_head_provenance(client: FlaskClient, task_id: str) -> None:
     assert client.head(provenance_path(task_id)).status_code == 200
 
 
-@pytest.mark.parametrize("user", [OTHER_USER, OUTSIDER])
-def test_get_provenance_forbidden(client: FlaskClient, task_id: str, user: str) -> None:
-    """Other users than owners and admins get `403`."""
-    response = client.get(provenance_path(task_id), headers=make_headers(user))
+@pytest.mark.parametrize("user", [OTHER_USER, OUTSIDER, ADMIN, ADMIN_USER])
+@pytest.mark.parametrize("method", ["get", "head"])
+def test_get_provenance_forbidden(
+    client: FlaskClient, task_id: str, user: str, method: str
+) -> None:
+    """Everyone but the owner gets `403`, admins included (#568).
+
+    The same response as `GET /tasks/{id}` gives them.
+    """
+    headers = make_headers(user)
+    response = getattr(client, method)(provenance_path(task_id), headers=headers)
     assert response.status_code == 403
+    task = client.get(f"{BASE_PATH}/tasks/{task_id}", headers=headers)
+    assert task.status_code == 403
 
 
-def test_get_provenance_not_found(client: FlaskClient) -> None:
-    """Admins get `404` for unknown tasks, users `403`."""
+@pytest.mark.parametrize("user", [USER, OTHER_USER, ADMIN, ADMIN_USER])
+def test_get_provenance_unknown(client: FlaskClient, user: str) -> None:
+    """Unknown tasks give `403` to everyone, admins included.
+
+    So that responses don't tell which tasks exist, as for `GET /tasks/{id}`.
+    """
     path = provenance_path("NOTASK")
-    assert client.get(path, headers=make_headers(ADMIN)).status_code == 404
-    assert client.get(path).status_code == 403
+    assert client.get(path, headers=make_headers(user)).status_code == 403
+
+
+def test_get_provenance_no_token(anonymous_client: FlaskClient, task_id: str) -> None:
+    """Requests without an access token get `401`."""
+    assert anonymous_client.get(provenance_path(task_id)).status_code == 401
 
 
 def test_get_provenance_none(
@@ -245,13 +263,29 @@ def test_gateway_tags_tracked(
     assert document["task"]["tags"] == tags
 
 
-def test_admins_provenance_removed(
+def test_admins_provenance_not_configured() -> None:
+    """The base config gives admins no rule for the provenance (#568)."""
+    config = yaml.safe_load(BASE_CONFIG.read_text(encoding="utf-8"))
+    policies = config["security"]["access_control"]["policies"]
+    assert "admins-get-provenance" not in policies
+    provenance_rules = [
+        rule for rule in policies.values() if rule[2].endswith("/provenance")
+    ]
+    assert provenance_rules == [
+        ["p", "owner", "/ga4gh/tes/v1/tasks/:id/provenance", "(GET)|(HEAD)"]
+    ]
+
+
+def test_admins_provenance_removed_null(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     app_env: None,
-    backend: type[FakeBackend],
 ) -> None:
-    """Without the rule `admins-get-provenance`, admins get `403`."""
+    """Overlays that remove the former rule `admins-get-provenance` stop the start.
+
+    The rule is no longer in the base config, and FOCA refuses to remove
+    unknown rules (see the upgrade notes).
+    """
     overlay = tmp_path / "policies.yaml"
     overlay.write_text(
         yaml.safe_dump(
@@ -265,12 +299,8 @@ def test_admins_provenance_removed(
     )
     set_overlays(monkeypatch, overlay)
     reset_gateway()
-    client = init_app().app.test_client()
-    client.environ_base["HTTP_AUTHORIZATION"] = make_headers()["Authorization"]
-    task_id = client.post(f"{BASE_PATH}/tasks", json=TASK).get_json()["id"]
-    path = provenance_path(task_id)
-    assert client.get(path).status_code == 200
-    assert client.get(path, headers=make_headers(ADMIN)).status_code == 403
+    with pytest.raises(ValueError, match="admins-get-provenance"):
+        init_app()
 
 
 def test_gateway_tags_not_built(

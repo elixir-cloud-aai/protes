@@ -15,6 +15,25 @@ changes](#unreleased-changes)).
 
 ## Unreleased changes
 
+**Provenance for owners only (breaking change, rule removed):** `GET
+/tasks/{id}/provenance` is now allowed for the owner of the task only:
+admins get `403 Forbidden`, like everyone else who doesn't own the task,
+also for unknown tasks (before, admins got the provenance of any task, and
+`404 Not Found` for unknown ones). The rule `admins-get-provenance` is
+removed from the base config: the provenance tells which plugins and TES
+instances processed a task and when, i.e., details of someone else's
+task, which admins must not see (see [Task
+ownership](access-control.md#task-ownership)). The stored rule is removed
+on startup, with the other configured rules. Admins keep usage and usage
+reports. Scripts or dashboards that read the provenance with an admin's
+token must use the owner's token instead (e.g., a service that created the
+tasks on its own client). Overlays that remove the rule
+(`admins-get-provenance: null`, as these docs suggested before) stop the
+start, with FOCA's error naming the unknown rule: drop that entry. An
+overlay that still sets the rule adds it again, as a rule of your own; drop
+it. During a rolling upgrade, instances of earlier versions that start
+store the rule again, until the last of them is replaced.
+
 **Stale polls fenced (behaviour change, new field):** each run of a poll
 claims the tracking of its task with a token of its own, stored in
 `tracking.claim`, and only the run that claimed it last stores unfinished
@@ -1128,7 +1147,9 @@ empty.
 
 Owners and admins get the provenance with `GET /tasks/{id}/provenance`
 (rules `owners-get-provenance` and `admins-get-provenance` of the base
-config; custom lists of `security.access_control.policies` must add them).
+config; custom lists of `security.access_control.policies` must add them;
+admins no longer get it since the [unreleased
+changes](#unreleased-changes)).
 New tasks have the gateway tags of FOCA (`gateway.pipeline_source`,
 `gateway.backend`, ...; see [Gateway tags](api.md#gateway-tags)), served
 with the task: clients that submit a fetched task again must drop the tags
@@ -1260,7 +1281,8 @@ API specifications (`api.specs`) and access control rules
 (`security.access_control.policies`) of the base config are named entries
 (the spec `tes`; rules `users-create-list-tasks` (split in 0.8.0, see
 [To version 0.8.0](#to-version-080)),
-`owners-get-cancel-tasks`, `owners-get-provenance`, `admins-get-provenance`,
+`owners-get-cancel-tasks`, `owners-get-provenance`, `admins-get-provenance`
+(removed, see [Unreleased changes](#unreleased-changes)),
 `users-list-plugins`, `users-get-plugins`, `admins-list-add-permissions`
 and `admins-manage-permissions`; the last two removed in 0.8.0, see
 [To version 0.8.0](#to-version-080)), which overlays change by name (see

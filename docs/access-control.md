@@ -43,8 +43,8 @@ options](https://foca.readthedocs.io/en/latest/configuration/auth/)).
 | --- | --- |
 | `user` | create tasks (`POST /tasks`) |
 | any authenticated caller | list their own tasks (`GET /tasks`), also without a role |
-| `owner` (of a task) | read and cancel the task (`GET /tasks/{id}`, `POST /tasks/{id}:cancel`) |
-| `admin` | get the resources that tasks used per user ([Usage](api.md#usage)) and as execution reports ([Execution reports](api.md#execution-reports)), and the provenance of tasks ([Provenance](api.md#provenance)); not the tasks of others, nor the access control rules (see [Permissions API](#permissions-api)) |
+| `owner` (of a task) | read and cancel the task (`GET /tasks/{id}`, `POST /tasks/{id}:cancel`) and get its provenance ([Provenance](api.md#provenance)) |
+| `admin` | get the resources that tasks used per user ([Usage](api.md#usage)) and as execution reports ([Execution reports](api.md#execution-reports)); not the tasks of others nor their provenance, nor the access control rules (see [Permissions API](#permissions-api)) |
 
 Roles are given to groups of the identity provider: the values of the claim
 `security.access_control.claim_groups` (from the token, or from the user info
@@ -58,8 +58,7 @@ The roles and their permissions are the policies of
 `security.access_control.policies` in the base config (see
 [FOCA's access control](https://foca.readthedocs.io/en/latest/access-control/)),
 named rules (`users-create-tasks`, `authenticated-list-tasks`,
-`owners-get-cancel-tasks`, `owners-get-provenance`, `admins-get-provenance`,
-`admins-get-usage`, `admins-get-usage-reports`, `users-list-plugins` and
+`owners-get-cancel-tasks`, `owners-get-provenance`, `admins-get-usage`, `admins-get-usage-reports`, `users-list-plugins` and
 `users-get-plugins`): a config overlay adds, changes or removes (`null`)
 single rules by name, e.g., rules that let only users list their tasks, and
 owners only read them:
@@ -97,12 +96,12 @@ claim set in `security.access_control.claim_identity`) becomes its owner:
   tasks, so that responses don't tell which tasks exist. The owner gets
   `404 Not Found` for a task that was deleted from the database.
 
-- `GET /tasks/{id}/provenance` is allowed for the owner and for admins
-  (rules `owners-get-provenance` and `admins-get-provenance`); everyone else
-  gets `403 Forbidden`. The provenance holds no inputs or logs of the task,
-  only which plugins and TES instances processed it (see
-  [Provenance](api.md#provenance)); remove `admins-get-provenance` (`null`
-  in an overlay) to keep it from admins.
+- `GET /tasks/{id}/provenance` is allowed for the owner only (rule
+  `owners-get-provenance`); everyone else gets `403 Forbidden`, also admins
+  and for unknown tasks, as for `GET /tasks/{id}`. The provenance holds no
+  inputs or logs of the task, but tells which plugins and TES instances
+  processed it and when, i.e., details of someone's task (see
+  [Provenance](api.md#provenance)).
 
 - `GET /plugins` and `GET /plugins/{plugin_id}` (what users may choose per
   task, see [Choices of clients](plugins.md#choices-of-clients)) are allowed
