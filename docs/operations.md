@@ -319,8 +319,9 @@ finished at its TES instance has a record in the collection `usage` (by
 task identifier, `_id`), with its owner (`user_id`) and, for tasks that a
 service client ran for a user it named (see [Acting for
 users](access-control.md#acting-for-users)), that user (`acting_for`, in
-the form of owners; `null` otherwise), and admins get the totals per user
-at [`GET /usage`](api.md#usage), also per named user. The records hold the
+the form of owners; `null` otherwise); each caller gets the totals of
+their own tasks at [`GET /usage`](api.md#usage), admins also anonymous
+totals over all tasks. The records hold the
 subject identifiers of the owner and the named user, which are personal
 data: they are kept until you delete them, also after their tasks are
 deleted (by the [retention of finished

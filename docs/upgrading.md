@@ -15,6 +15,33 @@ changes](#unreleased-changes)).
 
 ## Unreleased changes
 
+**Usage: own totals for everyone, anonymous totals for admins (breaking
+change, rule renamed, new setting):** `GET /usage` no longer gives admins
+the totals of single users. Every authenticated caller now gets the totals
+of their own tasks and of the tasks that service clients ran for them
+(`users`); service clients split theirs by named user with
+`group_by=acting_for`. Admins get, besides, anonymous totals over all tasks
+(`aggregate`), limited only by `since` and `until`, and withheld (`"withheld":
+true`) if they cover fewer tasks than the new setting
+`custom.accounting.min_aggregate_tasks` (default `5`, see [Accounting of
+resource usage](configuration.md#accounting-of-resource-usage)). `user_id`
+and `acting_for` may only name the caller: naming anyone else gives `403
+Forbidden`, also for admins. Before, only admins could get the usage, of
+every user. Scripts that read per-user totals with an admin's token get
+only the anonymous totals now; per-user accounting, e.g., for billing,
+needs each user's own token. Execution reports (`GET /usage/reports`) are
+unchanged.
+
+The rule `admins-get-usage` is renamed to `authenticated-get-usage` (any
+authenticated caller; the controller decides what each caller gets). If a
+config overlay of yours names `admins-get-usage`, proTES refuses to start:
+rename the entry, or drop it (an overlay that removes it, `null`, stops the
+start with FOCA's error naming the unknown rule). To keep the usage from
+everyone, set `authenticated-get-usage: null`. Custom lists of
+`security.access_control.policies` must replace the rule, or callers get
+`403`. During a rolling upgrade, instances of earlier versions still give
+admins the totals per user, until the last of them is replaced.
+
 **Provenance for owners only (breaking change, rule removed):** `GET
 /tasks/{id}/provenance` is now allowed for the owner of the task only:
 admins get `403 Forbidden`, like everyone else who doesn't own the task,
@@ -213,7 +240,8 @@ users](access-control.md#acting-for-users)) now hold that user
 or clear it on request as described in [Usage
 records](operations.md#usage-records). Admins can split the totals of
 `GET /usage` by those users (`group_by=acting_for`) or limit them to one
-(`acting_for=<sub>`, see [Usage](api.md#usage)); the default response is
+(`acting_for=<sub>`, see [Usage](api.md#usage); no longer since the
+[unreleased changes](#unreleased-changes)); the default response is
 unchanged, and execution reports still hold no personal data. Records
 written by earlier versions (also by Celery workers not yet updated during
 a rolling update) have no `acting_for` and count as run for no one. To
@@ -444,7 +472,8 @@ instance, with its owner, and admins get the totals per user at `GET /usage`
 you set it (see [Accounting of resource
 usage](configuration.md#accounting-of-resource-usage)). Tasks that finished
 before are not recorded. The endpoint needs the new rule `admins-get-usage`
-of the base config: overlays whose policies are a list (which replaces all
+(renamed later, see [Unreleased changes](#unreleased-changes)) of the base
+config: overlays whose policies are a list (which replaces all
 rules) must add it, or admins get `403`. proTES creates the collection
 `usage` with two indexes (`finished_at`; `user_id`, `finished_at`) on its
 first start, also while accounting is off; the records are kept until you

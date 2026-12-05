@@ -15,11 +15,19 @@ from foca.plugins.adapter import (
     problem,
     request_id,
 )
+from foca.security.access_control import get_current_roles
+from foca.security.access_control.constants import ADMIN_ROLE
 from foca.utils.logging import log_traffic
 
-from pro_tes.accounting import TooManyRecords, execution_reports, usage_totals
+from pro_tes.accounting import (
+    TooManyRecords,
+    aggregate_totals,
+    execution_reports,
+    own_usage_totals,
+)
 from pro_tes.config_models import CustomConfig
-from pro_tes.exceptions import InvalidUsageTime, TooManyUsageRecords
+from pro_tes.exceptions import InvalidUsageTime, TooManyUsageRecords, UsageOfOthers
+from pro_tes.ga4gh.tes.ownership import get_owner
 from pro_tes.ga4gh.tes.task_runs import TaskRuns
 from pro_tes.utils.db import TASK_DB, USAGE_COLLECTION
 
@@ -126,35 +134,58 @@ def GetTaskProvenance(id: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
 # GET /usage
 @log_traffic
 def GetUsage(*args: Any, **kwargs: Any) -> dict[str, Any]:
-    """Get the resources that tasks used, per user (proTES extension).
+    """Get the resources that tasks used (proTES extension).
 
-    For admins only (enforced by the policies).
+    For every authenticated caller (enforced by the policies): the totals of
+    the caller's own tasks and of the tasks that service clients ran for the
+    caller; for admins, also anonymous totals over all tasks. Nobody gets
+    the totals of anyone else.
 
     Args:
         *args: Variable length argument list.
-        **kwargs: Arbitrary keyword arguments: the user (`user_id`), the
-            user that service clients ran the tasks for (`acting_for`) and
-            the time range (`since`, `until`) of the tasks, if any, and the
-            grouping of the totals (`group_by`, checked against the API
-            spec).
+        **kwargs: Arbitrary keyword arguments: the caller as owner of the
+            tasks (`user_id`) or as the user that service clients ran them
+            for (`acting_for`), and the time range (`since`, `until`) of the
+            tasks, if any, and the grouping of the totals (`group_by`,
+            checked against the API spec).
 
     Returns:
         Whether resources are recorded (`recording`, cf.
-        `custom.accounting.enabled`), and the totals per user (`users`, cf.
-        :py:func:`pro_tes.accounting.usage_totals`).
+        `custom.accounting.enabled`), the caller's totals (`users`, cf.
+        :py:func:`pro_tes.accounting.own_usage_totals`), and, for admins,
+        the anonymous totals (`aggregate`, cf.
+        :py:func:`pro_tes.accounting.aggregate_totals`).
+
+    Raises:
+        pro_tes.exceptions.UsageOfOthers: `user_id` or `acting_for` names
+            someone else than the caller.
     """
-    totals = usage_totals(
-        get_collection(TASK_DB, USAGE_COLLECTION),
-        user_id=kwargs.get("user_id"),
-        since=_parse_time(kwargs.get("since"), "since"),
-        until=_parse_time(kwargs.get("until"), "until"),
-        acting_for=kwargs.get("acting_for"),
-        group_by=kwargs.get("group_by", "user_id"),
-    )
-    return {
-        "recording": get_custom_config(CustomConfig).accounting.enabled,
-        "users": totals,
+    owner = get_owner()
+    user_id = kwargs.get("user_id")
+    acting_for = kwargs.get("acting_for")
+    if any(name not in (None, owner) for name in (user_id, acting_for)):
+        raise UsageOfOthers
+    since = _parse_time(kwargs.get("since"), "since")
+    until = _parse_time(kwargs.get("until"), "until")
+    usage = get_collection(TASK_DB, USAGE_COLLECTION)
+    accounting = get_custom_config(CustomConfig).accounting
+    report: dict[str, Any] = {
+        "recording": accounting.enabled,
+        "users": own_usage_totals(
+            usage,
+            owner=owner,
+            since=since,
+            until=until,
+            group_by=kwargs.get("group_by", "user_id"),
+            owned=acting_for is None,
+            acted_for=user_id is None,
+        ),
     }
+    if ADMIN_ROLE in get_current_roles():
+        report["aggregate"] = aggregate_totals(
+            usage, accounting.min_aggregate_tasks, since=since, until=until
+        )
+    return report
 
 
 # GET /usage/reports
