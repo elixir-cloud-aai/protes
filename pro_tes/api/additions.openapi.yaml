@@ -107,7 +107,8 @@ paths:
         required: false
         description: >-
           Only the caller's own tasks (`user_id`), not those that service
-          clients ran for the caller; must name the caller.
+          clients ran for the caller; must name the caller, in the form of
+          `user_id` in the response (by default `<issuer>|<sub>`).
         schema:
           type: string
       - name: acting_for
@@ -259,7 +260,8 @@ components:
       description: >-
         For admins only: anonymous totals over all tasks that finished in
         the time range, without user identifiers; withheld if they cover
-        fewer tasks than `custom.accounting.min_aggregate_tasks`.
+        fewer tasks than `custom.accounting.min_aggregate_tasks` (which
+        counts tasks, not users).
       type: object
       required:
       - withheld

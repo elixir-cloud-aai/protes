@@ -1,4 +1,4 @@
-"""Tests of the totals of the resources that tasks used, per user."""
+"""Tests of the totals of the resources that tasks used: own, or anonymous."""
 
 from datetime import UTC, datetime, timedelta
 import sys
@@ -9,7 +9,12 @@ from pymongo.collection import Collection
 import pytest
 import tes
 
-from pro_tes.accounting import usage_record, usage_totals
+from pro_tes.accounting import (
+    aggregate_totals,
+    own_usage_totals,
+    usage_record,
+    usage_totals,
+)
 from pro_tes.accounting.report import SUMMED
 from tests.conftest import DB
 
@@ -206,3 +211,132 @@ def test_totals_grouped_by_unknown(usage: Collection[dict[str, Any]]) -> None:
     """Other groupings are errors."""
     with pytest.raises(ValueError, match="group_by"):
         usage_totals(usage, group_by="state")
+
+
+def test_own_totals(client_usage: Collection[dict[str, Any]]) -> None:
+    """Own tasks first, then per service client those it ran for the owner."""
+    totals = own_usage_totals(client_usage, owner="alice")
+    assert [(total["user_id"], total.get("acting_for")) for total in totals] == [
+        ("alice", None),
+        ("client:engine", "alice"),
+    ]
+    assert totals[0]["tasks"] == 3
+    assert totals[1]["tasks"] == 2
+
+
+@pytest.mark.parametrize(
+    ("include_owned", "include_acted_for", "expected"),
+    [
+        (True, True, ["alice", "client:engine"]),
+        (True, False, ["alice"]),
+        (False, True, ["client:engine"]),
+        (False, False, []),
+    ],
+)
+def test_own_totals_parts(
+    client_usage: Collection[dict[str, Any]],
+    include_owned: bool,
+    include_acted_for: bool,
+    expected: list[str],
+) -> None:
+    """The caller's own tasks and those run for the caller can be left out."""
+    totals = own_usage_totals(
+        client_usage,
+        owner="alice",
+        include_owned=include_owned,
+        include_acted_for=include_acted_for,
+    )
+    assert [total["user_id"] for total in totals] == expected
+
+
+def test_own_totals_of_client(client_usage: Collection[dict[str, Any]]) -> None:
+    """Service clients get their own totals, also per named user.
+
+    Tasks of other service clients for the same users are not included.
+    """
+    add(client_usage, "D1", "client:other", 1, acting_for="alice")
+    (total,) = own_usage_totals(client_usage, owner="client:engine")
+    assert (total["user_id"], total["tasks"]) == ("client:engine", 4)
+    totals = own_usage_totals(
+        client_usage, owner="client:engine", group_by="acting_for"
+    )
+    assert [(total["user_id"], total["acting_for"]) for total in totals] == [
+        ("client:engine", None),
+        ("client:engine", "alice"),
+        ("client:engine", "carol"),
+    ]
+
+
+def test_own_totals_not_counted_twice(usage: Collection[dict[str, Any]]) -> None:
+    """Tasks that an owner ran for itself count once, with its own tasks."""
+    add(usage, "S1", "client:engine", 1, acting_for="client:engine")
+    totals = own_usage_totals(usage, owner="client:engine")
+    assert [(total["user_id"], total["tasks"]) for total in totals] == [
+        ("client:engine", 1)
+    ]
+
+
+def test_own_totals_grouped_by_unknown(usage: Collection[dict[str, Any]]) -> None:
+    """Unknown groupings are errors."""
+    with pytest.raises(ValueError, match="group_by"):
+        own_usage_totals(usage, owner="alice", group_by="state")
+
+
+def test_own_totals_none(usage: Collection[dict[str, Any]]) -> None:
+    """Callers without records get no totals."""
+    assert own_usage_totals(usage, owner="dave") == []
+
+
+@pytest.mark.parametrize(("minimum", "withheld"), [(5, False), (6, True)])
+def test_aggregate_totals(
+    usage: Collection[dict[str, Any]], minimum: int, withheld: bool
+) -> None:
+    """Totals over all tasks are given from the minimum number of tasks on."""
+    aggregate = aggregate_totals(usage, min_tasks=minimum)
+    if withheld:
+        assert aggregate == {"withheld": True}
+    else:
+        assert aggregate == {
+            "withheld": False,
+            "tasks": 5,
+            "untimed_tasks": 1,
+            "wall_seconds": 4.5 * 3600.0,
+            "cpu_core_seconds": 4.5 * 3600.0,
+            "ram_gb_seconds": 9 * 3600.0,
+            "disk_gb_seconds": 13.5 * 3600.0,
+        }
+
+
+def test_aggregate_totals_time_range(usage: Collection[dict[str, Any]]) -> None:
+    """Only tasks that finished in the time range count."""
+    aggregate = aggregate_totals(usage, min_tasks=1, since=START + timedelta(days=5))
+    assert aggregate["tasks"] == 2
+
+
+def test_aggregate_totals_empty(mongo_client: MongoClient[dict[str, Any]]) -> None:
+    """Without records, the totals are withheld."""
+    assert aggregate_totals(mongo_client[DB]["usage"], min_tasks=1) == {
+        "withheld": True
+    }
+
+
+@pytest.mark.parametrize("field", SUMMED)
+def test_aggregate_totals_overflow(
+    mongo_client: MongoClient[dict[str, Any]], field: str
+) -> None:
+    """Sums too large for a float are the largest float."""
+    usage = mongo_client[DB]["usage"]
+    for task in ("TASK01", "TASK02"):
+        record = dict.fromkeys(SUMMED, 1.0)
+        record[field] = 1e308
+        usage.insert_one(
+            {
+                "_id": task,
+                "user_id": "carol",
+                "timed": True,
+                "finished_at": datetime(2026, 11, 13, tzinfo=UTC),
+                **record,
+            }
+        )
+    aggregate = aggregate_totals(usage, min_tasks=1)
+    assert aggregate[field] == sys.float_info.max

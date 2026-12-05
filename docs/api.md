@@ -241,7 +241,9 @@ named users), in the order of the named users:
 The query parameters limit the totals:
 
 - `user_id`: only the caller's own tasks, without those that service clients
-  ran for the caller; it must name the caller;
+  ran for the caller; it must name the caller, in the form of `user_id` in
+  the response (by default namespaced by issuer, `<issuer>|<sub>`, see
+  [Task owners](operations.md#task-owners));
 - `acting_for`: only the tasks that service clients ran for the caller; it
   must name the caller (both together match no tasks);
 - `since` and `until`: the tasks that finished at or after `since` and
@@ -259,8 +261,8 @@ that finished in the time range (`since`, `until`), without user
 identifiers. Totals over fewer tasks than
 `custom.accounting.min_aggregate_tasks` (default `5`, see [Accounting of
 resource usage](configuration.md#accounting-of-resource-usage)) are
-withheld, so that a narrow time range doesn't tell what single users did:
-`aggregate` then holds only `"withheld": true`.
+withheld, so that a narrow time range with few tasks doesn't tell what
+single users did: `aggregate` then holds only `"withheld": true`.
 
 ```json
 {
@@ -272,8 +274,11 @@ withheld, so that a narrow time range doesn't tell what single users did:
 }
 ```
 
-Repeated requests over overlapping time ranges can still be compared
-(differencing): the minimum makes that harder, but doesn't rule it out.
+The minimum is no privacy guarantee: it counts tasks, not users (one
+user's five tasks in a time range are given), and an admin can compare the
+totals of overlapping time ranges (differencing), e.g., two ranges that
+differ by one second, to get the totals of the tasks that finished in
+between.
 
 Every authenticated caller may get it (rule `authenticated-get-usage`);
 requests without a valid access token get `401 Unauthorized` (see [Access

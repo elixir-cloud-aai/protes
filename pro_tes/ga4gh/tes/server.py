@@ -177,8 +177,10 @@ def GetUsage(*args: Any, **kwargs: Any) -> dict[str, Any]:
             since=since,
             until=until,
             group_by=kwargs.get("group_by", "user_id"),
-            owned=acting_for is None,
-            acted_for=user_id is None,
+            # `user_id` selects the caller's own tasks only, `acting_for`
+            # those that service clients ran for the caller only
+            include_owned=acting_for is None,
+            include_acted_for=user_id is None,
         ),
     }
     if ADMIN_ROLE in get_current_roles():

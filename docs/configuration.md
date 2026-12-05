@@ -880,7 +880,9 @@ the recording; stored records are still served.
 Admins get the totals over all tasks only if they cover at least
 `min_aggregate_tasks` tasks (default `5`; at least `1`); totals over fewer
 tasks, e.g., of a narrow time range with one user's tasks, are withheld,
-so that they don't tell what single users did:
+so that they don't tell what single users did. The minimum counts tasks,
+not users, and doesn't stop admins from comparing overlapping time ranges
+(see [Usage](api.md#usage)):
 
 ```yaml
 custom:

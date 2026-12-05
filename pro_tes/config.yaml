@@ -64,9 +64,9 @@ security:
   # its owner, and only owners may read and cancel a task and get its
   # provenance, also after losing the role `user`. Admins (the role `admin`)
   # may only read anonymous usage totals and the execution reports, not the
-  # tasks of others nor their provenance, nor the usage of single users. Roles are given to groups of the
-  # identity provider (values of the claim `claim_groups`) by
-  # `group_mapping`, e.g.:
+  # tasks of others nor their provenance, nor the usage of single users.
+  # Roles are given to groups of the identity provider (values of the claim
+  # `claim_groups`) by `group_mapping`, e.g.:
   # claim_groups: groups
   # group_mapping:
   #   compute-users: user
@@ -438,7 +438,7 @@ custom:
     finished_days: null
     interval: 3600
     batch_size: 500
-  # Accounting of the resources that tasks used, per user, off by default:
+  # Accounting of the resources that tasks used, off by default:
   # the Celery workers record the run time of each task that finished at its
   # TES instance and the resources it requested, with its owner (`user_id`);
   # each caller gets the totals of their own tasks at `GET /usage`, admins

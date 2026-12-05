@@ -204,15 +204,35 @@ def test_get_own_usage_filtered(client: FlaskClient, records: None) -> None:
 
 @pytest.mark.parametrize("user", [USER, ADMIN, ADMIN_USER])
 @pytest.mark.parametrize("name", ["user_id", "acting_for"])
+@pytest.mark.parametrize("other", [subject(OTHER_USER), "client:engine", OTHER_USER])
 def test_get_usage_of_others_forbidden(
-    client: FlaskClient, records: None, user: str, name: str
+    client: FlaskClient, records: None, user: str, name: str, other: str
 ) -> None:
     """Nobody may name others in the filters (`403`), admins neither."""
-    for other in (subject(OTHER_USER), "client:engine", OTHER_USER):
-        response = client.get(
-            PATH, query_string={name: other}, headers=make_headers(user)
-        )
-        assert response.status_code == 403
+    response = client.get(PATH, query_string={name: other}, headers=make_headers(user))
+    assert response.status_code == 403
+    assert response.get_json()["detail"].startswith(
+        "The usage of the tasks of others can't be requested"
+    )
+
+
+def test_head_usage(client: FlaskClient, records: None) -> None:
+    """Callers may send `HEAD` requests for their usage."""
+    assert client.head(PATH).status_code == 200
+
+
+def test_get_usage_aggregate_ignores_grouping(
+    app: FlaskApp, client: FlaskClient, records: None
+) -> None:
+    """The anonymous totals are the same with any grouping."""
+    set_minimum(app, 1)
+    headers = make_headers(ADMIN)
+    aggregates = [
+        client.get(PATH, query_string=query, headers=headers).get_json()["aggregate"]
+        for query in ({}, {"group_by": "acting_for"})
+    ]
+    assert aggregates[0] == aggregates[1]
+    assert aggregates[0]["tasks"] == 3
 
 
 @pytest.mark.parametrize("user", [ADMIN, ADMIN_USER])
@@ -392,16 +412,21 @@ def test_get_usage_reports_forbidden(client: FlaskClient, user: str) -> None:
     assert response.status_code == 403
 
 
-@pytest.mark.parametrize("rule", [["p", "admin", PATH, "(GET)|(HEAD)"], None])
+@pytest.mark.parametrize(
+    ("rule", "error"),
+    [(["p", "admin", PATH, "(GET)|(HEAD)"], RuntimeError), (None, ValueError)],
+    ids=["rule", "null"],
+)
 def test_old_usage_rule_refused(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     app_env: None,
     rule: list[str] | None,
+    error: type[Exception],
 ) -> None:
     """Overlays that name the former rule `admins-get-usage` stop the start.
 
-    A rule under the old name is refused (it was renamed to
+    A rule under the old name is refused by proTES (it was renamed to
     `authenticated-get-usage`); removing it (`null`) is refused by FOCA, as
     the rule is no longer in the base config.
     """
@@ -414,7 +439,7 @@ def test_old_usage_rule_refused(
     )
     set_overlays(monkeypatch, overlay)
     reset_gateway()
-    with pytest.raises((RuntimeError, ValueError), match="admins-get-usage"):
+    with pytest.raises(error, match="admins-get-usage"):
         init_app()
 
 
