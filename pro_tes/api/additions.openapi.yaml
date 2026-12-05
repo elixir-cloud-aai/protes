@@ -53,7 +53,7 @@ paths:
         proTES extension: get the provenance of a task, as recorded by the
         plugin engine of FOCA when the task was created and forwarded, with
         the plugin builds and the pipeline that it refers to. For the owner
-        of the task and for admins.
+        of the task only, not for admins.
       operationId: GetTaskProvenance
       parameters:
       - name: id
@@ -71,8 +71,8 @@ paths:
                 $ref: '#/components/schemas/TaskProvenance'
         403:
           description: >-
-            The caller is neither the owner of the task nor an admin (also
-            for unknown tasks, which admins get as 404).
+            The caller is not the owner of the task (also admins, and for
+            unknown tasks, as for GetTask).
           content:
             application/json:
               schema:
@@ -80,7 +80,7 @@ paths:
         404:
           description: >-
             The task has no provenance (e.g., created by an earlier version
-            of proTES), was deleted, or (for admins) doesn't exist.
+            of proTES) or was deleted.
           content:
             application/json:
               schema:

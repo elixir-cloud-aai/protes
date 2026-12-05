@@ -61,11 +61,12 @@ security:
     issuers: []
   # Access control: users (the role `user`) may create tasks; every
   # authenticated caller may list their own; the user creating a task becomes
-  # its owner, and only owners may read and cancel a task, also after losing
-  # the role `user`. Admins (the role `admin`) may only read the provenance
-  # of tasks and the usage per user, not the tasks of others. Roles are given
-  # to groups of the identity provider (values of the claim `claim_groups`)
-  # by `group_mapping`, e.g.:
+  # its owner, and only owners may read and cancel a task and get its
+  # provenance, also after losing the role `user`. Admins (the role `admin`)
+  # may only read the usage per user and the execution reports, not the
+  # tasks of others nor their provenance. Roles are given to groups of the
+  # identity provider (values of the claim `claim_groups`) by
+  # `group_mapping`, e.g.:
   # claim_groups: groups
   # group_mapping:
   #   compute-users: user
@@ -96,9 +97,8 @@ security:
       authenticated-list-tasks: [p, "*", /ga4gh/tes/v1/tasks, (GET)|(HEAD)]
       # `POST` is cancellation (`/tasks/{id}:cancel`)
       owners-get-cancel-tasks: [p, owner, "/ga4gh/tes/v1/tasks/:id", (GET)|(HEAD)|(POST)]
-      # the provenance of a task, also for admins (no inputs or logs)
+      # the provenance of a task, for its owner only (not for admins either)
       owners-get-provenance: [p, owner, "/ga4gh/tes/v1/tasks/:id/provenance", (GET)|(HEAD)]
-      admins-get-provenance: [p, admin, "/ga4gh/tes/v1/tasks/:id/provenance", (GET)|(HEAD)]
       # the resources that tasks used, per user (`custom.accounting`)
       admins-get-usage: [p, admin, /ga4gh/tes/v1/usage, (GET)|(HEAD)]
       # the same records as execution reports, without user identifiers
