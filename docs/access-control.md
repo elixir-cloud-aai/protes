@@ -397,9 +397,11 @@ Admins (the role `admin`) see no task content, only:
 - the resources that tasks used, per user, also per user that service
   clients ran tasks for (`GET /usage`, see [Usage](api.md#usage));
 - the same as execution reports, without user identifiers (`GET
-  /usage/reports`, see [Execution reports](api.md#execution-reports));
-- the provenance of a task: which plugins and TES instances processed it
-  (`GET /tasks/{id}/provenance`, see [Provenance](api.md#provenance)).
+  /usage/reports`, see [Execution reports](api.md#execution-reports)).
+
+Not the provenance of the tasks of others either (`GET
+/tasks/{id}/provenance`, see [Provenance](api.md#provenance)): it is for
+the owner of the task only.
 
 To change rules, change the config (see [Roles](#roles)) and restart
 proTES. Rules stored earlier through the API stay in the database and in
