@@ -1,4 +1,4 @@
-"""Totals of the resources that tasks used: per user, or anonymous."""
+"""Totals of the resources that tasks used: per owner, or anonymous."""
 
 from datetime import datetime
 import math

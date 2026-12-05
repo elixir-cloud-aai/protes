@@ -85,7 +85,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
-  # proTES extension: the resources that tasks used, per user (see
+  # proTES extension: the resources that tasks used (see
   # docs/api.md)
   /usage:
     get:

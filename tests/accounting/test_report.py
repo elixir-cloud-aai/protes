@@ -227,9 +227,9 @@ def test_own_totals(client_usage: Collection[dict[str, Any]]) -> None:
 @pytest.mark.parametrize(
     ("include_owned", "include_acted_for", "expected"),
     [
-        (True, True, ["alice", "client:engine"]),
-        (True, False, ["alice"]),
-        (False, True, ["client:engine"]),
+        (True, True, [("alice", None), ("client:engine", "alice")]),
+        (True, False, [("alice", None)]),
+        (False, True, [("client:engine", "alice")]),
         (False, False, []),
     ],
 )
@@ -237,7 +237,7 @@ def test_own_totals_parts(
     client_usage: Collection[dict[str, Any]],
     include_owned: bool,
     include_acted_for: bool,
-    expected: list[str],
+    expected: list[tuple[str, str | None]],
 ) -> None:
     """The caller's own tasks and those run for the caller can be left out."""
     totals = own_usage_totals(
@@ -246,7 +246,9 @@ def test_own_totals_parts(
         include_owned=include_owned,
         include_acted_for=include_acted_for,
     )
-    assert [total["user_id"] for total in totals] == expected
+    assert [(total["user_id"], total.get("acting_for")) for total in totals] == (
+        expected
+    )
 
 
 def test_own_totals_of_client(client_usage: Collection[dict[str, Any]]) -> None:

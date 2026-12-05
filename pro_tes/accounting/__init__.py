@@ -1,4 +1,4 @@
-"""Accounting of the resources that tasks used, per user (opt-in).
+"""Accounting of the resources that tasks used (opt-in).
 
 Deployments may record, for each task that finished at its TES instance,
 which resources it used: how long it ran (wall-clock time, from the logs of

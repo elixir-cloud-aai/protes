@@ -882,7 +882,9 @@ Admins get the totals over all tasks only if they cover at least
 tasks, e.g., of a narrow time range with one user's tasks, are withheld,
 so that they don't tell what single users did. The minimum counts tasks,
 not users, and doesn't stop admins from comparing overlapping time ranges
-(see [Usage](api.md#usage)):
+(see [Usage](api.md#usage)). A minimum of 1 withholds nothing but empty
+totals, so admins can read the totals of single tasks in narrow time
+ranges:
 
 ```yaml
 custom:
