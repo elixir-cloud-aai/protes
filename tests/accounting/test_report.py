@@ -282,6 +282,8 @@ def test_own_totals_grouped_by_unknown(usage: Collection[dict[str, Any]]) -> Non
     """Unknown groupings are errors."""
     with pytest.raises(ValueError, match="group_by"):
         own_usage_totals(usage, owner="alice", group_by="state")
+    with pytest.raises(ValueError, match="group_by"):
+        own_usage_totals(usage, owner="alice", group_by="state", include_owned=False)
 
 
 def test_own_totals_none(usage: Collection[dict[str, Any]]) -> None:

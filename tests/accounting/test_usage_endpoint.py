@@ -283,8 +283,11 @@ def test_get_usage_aggregate_withheld_configured(
     """The minimum is configurable (`min_aggregate_tasks`)."""
     set_minimum(app, minimum)
     aggregate = client.get(PATH, headers=make_headers(ADMIN)).get_json()["aggregate"]
-    assert aggregate["withheld"] is withheld
-    assert ("tasks" in aggregate) is not withheld
+    if withheld:
+        assert aggregate == {"withheld": True}
+    else:
+        assert aggregate["withheld"] is False
+        assert aggregate["tasks"] == 3
 
 
 def test_get_usage_aggregate_empty(app: FlaskApp, client: FlaskClient) -> None:
@@ -340,7 +343,8 @@ def test_get_usage_service_client(
     response = client.get(
         PATH, query_string={"user_id": CLIENT_OWNER}, headers=client_headers()
     )
-    assert response.get_json()["users"][0]["tasks"] == 2
+    (row,) = response.get_json()["users"]
+    assert (row["user_id"], row["tasks"]) == (CLIENT_OWNER, 2)
     response = client.get(
         PATH, query_string={"acting_for": subject(USER)}, headers=client_headers()
     )

@@ -313,9 +313,11 @@ components:
           type: string
           nullable: true
           description: >-
-            With `group_by=acting_for` only: the user that the service client
-            owning the tasks ran them for; null for tasks run for no one
-            (e.g., created by users, or by service clients for themselves).
+            The user that the service client owning the tasks ran them for:
+            on the rows of the tasks that service clients ran for the caller,
+            and with `group_by=acting_for` on the caller's own rows; null for
+            tasks run for no one (e.g., created by users, or by service
+            clients for themselves).
         tasks:
           type: integer
           description: Number of tasks.

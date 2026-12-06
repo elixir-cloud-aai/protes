@@ -172,6 +172,8 @@ def own_usage_totals(
     Raises:
         ValueError: `group_by` is no grouping of :py:data:`GROUPINGS`.
     """
+    if group_by not in GROUPINGS:
+        raise ValueError(f"Unknown `group_by`: {group_by!r}")
     totals: list[dict[str, Any]] = []
     if include_owned:
         totals += usage_totals(
