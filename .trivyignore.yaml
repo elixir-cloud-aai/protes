@@ -13,4 +13,9 @@
 #       expired_at: 2027-01-31
 #
 # See https://trivy.dev/latest/docs/configuration/filtering/#trivyignoreyaml
-vulnerabilities: []
+vulnerabilities:
+  - id: CVE-2026-107494
+    statement: >-
+      QUIC denial of service; proTES uses no QUIC; no fixed Debian base
+      image yet; remove with the FOCA digest bump
+    expired_at: 2026-12-31
