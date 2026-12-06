@@ -1,4 +1,4 @@
-"""Totals of the resources that tasks used, per user."""
+"""Totals of the resources that tasks used: per owner, or anonymous."""
 
 from datetime import datetime
 import math
@@ -9,7 +9,7 @@ from pymongo.collection import Collection
 
 from pro_tes.accounting.record import RESOURCES
 
-# Fields of the records that are summed up per user
+# Fields of the records that are summed up in totals
 SUMMED = ("wall_seconds", *RESOURCES.values())
 
 # Groupings of the totals (`group_by` of :py:func:`usage_totals`), by the
@@ -34,6 +34,23 @@ def _cap(value: Any) -> Any:
     if isinstance(value, float) and not math.isfinite(value):
         return sys.float_info.max
     return value
+
+
+def _sums() -> dict[str, Any]:
+    """Get the accumulators of totals, for a `$group` stage.
+
+    Returns:
+        The number of tasks (`tasks`), of those whose run time is unknown
+        (`untimed_tasks`), and the sums of the fields of
+        :py:data:`SUMMED`.
+    """
+    sums: dict[str, Any] = {
+        "tasks": {"$sum": 1},
+        "untimed_tasks": {"$sum": {"$cond": ["$timed", 0, 1]}},
+    }
+    for field in SUMMED:
+        sums[field] = {"$sum": f"${field}"}
+    return sums
 
 
 def finished_range(
@@ -65,7 +82,7 @@ def usage_totals(
     acting_for: str | None = None,
     group_by: str = "user_id",
 ) -> list[dict[str, Any]]:
-    """Get the totals of the resources that tasks used, per user.
+    """Get the totals of the resources that tasks used, per owner.
 
     Args:
         usage: Database collection of the records (cf.
@@ -103,11 +120,8 @@ def usage_totals(
         # missing fields (e.g., `acting_for` of records of earlier versions)
         # count as `None`, rather than as groups of their own
         "_id": {field: {"$ifNull": [f"${field}", None]} for field in fields},
-        "tasks": {"$sum": 1},
-        "untimed_tasks": {"$sum": {"$cond": ["$timed", 0, 1]}},
+        **_sums(),
     }
-    for field in SUMMED:
-        group[field] = {"$sum": f"${field}"}
     sort = {f"_id.{field}": 1 for field in fields}
     totals = usage.aggregate([{"$match": match}, {"$group": group}, {"$sort": sort}])
     report = []
@@ -116,3 +130,105 @@ def usage_totals(
         # sums of finite records may still overflow
         report.append({**key, **{k: _cap(v) for k, v in total.items()}})
     return report
+
+
+def own_usage_totals(
+    usage: Collection[dict[str, Any]],
+    owner: str,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    group_by: str = "user_id",
+    include_owned: bool = True,
+    include_acted_for: bool = True,
+) -> list[dict[str, Any]]:
+    """Get the totals of the resources that the tasks of a caller used.
+
+    The tasks that the caller owns, and the tasks that service clients ran
+    for the caller (`acting_for`), which the clients own; no totals of
+    anyone else.
+
+    Args:
+        usage: Database collection of the records (cf.
+            :py:func:`pro_tes.accounting.record_usage`).
+        owner: The caller, as owners are stored (`user_id`, cf.
+            :py:func:`pro_tes.ga4gh.tes.ownership.get_owner`); users that
+            service clients ran tasks for are stored in the same form.
+        since: Only tasks that finished at or after this time.
+        until: Only tasks that finished before this time.
+        group_by: Totals of the caller's own tasks in one row (`user_id`,
+            the default), or per user that the caller, as a service client,
+            ran them for (`acting_for`).
+        include_owned: Whether to include the totals of the caller's own
+            tasks.
+        include_acted_for: Whether to include the totals of the tasks that
+            service clients ran for the caller.
+
+    Returns:
+        The totals of the caller's own tasks (cf. :py:func:`usage_totals`),
+        then those of the tasks that service clients ran for the caller,
+        per service client (`user_id`) and with `acting_for`, in the order
+        of the clients.
+
+    Raises:
+        ValueError: `group_by` is no grouping of :py:data:`GROUPINGS`.
+    """
+    if group_by not in GROUPINGS:
+        raise ValueError(f"Unknown `group_by`: {group_by!r}")
+    totals: list[dict[str, Any]] = []
+    if include_owned:
+        totals += usage_totals(
+            usage, user_id=owner, since=since, until=until, group_by=group_by
+        )
+    if include_acted_for:
+        totals += [
+            total
+            for total in usage_totals(
+                usage,
+                since=since,
+                until=until,
+                acting_for=owner,
+                group_by="acting_for",
+            )
+            # counted with the caller's own tasks already
+            if total["user_id"] != owner
+        ]
+    return totals
+
+
+def aggregate_totals(
+    usage: Collection[dict[str, Any]],
+    min_tasks: int,
+    since: datetime | None = None,
+    until: datetime | None = None,
+) -> dict[str, Any]:
+    """Get anonymous totals of the resources that all tasks used.
+
+    Totals over few tasks can tell what single users did (e.g., in a narrow
+    time range with one user's tasks), so they are withheld below a minimum
+    number of tasks. The minimum counts tasks, not users, and doesn't
+    prevent comparing the totals of overlapping time ranges (differencing).
+
+    Args:
+        usage: Database collection of the records (cf.
+            :py:func:`pro_tes.accounting.record_usage`).
+        min_tasks: The minimum number of tasks of totals that are given
+            (cf. `custom.accounting.min_aggregate_tasks`).
+        since: Only tasks that finished at or after this time.
+        until: Only tasks that finished before this time.
+
+    Returns:
+        Whether the totals are withheld (`withheld`), as they cover fewer
+        tasks than `min_tasks`; if not, the number of tasks (`tasks`), of
+        those whose run time is unknown (`untimed_tasks`), and the sums of
+        their run times (`wall_seconds`) and resource-seconds, as in
+        :py:func:`usage_totals`, without user identifiers.
+    """
+    group: dict[str, Any] = {"_id": None, **_sums()}
+    totals = list(
+        usage.aggregate([{"$match": finished_range(since, until)}, {"$group": group}])
+    )
+    if not totals or totals[0]["tasks"] < min_tasks:
+        return {"withheld": True}
+    total = totals[0]
+    total.pop("_id")
+    return {"withheld": False, **{k: _cap(v) for k, v in total.items()}}

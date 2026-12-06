@@ -170,6 +170,14 @@ class InvalidUsageTime(BadRequest):
     """
 
 
+class UsageOfOthers(Forbidden):
+    """Raised when a request for the usage of tasks names someone else.
+
+    Cf. the query parameters `user_id` and `acting_for` of `GET /usage`:
+    every caller gets only the totals of their own tasks, admins too.
+    """
+
+
 class TooManyUsageRecords(BadRequest):
     """Raised when a request for execution reports covers too many tasks.
 
@@ -246,6 +254,14 @@ exceptions = {
         "title": "Bad request",
         "detail": "`since` or `until` is no valid time (RFC 3339).",
         "status": 400,
+    },
+    UsageOfOthers: {
+        "title": "Forbidden",
+        "detail": (
+            "The usage of the tasks of others can't be requested; `user_id`"
+            " and `acting_for` may only name the caller."
+        ),
+        "status": 403,
     },
     TooManyUsageRecords: {
         "title": "Bad request",

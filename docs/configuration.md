@@ -818,9 +818,9 @@ The Celery workers delete the tasks:
 
 ## Accounting of resource usage
 
-Deployments can record which resources the tasks of each user used, and
-give admins the totals per user (see [Usage](api.md#usage)). Accounting is
-off by default:
+Deployments can record which resources the tasks of each user used: each
+caller gets the totals of their own tasks, and admins anonymous totals over
+all tasks (see [Usage](api.md#usage)). Accounting is off by default:
 
 ```yaml
 custom:
@@ -876,6 +876,22 @@ are deleted by the [retention of finished
 tasks](#retention-of-finished-tasks), until operators delete them (see
 [Usage records](operations.md#usage-records)). Turning accounting off stops
 the recording; stored records are still served.
+
+Admins get the totals over all tasks only if they cover at least
+`min_aggregate_tasks` tasks (default `5`; at least `1`); totals over fewer
+tasks, e.g., of a narrow time range with one user's tasks, are withheld,
+so that they don't tell what single users did. The minimum counts tasks,
+not users, and doesn't stop admins from comparing overlapping time ranges
+(see [Usage](api.md#usage)). A minimum of 1 withholds nothing but empty
+totals, so admins can read the totals of single tasks in narrow time
+ranges:
+
+```yaml
+custom:
+  accounting:
+    enabled: true
+    min_aggregate_tasks: 20
+```
 
 ### Execution reports
 

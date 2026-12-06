@@ -85,7 +85,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
-  # proTES extension: the resources that tasks used, per user (see
+  # proTES extension: the resources that tasks used (see
   # docs/api.md)
   /usage:
     get:
@@ -93,33 +93,40 @@ paths:
       - TaskService
       summary: GetUsage
       description: |-
-        proTES extension: get the resources that tasks used, per user, as
-        recorded when they finished at their TES instances (if
+        proTES extension: get the resources that tasks used, as recorded
+        when they finished at their TES instances (if
         `custom.accounting.enabled`): the number of tasks, their run times,
-        and the resources they requested times their run times. For admins.
+        and the resources they requested times their run times. Every caller
+        gets the totals of their own tasks and of the tasks that service
+        clients ran for them; admins also get anonymous totals over all
+        tasks (`aggregate`). Nobody gets the totals of anyone else.
       operationId: GetUsage
       parameters:
       - name: user_id
         in: query
         required: false
-        description: Only the tasks of this user (their owner, `user_id`).
+        description: >-
+          Only the caller's own tasks (`user_id`), not those that service
+          clients ran for the caller; must name the caller, in the form of
+          `user_id` in the response (by default `<issuer>|<sub>`).
         schema:
           type: string
       - name: acting_for
         in: query
         required: false
         description: >-
-          Only the tasks that service clients ran for this user (named when
-          they created the tasks, in the form of owners; `acting_for`), not
-          those that the user owns.
+          Only the tasks that service clients ran for the caller (named
+          when they created the tasks, in the form of owners; `acting_for`),
+          not those that the caller owns; must name the caller.
         schema:
           type: string
       - name: group_by
         in: query
         required: false
         description: >-
-          Totals per owner of the tasks (`user_id`, the default), or per owner
-          and the user that a service client ran the tasks for (`acting_for`).
+          Totals of the caller's own tasks in one row (`user_id`, the
+          default), or per user that the caller, a service client, ran them
+          for (`acting_for`).
         schema:
           type: string
           enum:
@@ -144,7 +151,7 @@ paths:
           type: string
       responses:
         200:
-          description: The totals per user.
+          description: The caller's totals, and anonymous totals for admins.
           content:
             application/json:
               schema:
@@ -158,7 +165,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
         403:
-          description: The caller is not an admin.
+          description: >-
+            `user_id` or `acting_for` names someone else than the caller
+            (also for admins).
           content:
             application/json:
               schema:
@@ -224,7 +233,8 @@ components:
   schemas:
     UsageReport:
       description: >-
-        The resources that tasks used, per user (proTES extension).
+        The resources that the caller's tasks used, and, for admins, all
+        tasks (proTES extension).
       type: object
       required:
       - recording
@@ -238,9 +248,47 @@ components:
             way.
         users:
           type: array
-          description: Totals per user, in the order of their identifiers.
+          description: >-
+            The caller's totals: of the tasks the caller owns, then, per
+            service client, of the tasks that it ran for the caller (with
+            `acting_for`).
           items:
             $ref: '#/components/schemas/UserUsage'
+        aggregate:
+          $ref: '#/components/schemas/AggregateUsage'
+    AggregateUsage:
+      description: >-
+        For admins only: anonymous totals over all tasks that finished in
+        the time range, without user identifiers; withheld if they cover
+        fewer tasks than `custom.accounting.min_aggregate_tasks` (which
+        counts tasks, not users).
+      type: object
+      required:
+      - withheld
+      properties:
+        withheld:
+          type: boolean
+          description: >-
+            Whether the totals are withheld, as they cover too few tasks;
+            the other fields are then left out.
+        tasks:
+          type: integer
+          description: Number of tasks.
+        untimed_tasks:
+          type: integer
+          description: Number of the tasks whose run time is unknown.
+        wall_seconds:
+          type: number
+          description: Run time of the tasks, in seconds.
+        cpu_core_seconds:
+          type: number
+          description: Requested CPU cores times run time.
+        ram_gb_seconds:
+          type: number
+          description: Requested RAM (GB) times run time.
+        disk_gb_seconds:
+          type: number
+          description: Requested disk (GB) times run time.
     UserUsage:
       description: >-
         The resources that the tasks of a user used: allocations (the
@@ -265,9 +313,11 @@ components:
           type: string
           nullable: true
           description: >-
-            With `group_by=acting_for` only: the user that the service client
-            owning the tasks ran them for; null for tasks run for no one
-            (e.g., created by users, or by service clients for themselves).
+            The user that the service client owning the tasks ran them for:
+            on the rows of the tasks that service clients ran for the caller,
+            and with `group_by=acting_for` on the caller's own rows; null for
+            tasks run for no one (e.g., created by users, or by service
+            clients for themselves).
         tasks:
           type: integer
           description: Number of tasks.
