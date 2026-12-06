@@ -125,12 +125,10 @@ def test_tombstone_not_found(client: FlaskClient, tombstone: str, path: str) -> 
 
 
 def test_tombstone_provenance(client: FlaskClient, tombstone: str) -> None:
-    """Tombstones have no provenance, also for admins."""
-    for headers in ({}, make_headers(user=ADMIN)):
-        response = client.get(
-            f"{BASE_PATH}/tasks/{tombstone}/provenance", headers=headers
-        )
-        assert response.status_code == 404
+    """Tombstones have no provenance for owners; admins get `403` (#568)."""
+    path = f"{BASE_PATH}/tasks/{tombstone}/provenance"
+    assert client.get(path).status_code == 404
+    assert client.get(path, headers=make_headers(user=ADMIN)).status_code == 403
 
 
 def test_tombstone_not_listed(client: FlaskClient, tombstone: str) -> None:

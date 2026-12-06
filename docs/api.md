@@ -15,7 +15,7 @@ control](access-control.md)).
 | `POST /tasks` | Create a task: proTES forwards it to a TES instance (see [Tasks](#tasks)) and returns its own identifier of the task. |
 | `GET /tasks` | List the caller's tasks, newest first, one page at a time (`page_size`, at most `max_page_size` of the [config](configuration.md#tasks), and `max_page_size_full` tasks, of at most `max_page_bytes_full` bytes, for the view `FULL`; `page_token` from `next_page_token` of the previous page, which is empty on the last page), optionally only those whose name starts with `name_prefix` (taken literally; matched against the name of the task as submitted, before plugins may have renamed it), by `state`, or by tags (`tag_key` and `tag_value`, in pairs, taken literally: a key without a value, or with an empty one, matches any value of that tag; a task must match all pairs; more values than keys are rejected with `400 Bad Request`; needs MongoDB 5.0 or later). |
 | `GET /tasks/{id}` | Get a task of the caller, with its state as last tracked from the TES instance. |
-| `GET /tasks/{id}/provenance` | proTES extension: get the provenance of a task, for its owner and for admins (see [Provenance](#provenance)). |
+| `GET /tasks/{id}/provenance` | proTES extension: get the provenance of a task, for its owner only (see [Provenance](#provenance)). |
 | `GET /usage` | proTES extension: get the resources that the tasks of each user used, for admins, if accounting is enabled (see [Usage](#usage)). |
 | `GET /plugins` | proTES extension (FOCA's plugin listing): list the plugins and presets that the caller may choose for its tasks, and the limits, for users; the default pipeline only for callers who may choose pipelines (see [Choices of clients](plugins.md#choices-of-clients)). |
 | `GET /plugins/{plugin_id}` | proTES extension: describe a plugin that the caller may choose (`404 Not Found` otherwise). |
@@ -179,13 +179,13 @@ resolved pipeline (`pipeline.resolved`), e.g., shortened:
 }
 ```
 
-The owner of the task and admins may get it; everyone else gets
-`403 Forbidden`, also for unknown tasks (see [Access
-control](access-control.md#task-ownership)); admins get `404 Not Found` for
-unknown tasks. Tasks without provenance (e.g.,
-created by earlier versions) give `404 Not Found`. The record holds no
-inputs, logs, IP addresses, tokens, header values or claims: plugins'
-changes are recorded as paths and hashes only.
+Only the owner of the task may get it; every other caller gets `403
+Forbidden`, also admins and for unknown tasks, as for `GET /tasks/{id}`
+(see [Access control](access-control.md#task-ownership)); requests
+without a valid access token get `401 Unauthorized`. Tasks without
+provenance (e.g., created by earlier versions) give `404 Not Found`. The
+record holds no inputs, logs, IP addresses, tokens, header values or
+claims: plugins' changes are recorded as paths and hashes only.
 
 ## Usage
 
