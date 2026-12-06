@@ -43,8 +43,8 @@ options](https://foca.readthedocs.io/en/latest/configuration/auth/)).
 | --- | --- |
 | `user` | create tasks (`POST /tasks`) |
 | any authenticated caller | list their own tasks (`GET /tasks`), also without a role |
-| `owner` (of a task) | read and cancel the task (`GET /tasks/{id}`, `POST /tasks/{id}:cancel`) |
-| `admin` | get the resources that tasks used per user ([Usage](api.md#usage)) and as execution reports ([Execution reports](api.md#execution-reports)), and the provenance of tasks ([Provenance](api.md#provenance)); not the tasks of others, nor the access control rules (see [Permissions API](#permissions-api)) |
+| `owner` (of a task) | read and cancel the task (`GET /tasks/{id}`, `POST /tasks/{id}:cancel`) and get its provenance ([Provenance](api.md#provenance)) |
+| `admin` | get anonymous totals of the resources that all tasks used ([Usage](api.md#usage)) and the records as execution reports ([Execution reports](api.md#execution-reports)); not the tasks of others nor their provenance or usage, nor the access control rules (see [Permissions API](#permissions-api)) |
 
 Roles are given to groups of the identity provider: the values of the claim
 `security.access_control.claim_groups` (from the token, or from the user info
@@ -58,11 +58,12 @@ The roles and their permissions are the policies of
 `security.access_control.policies` in the base config (see
 [FOCA's access control](https://foca.readthedocs.io/en/latest/access-control/)),
 named rules (`users-create-tasks`, `authenticated-list-tasks`,
-`owners-get-cancel-tasks`, `owners-get-provenance`, `admins-get-provenance`,
-`admins-get-usage`, `admins-get-usage-reports`, `users-list-plugins` and
-`users-get-plugins`): a config overlay adds, changes or removes (`null`)
-single rules by name, e.g., rules that let only users list their tasks, and
-owners only read them:
+`owners-get-cancel-tasks`, `owners-get-provenance`,
+`authenticated-get-usage`, `admins-get-usage-reports`, `users-list-plugins`
+and `users-get-plugins`):
+a config overlay adds, changes or removes (`null`) single rules by name,
+e.g., rules that let only users list their tasks, and owners only read
+them:
 
 ```yaml
 security:
@@ -97,12 +98,13 @@ claim set in `security.access_control.claim_identity`) becomes its owner:
   tasks, so that responses don't tell which tasks exist. The owner gets
   `404 Not Found` for a task that was deleted from the database.
 
-- `GET /tasks/{id}/provenance` is allowed for the owner and for admins
-  (rules `owners-get-provenance` and `admins-get-provenance`); everyone else
-  gets `403 Forbidden`. The provenance holds no inputs or logs of the task,
-  only which plugins and TES instances processed it (see
-  [Provenance](api.md#provenance)); remove `admins-get-provenance` (`null`
-  in an overlay) to keep it from admins.
+- `GET /tasks/{id}/provenance` is allowed for the owner only (rule
+  `owners-get-provenance`); every other caller gets `403 Forbidden`, also
+  admins and for unknown tasks, as for `GET /tasks/{id}` (requests without
+  a valid access token get `401 Unauthorized`). The provenance holds no
+  inputs or logs of the task, but tells which plugins and TES instances
+  processed it and when, i.e., details of someone's task (see
+  [Provenance](api.md#provenance)).
 
 - `GET /plugins` and `GET /plugins/{plugin_id}` (what users may choose per
   task, see [Choices of clients](plugins.md#choices-of-clients)) are allowed
@@ -366,8 +368,9 @@ gets no access to the task, and doesn't see it in their list. With
 usage](configuration.md#accounting-of-resource-usage), the usage record of
 the task also holds the named user (`acting_for`), which is personal data
 as the owner is, and kept and deleted as the records are (see [Usage
-records](operations.md#usage-records)): admins can get the totals per named
-user (`GET /usage?group_by=acting_for`, see [Usage](api.md#usage));
+records](operations.md#usage-records)): the named user gets the totals of
+those tasks, and the client can split its totals by named user (`GET
+/usage`, see [Usage](api.md#usage)); admins get only anonymous totals, and
 execution reports leave it out. The header is read on `POST /tasks` only,
 and ignored on other requests. proTES checks nothing about the named user
 (that the user exists, may run tasks, or consented): the client is trusted
@@ -393,12 +396,15 @@ startup.
 
 Admins (the role `admin`) see no task content, only:
 
-- the resources that tasks used, per user, also per user that service
-  clients ran tasks for (`GET /usage`, see [Usage](api.md#usage));
-- the same as execution reports, without user identifiers (`GET
-  /usage/reports`, see [Execution reports](api.md#execution-reports));
-- the provenance of a task: which plugins and TES instances processed it
-  (`GET /tasks/{id}/provenance`, see [Provenance](api.md#provenance)).
+- anonymous totals of the resources that all tasks used, withheld below a
+  minimum number of tasks (`GET /usage`, see [Usage](api.md#usage));
+- the usage records as execution reports, without user identifiers
+  (`GET /usage/reports`, see [Execution
+  reports](api.md#execution-reports)).
+
+Not the provenance of the tasks of others either (`GET
+/tasks/{id}/provenance`, see [Provenance](api.md#provenance)): it is for
+the owner of the task only.
 
 To change rules, change the config (see [Roles](#roles)) and restart
 proTES. Rules stored earlier through the API stay in the database and in

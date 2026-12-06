@@ -61,11 +61,12 @@ security:
     issuers: []
   # Access control: users (the role `user`) may create tasks; every
   # authenticated caller may list their own; the user creating a task becomes
-  # its owner, and only owners may read and cancel a task, also after losing
-  # the role `user`. Admins (the role `admin`) may only read the provenance
-  # of tasks and the usage per user, not the tasks of others. Roles are given
-  # to groups of the identity provider (values of the claim `claim_groups`)
-  # by `group_mapping`, e.g.:
+  # its owner, and only owners may read and cancel a task and get its
+  # provenance, also after losing the role `user`. Admins (the role `admin`)
+  # may only read anonymous usage totals and the execution reports, not the
+  # tasks of others nor their provenance, nor the usage of single users.
+  # Roles are given to groups of the identity provider (values of the claim
+  # `claim_groups`) by `group_mapping`, e.g.:
   # claim_groups: groups
   # group_mapping:
   #   compute-users: user
@@ -96,11 +97,12 @@ security:
       authenticated-list-tasks: [p, "*", /ga4gh/tes/v1/tasks, (GET)|(HEAD)]
       # `POST` is cancellation (`/tasks/{id}:cancel`)
       owners-get-cancel-tasks: [p, owner, "/ga4gh/tes/v1/tasks/:id", (GET)|(HEAD)|(POST)]
-      # the provenance of a task, also for admins (no inputs or logs)
+      # the provenance of a task, for its owner only (not for admins either)
       owners-get-provenance: [p, owner, "/ga4gh/tes/v1/tasks/:id/provenance", (GET)|(HEAD)]
-      admins-get-provenance: [p, admin, "/ga4gh/tes/v1/tasks/:id/provenance", (GET)|(HEAD)]
-      # the resources that tasks used, per user (`custom.accounting`)
-      admins-get-usage: [p, admin, /ga4gh/tes/v1/usage, (GET)|(HEAD)]
+      # the resources that tasks used (`custom.accounting`): every
+      # authenticated caller gets the totals of their own tasks, admins also
+      # anonymous totals over all tasks (checked by the controller)
+      authenticated-get-usage: [p, "*", /ga4gh/tes/v1/usage, (GET)|(HEAD)]
       # the same records as execution reports, without user identifiers
       admins-get-usage-reports: [p, admin, /ga4gh/tes/v1/usage/reports, (GET)|(HEAD)]
       # what users may choose per task (FOCA's plugin listing)
@@ -436,15 +438,19 @@ custom:
     finished_days: null
     interval: 3600
     batch_size: 500
-  # Accounting of the resources that tasks used, per user, off by default:
+  # Accounting of the resources that tasks used, off by default:
   # the Celery workers record the run time of each task that finished at its
   # TES instance and the resources it requested, with its owner (`user_id`);
-  # admins get the totals per user at `GET /usage` (see `docs/configuration.md`)
-  # and the records as execution reports at `GET /usage/reports`, which name
+  # each caller gets the totals of their own tasks at `GET /usage`, admins
+  # also anonymous totals (see `docs/configuration.md`), and admins get the
+  # records as execution reports at `GET /usage/reports`, which name
   # the providers and locations of `reports` (see `docs/configuration.md`,
   # Execution reports)
   accounting:
     enabled: false
+    # admins get anonymous totals at `GET /usage` only over at least this
+    # many tasks (at least 1); fewer are withheld
+    min_aggregate_tasks: 5
     reports:
       max_records: 10000
       infra: []

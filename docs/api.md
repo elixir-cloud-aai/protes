@@ -15,8 +15,8 @@ control](access-control.md)).
 | `POST /tasks` | Create a task: proTES forwards it to a TES instance (see [Tasks](#tasks)) and returns its own identifier of the task. |
 | `GET /tasks` | List the caller's tasks, newest first, one page at a time (`page_size`, at most `max_page_size` of the [config](configuration.md#tasks), and `max_page_size_full` tasks, of at most `max_page_bytes_full` bytes, for the view `FULL`; `page_token` from `next_page_token` of the previous page, which is empty on the last page), optionally only those whose name starts with `name_prefix` (taken literally; matched against the name of the task as submitted, before plugins may have renamed it), by `state`, or by tags (`tag_key` and `tag_value`, in pairs, taken literally: a key without a value, or with an empty one, matches any value of that tag; a task must match all pairs; more values than keys are rejected with `400 Bad Request`; needs MongoDB 5.0 or later). |
 | `GET /tasks/{id}` | Get a task of the caller, with its state as last tracked from the TES instance. |
-| `GET /tasks/{id}/provenance` | proTES extension: get the provenance of a task, for its owner and for admins (see [Provenance](#provenance)). |
-| `GET /usage` | proTES extension: get the resources that the tasks of each user used, for admins, if accounting is enabled (see [Usage](#usage)). |
+| `GET /tasks/{id}/provenance` | proTES extension: get the provenance of a task, for its owner only (see [Provenance](#provenance)). |
+| `GET /usage` | proTES extension: get the resources that the caller's tasks used, and anonymous totals over all tasks for admins, if accounting is enabled (see [Usage](#usage)). |
 | `GET /plugins` | proTES extension (FOCA's plugin listing): list the plugins and presets that the caller may choose for its tasks, and the limits, for users; the default pipeline only for callers who may choose pipelines (see [Choices of clients](plugins.md#choices-of-clients)). |
 | `GET /plugins/{plugin_id}` | proTES extension: describe a plugin that the caller may choose (`404 Not Found` otherwise). |
 | `POST /tasks/{id}:cancel` | Cancel a task of the caller that has not finished yet (also in state `UNKNOWN`, e.g., not tracked yet), at the TES instance that runs it; the task is then in state `CANCELING` until the TES instance reports its final state (usually `CANCELED`), or answers that it no longer has the task (`404` or `410`; then `CANCELED`). Meanwhile, the task stays `CANCELING`, also while the TES instance is unavailable, until the first poll after `polling.max_cancel_time` seconds (default 3600; then `SYSTEM_ERROR`, and it is no longer tracked; see [Task tracking](operations.md#task-tracking)); finished tasks are left as they are, also tasks that finish while they are canceled (their final state is kept), and tasks that the TES instance refuses to cancel as they have finished there (`200`; proTES stores their final state with the next poll). If a TES instance refuses to cancel a task that it hasn't finished, the task stays as it is (`502 Bad Gateway`). Unfinished tasks whose identifier at their TES instance is unknown (e.g., while they are being forwarded, or if forwarding failed unexpectedly) can't be canceled (`409 Conflict`). |
@@ -179,24 +179,24 @@ resolved pipeline (`pipeline.resolved`), e.g., shortened:
 }
 ```
 
-The owner of the task and admins may get it; everyone else gets
-`403 Forbidden`, also for unknown tasks (see [Access
-control](access-control.md#task-ownership)); admins get `404 Not Found` for
-unknown tasks. Tasks without provenance (e.g.,
-created by earlier versions) give `404 Not Found`. The record holds no
-inputs, logs, IP addresses, tokens, header values or claims: plugins'
-changes are recorded as paths and hashes only.
+Only the owner of the task may get it; every other caller gets `403
+Forbidden`, also admins and for unknown tasks, as for `GET /tasks/{id}`
+(see [Access control](access-control.md#task-ownership)); requests
+without a valid access token get `401 Unauthorized`. Tasks without
+provenance (e.g., created by earlier versions) give `404 Not Found`. The
+record holds no inputs, logs, IP addresses, tokens, header values or
+claims: plugins' changes are recorded as paths and hashes only.
 
 ## Usage
 
-`GET /usage` (a proTES extension) returns the resources that the tasks of
-each user used, as recorded when they finished, if [accounting of resource
-usage](configuration.md#accounting-of-resource-usage) is enabled: per user
-(`user_id`, the owner of the tasks, `client:<client ID>` for [service
-clients](access-control.md#service-clients); `null` for tasks without
-owner), the
-number of tasks, those without known run time (`untimed_tasks`), the run
-time in seconds, and the requested resources times the run time:
+`GET /usage` (a proTES extension) returns the resources that tasks used, as
+recorded when they finished, if [accounting of resource
+usage](configuration.md#accounting-of-resource-usage) is enabled. Every
+authenticated caller gets the totals of their own tasks, and of the tasks
+that service clients ran for them; admins get, besides, anonymous totals over
+all tasks. Nobody gets the totals of anyone else, admins neither. Each total
+holds the number of tasks, those without known run time (`untimed_tasks`),
+the run time in seconds, and the requested resources times the run time:
 
 ```json
 {
@@ -204,7 +204,8 @@ time in seconds, and the requested resources times the run time:
   "users": [
     {"user_id": "alice", "tasks": 12, "untimed_tasks": 0,
      "wall_seconds": 5400.0, "cpu_core_seconds": 10800.0,
-     "ram_gb_seconds": 21600.0, "disk_gb_seconds": 54000.0}
+     "ram_gb_seconds": 21600.0, "disk_gb_seconds": 54000.0},
+    {"user_id": "client:engine", "acting_for": "alice", "tasks": 3, ...}
   ]
 }
 ```
@@ -212,14 +213,39 @@ time in seconds, and the requested resources times the run time:
 `recording` tells whether finishing tasks are recorded
 (`custom.accounting.enabled`); stored records are served either way. A total
 too large for a 64-bit float is the largest one (`1.7976931348623157e+308`),
-as JSON has no infinity. The
-query parameters limit the totals:
+as JSON has no infinity.
 
-- `user_id`: the tasks of one user only;
-- `acting_for`: the tasks that service clients ran for one user only (named
-  when they created the tasks, see [Acting for
-  users](access-control.md#acting-for-users); in the form of `user_id`), not
-  the tasks that the user owns;
+`users` holds the caller's totals: first those of the tasks the caller owns
+(`user_id`: the caller, as owners are stored, `client:<client ID>` for
+[service clients](access-control.md#service-clients)), then, per service
+client, those of the tasks that it ran for the caller (`user_id`: the
+client, `acting_for`: the caller; see [Acting for
+users](access-control.md#acting-for-users)). The list is empty if the
+caller has no recorded tasks. A service client splits the totals of its own
+tasks by the users it ran them for with `group_by=acting_for` (the default
+is `user_id`; other values give `400 Bad Request`): its totals are then per
+named user, each with `acting_for` (`null` for tasks run for no one, also
+for tasks recorded by earlier versions of proTES, which didn't record the
+named users), in the order of the named users:
+
+```json
+{
+  "recording": true,
+  "users": [
+    {"user_id": "client:engine", "acting_for": "alice", "tasks": 3, ...},
+    {"user_id": "client:engine", "acting_for": "bob", "tasks": 1, ...}
+  ]
+}
+```
+
+The query parameters limit the totals:
+
+- `user_id`: only the caller's own tasks, without those that service clients
+  ran for the caller; it must name the caller, in the form of `user_id` in
+  the response (by default namespaced by issuer, `<issuer>|<sub>`, see
+  [Task owners](operations.md#task-owners));
+- `acting_for`: only the tasks that service clients ran for the caller; it
+  must name the caller (both together match no tasks);
 - `since` and `until`: the tasks that finished at or after `since` and
   before `until` (date-times of RFC 3339, e.g., `2026-11-01T00:00:00Z`; UTC
   without time zone), by the end of the task at its TES instance, or, if that
@@ -227,33 +253,36 @@ query parameters limit the totals:
   ISO 8601 (e.g., a date without time) and leap seconds (`:60`), give
   `400 Bad Request`.
 
-Tasks that a service client ran for a user it named count for the client
-(`client:<client ID>`). To split its totals by those users, set
-`group_by=acting_for` (the default is `user_id`; other values give `400 Bad
-Request`): the totals are then per owner and named user, each with
-`acting_for` (`null` for tasks run for no one, e.g., those of users, and
-for tasks recorded by earlier versions of proTES, which didn't record the
-named users):
+`user_id` or `acting_for` naming anyone else than the caller give `403
+Forbidden`, also for admins.
+
+Admins (the role `admin`) also get `aggregate`: the totals over all tasks
+that finished in the time range (`since`, `until`), without user
+identifiers. Totals over fewer tasks than
+`custom.accounting.min_aggregate_tasks` (default `5`, see [Accounting of
+resource usage](configuration.md#accounting-of-resource-usage)) are
+withheld, so that a narrow time range with few tasks doesn't tell what
+single users did: `aggregate` then holds only `"withheld": true`.
 
 ```json
 {
   "recording": true,
-  "users": [
-    {"user_id": "alice", "acting_for": null, "tasks": 12, ...},
-    {"user_id": "client:engine", "acting_for": "bob", "tasks": 3, ...}
-  ]
+  "users": [],
+  "aggregate": {"withheld": false, "tasks": 132, "untimed_tasks": 2,
+                "wall_seconds": 480000.0, "cpu_core_seconds": 960000.0,
+                "ram_gb_seconds": 1920000.0, "disk_gb_seconds": 4800000.0}
 }
 ```
 
-E.g., `GET /usage?user_id=client:engine&group_by=acting_for` gives the
-totals per user that the client `engine` ran tasks for. Without
-`group_by=acting_for`, the totals have no `acting_for`, also with the
-`acting_for` filter.
+The minimum is no privacy guarantee: it counts tasks, not users (one
+user's five tasks in a time range are given), and an admin can compare the
+totals of overlapping time ranges (differencing), e.g., two ranges that
+differ by one second, to get the totals of the tasks that finished in
+between.
 
-Only admins may get it (rule `admins-get-usage`); everyone else gets `403
-Forbidden` (see [Access control](access-control.md#roles)). All users are
-listed in one response, in the order of their identifiers (and then of the
-named users).
+Every authenticated caller may get it (rule `authenticated-get-usage`);
+requests without a valid access token get `401 Unauthorized` (see [Access
+control](access-control.md#roles)).
 
 ### Execution reports
 

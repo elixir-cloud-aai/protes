@@ -52,6 +52,7 @@ def check_task_ownership() -> None:
 
 RENAMED_RULES: dict[str, tuple[str, ...]] = {
     "users-create-list-tasks": ("users-create-tasks", "authenticated-list-tasks"),
+    "admins-get-usage": ("authenticated-get-usage",),
 }
 
 

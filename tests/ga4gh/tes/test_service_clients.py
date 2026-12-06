@@ -421,13 +421,7 @@ def test_user_named_as_client(
     assert response.status_code == 403
 
 
-@pytest.mark.parametrize(
-    "method, path",
-    [
-        ("GET", f"{BASE_PATH}/usage"),
-        ("GET", f"{BASE_PATH}/usage/reports"),
-    ],
-)
+@pytest.mark.parametrize("method, path", [("GET", f"{BASE_PATH}/usage/reports")])
 def test_nothing_beyond(service_client: FlaskClient, method: str, path: str) -> None:
     """Service clients have no admin rights (`403`)."""
     response = service_client.open(path, method=method, headers=client_headers())

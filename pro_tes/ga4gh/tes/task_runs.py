@@ -814,8 +814,8 @@ class TaskRuns:
     def get_task_provenance(self, id: str) -> dict[str, Any]:
         """Get the provenance of a task, with its references expanded.
 
-        Only owners of the task and admins may get it (enforced by the
-        policies). The builds of the plugins that ran and default and
+        Only owners of the task may get it, not admins either (enforced by
+        the policies). The builds of the plugins that ran and default and
         preset pipelines are stored once, by hash (cf.
         :py:class:`foca.plugins.ProvenanceStore`); they are added to the
         record (`builds`, `pipeline.resolved`), unless it has them

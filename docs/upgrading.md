@@ -15,6 +15,54 @@ changes](#unreleased-changes)).
 
 ## Unreleased changes
 
+**Usage: own totals for everyone, anonymous totals for admins (breaking
+change, rule renamed, new setting):** `GET /usage` no longer gives admins
+the totals of single users. Every authenticated caller now gets the totals
+of their own tasks and of the tasks that service clients ran for them
+(`users`); service clients split theirs by named user with
+`group_by=acting_for`. Admins get, besides, anonymous totals over all tasks
+(`aggregate`), limited only by `since` and `until`, and withheld (`"withheld":
+true`) if they cover fewer tasks than the new setting
+`custom.accounting.min_aggregate_tasks` (default `5`, see [Accounting of
+resource usage](configuration.md#accounting-of-resource-usage)). `user_id`
+and `acting_for` may only name the caller: naming anyone else gives `403
+Forbidden`, also for admins. Before, only admins could get the usage, of
+every user. Scripts that read per-user totals with an admin's token get
+only the anonymous totals now; per-user accounting, e.g., for billing,
+needs each user's own token. Execution reports (`GET /usage/reports`) are
+unchanged.
+
+The rule `admins-get-usage` is renamed to `authenticated-get-usage` (any
+authenticated caller; the controller decides what each caller gets). If a
+config overlay of yours names `admins-get-usage`, proTES refuses to start:
+rename the entry, or drop it (an overlay that removes it, `null`, stops the
+start with FOCA's error naming the unknown rule). To keep the usage from
+everyone, set `authenticated-get-usage: null`. Custom lists of
+`security.access_control.policies` must replace the rule, or callers get
+`403`. During a rolling upgrade, instances of earlier versions still give
+admins the totals per user, until the last of them is replaced.
+
+**Provenance for owners only (breaking change, rule removed):** `GET
+/tasks/{id}/provenance` is now allowed for the owner of the task only:
+admins get `403 Forbidden`, like everyone else who doesn't own the task,
+also for unknown tasks (before, admins got the provenance of any task, and
+`404 Not Found` for unknown ones). The rule `admins-get-provenance` is
+removed from the base config: the provenance tells which plugins and TES
+instances processed a task and when, i.e., details of someone else's
+task, which admins must not see (see [Task
+ownership](access-control.md#task-ownership)). The stored rule is removed
+on startup, with the other configured rules. Admins keep usage and usage
+reports. Scripts or dashboards that read the provenance with an admin's
+token must use the owner's token instead (e.g., a service that created the
+tasks on its own client). Overlays that remove the rule
+(`admins-get-provenance: null`, as these docs suggested before) stop the
+start, with FOCA's error naming the unknown rule: drop that entry. An
+overlay that still sets the rule adds it again, as a rule of your own; drop
+it. Custom lists of `security.access_control.policies` (which replace the
+rules of the base config) must drop it too, or admins keep the access.
+During a rolling upgrade, instances of earlier versions that start store
+the rule again, until the last of them is replaced.
+
 **Stale polls fenced (behaviour change, new field):** each run of a poll
 claims the tracking of its task with a token of its own, stored in
 `tracking.claim`, and only the run that claimed it last stores unfinished
@@ -192,7 +240,8 @@ users](access-control.md#acting-for-users)) now hold that user
 or clear it on request as described in [Usage
 records](operations.md#usage-records). Admins can split the totals of
 `GET /usage` by those users (`group_by=acting_for`) or limit them to one
-(`acting_for=<sub>`, see [Usage](api.md#usage)); the default response is
+(`acting_for=<sub>`, see [Usage](api.md#usage); no longer since the
+[unreleased changes](#unreleased-changes)); the default response is
 unchanged, and execution reports still hold no personal data. Records
 written by earlier versions (also by Celery workers not yet updated during
 a rolling update) have no `acting_for` and count as run for no one. To
@@ -424,7 +473,9 @@ you set it (see [Accounting of resource
 usage](configuration.md#accounting-of-resource-usage)). Tasks that finished
 before are not recorded. The endpoint needs the new rule `admins-get-usage`
 of the base config: overlays whose policies are a list (which replaces all
-rules) must add it, or admins get `403`. proTES creates the collection
+rules) must add it, or admins get `403`. Since the [unreleased
+changes](#unreleased-changes), the rule is named `authenticated-get-usage`
+instead, and overlays that still name `admins-get-usage` stop the start. proTES creates the collection
 `usage` with two indexes (`finished_at`; `user_id`, `finished_at`) on its
 first start, also while accounting is off; the records are kept until you
 delete them (see [Usage records](operations.md#usage-records)).
@@ -868,10 +919,12 @@ Check each item; the sections below have the details.
    (see [TES instance list](#tes-instance-list)).
 5. **Access control rules:** custom lists of
    `security.access_control.policies` must add the new rules
-   `users-list-plugins`, `users-get-plugins`, `owners-get-provenance` and
-   `admins-get-provenance`, or users get `403` (see [Task
-   provenance](#task-provenance)); overlays that change rules by name keep
-   them.
+   `users-list-plugins`, `users-get-plugins` and `owners-get-provenance`,
+   or users get `403` (see [Task provenance](#task-provenance)); overlays
+   that change rules by name keep them. The rule `admins-get-provenance`
+   of 0.4.0 is removed again in later versions: leave it out, or admins
+   can read the provenance of any task (see [Unreleased
+   changes](#unreleased-changes)).
 6. **Database:** proTES uses new collections in the database of the tasks:
    `plugin_builds`, `pipelines` and `failed_runs` (see [Task
    provenance](#task-provenance)) and `plugin_store` (see [Plugin
@@ -1128,7 +1181,9 @@ empty.
 
 Owners and admins get the provenance with `GET /tasks/{id}/provenance`
 (rules `owners-get-provenance` and `admins-get-provenance` of the base
-config; custom lists of `security.access_control.policies` must add them).
+config; custom lists of `security.access_control.policies` must add them;
+admins no longer get it since the [unreleased
+changes](#unreleased-changes)).
 New tasks have the gateway tags of FOCA (`gateway.pipeline_source`,
 `gateway.backend`, ...; see [Gateway tags](api.md#gateway-tags)), served
 with the task: clients that submit a fetched task again must drop the tags
@@ -1260,7 +1315,8 @@ API specifications (`api.specs`) and access control rules
 (`security.access_control.policies`) of the base config are named entries
 (the spec `tes`; rules `users-create-list-tasks` (split in 0.8.0, see
 [To version 0.8.0](#to-version-080)),
-`owners-get-cancel-tasks`, `owners-get-provenance`, `admins-get-provenance`,
+`owners-get-cancel-tasks`, `owners-get-provenance`, `admins-get-provenance`
+(removed, see [Unreleased changes](#unreleased-changes)),
 `users-list-plugins`, `users-get-plugins`, `admins-list-add-permissions`
 and `admins-manage-permissions`; the last two removed in 0.8.0, see
 [To version 0.8.0](#to-version-080)), which overlays change by name (see
