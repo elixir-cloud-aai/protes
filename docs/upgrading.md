@@ -2,7 +2,8 @@
 
 The [release notes](changelog.md) list the breaking changes of each release.
 This page describes how existing setups and data are affected, and what to
-change: first for upgrades from 0.7.0 ([To version
+change: first for upgrades from 0.8.0 ([To version
+0.9.0](#to-version-090)), then from 0.7.0 ([To version
 0.8.0](#to-version-080)), then from 0.6.0 ([To version
 0.7.0](#to-version-070)), then from 0.5.0 ([To version
 0.6.0](#to-version-060)), then from 0.4.0 ([To version
@@ -10,10 +11,8 @@ change: first for upgrades from 0.7.0 ([To version
 0.4.0](#to-version-040)), then for deployments from before 0.3.0, i.e.,
 images tagged by date, on FOCA 0.12 ([From versions before
 0.3.0](#from-versions-before-030)), which apply the steps of both parts.
-Changes on `dev` since the latest release come first ([Unreleased
-changes](#unreleased-changes)).
 
-## Unreleased changes
+## To version 0.9.0
 
 **Usage: own totals for everyone, anonymous totals for admins (breaking
 change, rule renamed, new setting):** `GET /usage` no longer gives admins
@@ -89,6 +88,13 @@ down, so tasks that finished meanwhile were stored without the logs of the
 view `FULL`. No changes to configs are needed. Polls that workers of
 earlier versions started don't record it, so during a rolling upgrade such
 a poll, if delivered again, gets the view `FULL` once more.
+
+**Tested TES implementations:** CI tested this release against Funnel
+0.12.3 (TES 1.1, by the label `tes.version` and from its service info),
+TESP-API 0.2.0 with Pulsar 0.14.16 (TES 1.0) and tesk-api 1.1.0 with the
+taskmaster and filer v0.10.6 (TES 1.0), as in [Notes on TES
+implementations](configuration.md#notes-on-tes-implementations). Not tested
+in CI: tesk-api 2.x (TES 1.1) and Poiesis.
 
 ## To version 0.8.0
 
@@ -240,11 +246,11 @@ users](access-control.md#acting-for-users)) now hold that user
 or clear it on request as described in [Usage
 records](operations.md#usage-records). Admins can split the totals of
 `GET /usage` by those users (`group_by=acting_for`) or limit them to one
-(`acting_for=<sub>`, see [Usage](api.md#usage); no longer since the
-[unreleased changes](#unreleased-changes)); the default response is
-unchanged, and execution reports still hold no personal data. Records
-written by earlier versions (also by Celery workers not yet updated during
-a rolling update) have no `acting_for` and count as run for no one. To
+(`acting_for=<sub>`, see [Usage](api.md#usage); no longer since
+[0.9.0](#to-version-090)); the default response is unchanged, and
+execution reports still hold no personal data. Records written by
+earlier versions (also by Celery workers not yet updated during a rolling
+update) have no `acting_for` and count as run for no one. To
 fill it in from the tasks that still exist (their documents hold
 `acting_for`, see above; tasks deleted by the retention can't be filled
 in), run this once all workers are updated:
@@ -473,9 +479,9 @@ you set it (see [Accounting of resource
 usage](configuration.md#accounting-of-resource-usage)). Tasks that finished
 before are not recorded. The endpoint needs the new rule `admins-get-usage`
 of the base config: overlays whose policies are a list (which replaces all
-rules) must add it, or admins get `403`. Since the [unreleased
-changes](#unreleased-changes), the rule is named `authenticated-get-usage`
-instead, and overlays that still name `admins-get-usage` stop the start. proTES creates the collection
+rules) must add it, or admins get `403`. Since [0.9.0](#to-version-090), the
+rule is named `authenticated-get-usage` instead, and overlays that still
+name `admins-get-usage` stop the start. proTES creates the collection
 `usage` with two indexes (`finished_at`; `user_id`, `finished_at`) on its
 first start, also while accounting is off; the records are kept until you
 delete them (see [Usage records](operations.md#usage-records)).
@@ -923,8 +929,8 @@ Check each item; the sections below have the details.
    or users get `403` (see [Task provenance](#task-provenance)); overlays
    that change rules by name keep them. The rule `admins-get-provenance`
    of 0.4.0 is removed again in later versions: leave it out, or admins
-   can read the provenance of any task (see [Unreleased
-   changes](#unreleased-changes)).
+   can read the provenance of any task (see [To version
+   0.9.0](#to-version-090)).
 6. **Database:** proTES uses new collections in the database of the tasks:
    `plugin_builds`, `pipelines` and `failed_runs` (see [Task
    provenance](#task-provenance)) and `plugin_store` (see [Plugin
@@ -1182,8 +1188,7 @@ empty.
 Owners and admins get the provenance with `GET /tasks/{id}/provenance`
 (rules `owners-get-provenance` and `admins-get-provenance` of the base
 config; custom lists of `security.access_control.policies` must add them;
-admins no longer get it since the [unreleased
-changes](#unreleased-changes)).
+admins no longer get it since [0.9.0](#to-version-090)).
 New tasks have the gateway tags of FOCA (`gateway.pipeline_source`,
 `gateway.backend`, ...; see [Gateway tags](api.md#gateway-tags)), served
 with the task: clients that submit a fetched task again must drop the tags
@@ -1316,7 +1321,7 @@ API specifications (`api.specs`) and access control rules
 (the spec `tes`; rules `users-create-list-tasks` (split in 0.8.0, see
 [To version 0.8.0](#to-version-080)),
 `owners-get-cancel-tasks`, `owners-get-provenance`, `admins-get-provenance`
-(removed, see [Unreleased changes](#unreleased-changes)),
+(removed, see [To version 0.9.0](#to-version-090)),
 `users-list-plugins`, `users-get-plugins`, `admins-list-add-permissions`
 and `admins-manage-permissions`; the last two removed in 0.8.0, see
 [To version 0.8.0](#to-version-080)), which overlays change by name (see
