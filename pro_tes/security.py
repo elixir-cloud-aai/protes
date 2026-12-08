@@ -137,7 +137,8 @@ def _grants_provenance(rule: list[str]) -> bool:
     Returns:
         Whether the rule is a `p` rule for another subject than `owner` that
         matches requests for the provenance of a task (or names a path
-        ending in `/provenance`), or a role rule that gives the role
+        ending in `/provenance`, or a wildcard below `/tasks/`), or a role
+        rule that gives the role
         `owner`. Rules that aren't
         valid are left to FOCA's validation (`False`).
     """
@@ -152,8 +153,11 @@ def _grants_provenance(rule: list[str]) -> bool:
         method = re.compile(f"^({rule[3]})$")
     except re.error:
         return False
-    # also the provenance of single tasks, or under other base paths
-    provenance = path.rstrip("/").endswith("/provenance")
+    # also the provenance of single tasks (also by wildcard below a task),
+    # or under other base paths
+    provenance = path.rstrip("/").endswith("/provenance") or (
+        "/tasks/" in path and path.endswith("*")
+    )
     return (provenance or bool(key_match2(PROVENANCE_REQUEST, path))) and any(
         method.search(name) for name in PROVENANCE_METHODS
     )
@@ -182,7 +186,8 @@ def check_provenance_rules(config: Config) -> None:
         name = names.get(tuple(rule))
         label = f"Access control rule `{name}`" if name else "An access control rule"
         logger.warning(
-            "%s (%s) gives %r the provenance of tasks of others: only owners"
+            "%s (%s) may give %r the provenance of tasks of others (role rules:"
+            " of the tasks on its path): only owners"
             " should get it (see the upgrade notes in `docs/upgrading.md`)",
             label,
             ", ".join(rule),
