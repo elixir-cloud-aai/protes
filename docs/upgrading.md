@@ -63,7 +63,7 @@ overlay `authenticated-get-usage: null` in `security.access_control.policies`
 (`GET /usage` then gives `403 Forbidden` to everyone, on all instances,
 until the second step), and, once no instance of 0.8.0 runs anymore,
 without it. Tools that upgrade deployments automatically with a rolling
-update must not apply this upgrade. From 0.9.0 on, instances of earlier
+update must not apply this upgrade. From this version on, instances of earlier
 versions that (re)start during an upgrade no longer replace the stored
 rules (see the revision of the rules, below).
 

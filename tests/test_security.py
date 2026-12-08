@@ -750,8 +750,21 @@ def test_removed_provenance_rule_refused(
         ["p", "admin", "/ga4gh/tes/v1/tasks/*", "(GET)|(HEAD)"],
         ["p", "admin", "/ga4gh/tes/v1/*", ".*"],
         ["p", "admin", "{base_path}/tasks/:id/provenance", "GET"],
+        ["p", "user:bob", "/ga4gh/tes/v1/tasks/abc/provenance", "GET"],
+        ["g", "admin", "owner"],
+        ["g2", "user:alice", "owner", "/ga4gh/tes/v1/tasks"],
     ],
-    ids=["admin", "everyone", "user head", "tasks wildcard", "wildcard", "base path"],
+    ids=[
+        "admin",
+        "everyone",
+        "user head",
+        "tasks wildcard",
+        "wildcard",
+        "base path",
+        "single task",
+        "owner role",
+        "owner resource role",
+    ],
 )
 def test_provenance_rule_warns(
     monkeypatch: pytest.MonkeyPatch,

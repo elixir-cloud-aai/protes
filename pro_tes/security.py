@@ -136,9 +136,15 @@ def _grants_provenance(rule: list[str]) -> bool:
 
     Returns:
         Whether the rule is a `p` rule for another subject than `owner` that
-        matches requests for the provenance of a task. Rules that aren't
+        matches requests for the provenance of a task (or names a path
+        ending in `/provenance`), or a role rule that gives the role
+        `owner`. Rules that aren't
         valid are left to FOCA's validation (`False`).
     """
+    # role rules: the role `owner` everywhere (`g`), or on a path and the
+    # paths below it (`g2`), gives the provenance with `owners-get-provenance`
+    if len(rule) >= 3 and rule[0].startswith("g") and rule[2] == "owner":
+        return True
     if len(rule) != 4 or rule[0] != "p" or rule[1] == "owner":
         return False
     path = rule[2].replace("{base_path}", TES_BASE_PATH)
@@ -146,7 +152,9 @@ def _grants_provenance(rule: list[str]) -> bool:
         method = re.compile(f"^({rule[3]})$")
     except re.error:
         return False
-    return bool(key_match2(PROVENANCE_REQUEST, path)) and any(
+    # also the provenance of single tasks, or under other base paths
+    provenance = path.rstrip("/").endswith("/provenance")
+    return (provenance or bool(key_match2(PROVENANCE_REQUEST, path))) and any(
         method.search(name) for name in PROVENANCE_METHODS
     )
 
