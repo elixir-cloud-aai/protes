@@ -56,8 +56,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 import jwt
 
 # States of held tasks (tag `fake.hold`) by the value of the tag; `RUNNING` for
-# other values
-HELD = {"true": "RUNNING", "INITIALIZING": "INITIALIZING"}
+# other values (e.g., `true`)
+HELD = {"INITIALIZING": "INITIALIZING"}
 BASE_PATH = os.environ.get("FAKE_TES_BASE_PATH", "/ga4gh/tes/v1")
 # Issuer of the fake identity provider, as proTES reaches it (`config.yaml` of
 # this directory)
@@ -347,15 +347,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(HTTPStatus.BAD_REQUEST, {"msg": f"unknown: {unknown}"})
                 return
             hold = (task.get("tags") or {}).get("fake.hold")
+            initial = "COMPLETE" if hold is None else HELD.get(hold, "RUNNING")
             with LOCK:
                 task_id = f"fake-{len(TASKS) + 1}"
                 TASKS[task_id] = {
                     **task,
                     **({} if TES_10 else {"author": None}),
                     "id": task_id,
-                    "state": HELD.get(hold, "RUNNING")
-                    if hold is not None
-                    else "COMPLETE",
+                    "state": initial,
                     "logs": [{"logs": [], "outputs": []}],
                 }
             self._send(HTTPStatus.OK, {"id": task_id})
@@ -365,11 +364,11 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 task = TASKS.get(task_id)
                 state = task["state"] if task is not None else None
-                if task is not None and state in HELD.values():
+                if task is not None and state in ("RUNNING", *HELD.values()):
                     task["state"] = "CANCELED"
             if TES_10 and state is None:
                 self._send(HTTPStatus.NOT_FOUND, {"message": "not found"})
-            elif TES_10 and state not in HELD.values():
+            elif TES_10 and state not in ("RUNNING", *HELD.values()):
                 self._send(HTTPStatus.BAD_REQUEST, {"message": "no running pods"})
             else:
                 self._send(HTTPStatus.OK, {})

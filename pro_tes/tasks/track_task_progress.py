@@ -1218,7 +1218,7 @@ def _poll_unfinished(
     cli: Any,
     kwargs: dict[str, Any],
     claim: str,
-    stored_state: Any,
+    stored_state: TesState | None,
     state: str,
 ) -> None:
     """Store the unfinished state of a poll, and schedule the next poll.

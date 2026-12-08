@@ -2102,8 +2102,12 @@ def test_stuck_task_backend_without_credentials(
     assert document is not None
     assert document["task"]["state"] == "SYSTEM_ERROR"
     (system_log,) = document["task"]["logs"][-1]["system_logs"]
-    assert "secret" not in system_log
-    assert "https://tes.example.org/" in system_log
+    assert system_log == (
+        "proTES: the TES instance https://tes.example.org/ reported the task as"
+        f" INITIALIZING for more than {polling.max_initializing_time} seconds"
+        " (`max_initializing_time`); proTES canceled the task there and no"
+        " longer tracks it"
+    )
 
 
 def test_stuck_task_cancel_fails(

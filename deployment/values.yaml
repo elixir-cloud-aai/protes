@@ -55,6 +55,11 @@ config:
       #     # answering it no longer has (`404`, `410`) are set to
       #     # `SYSTEM_ERROR` and no longer tracked (default: 3600)
       #     max_gone_time: 7200
+      #     # Example: seconds for which tasks may be `QUEUED` at their TES
+      #     # instance before they are canceled there and set to
+      #     # `SYSTEM_ERROR` (default: 3600; 0 turns the limit off; also
+      #     # `max_initializing_time`)
+      #     max_queued_time: 86400
       #   # Example: limits of the tasks per user, off by default (see
       #   # docs/configuration.md, Task limits)
       #   limits:
