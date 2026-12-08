@@ -62,7 +62,11 @@ Without downtime, upgrade in two steps instead: first to 0.9.0 with the
 overlay `authenticated-get-usage: null` in `security.access_control.policies`
 (`GET /usage` then gives `403 Forbidden` to everyone, on all instances,
 until the second step), and, once no instance of 0.8.0 runs anymore,
-without it. Tools that upgrade deployments automatically with a rolling
+without it, but with `security.access_control.policies_revision: 2` in
+your config, so that pods of the first step that restart meanwhile don't
+store their rules again (equal revisions replace the stored rules); drop
+that setting with the next release that raises the base config's
+revision. Tools that upgrade deployments automatically with a rolling
 update must not apply this upgrade. From this version on, instances of earlier
 versions that (re)start during an upgrade no longer replace the stored
 rules (see the revision of the rules, below).

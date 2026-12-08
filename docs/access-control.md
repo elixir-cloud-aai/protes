@@ -100,7 +100,10 @@ starts, with a warning (`Configured policy rules not replaced`), so that an
 instance of an earlier version that (re)starts during a rolling upgrade
 doesn't bring back its rules for all instances. Config overlays don't need
 to set it: changes of your own to the rules apply on the next start, as
-the revision stays the same. To roll back to an earlier version, stop all
+the revision stays the same; but pods with the earlier rules that restart
+during a rolling update of such a change store them again, unless your
+config raises the revision with the change (drop it with the next release
+that raises the base config's revision). To roll back to an earlier version, stop all
 instances of the later version first (as in the [upgrade
 notes](upgrading.md#to-version-090)), and set
 `security.access_control.policies_force: true` in the config of the
