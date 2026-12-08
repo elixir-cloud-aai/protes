@@ -53,8 +53,12 @@ doesn't follow redirects), to the API path of the backend's URL
 `<url>` itself if their service info is there, cf. :py:class:`ApiPaths`), so
 that backends never get a task twice; tasks are got from the same path. If
 it is unknown whether the backend processed such a request (e.g., because
-the response timed out), the request is not sent again (cf.
-:py:class:`pro_tes.exceptions.BackendOutcomeUnknown`).
+the response timed out, or it answered with a server error), the request is
+not sent again (cf. :py:class:`pro_tes.exceptions.BackendOutcomeUnknown`).
+Server errors that the entry of a backend lists as refusals
+(`refusal_statuses`, by default `503 Service Unavailable`, cf.
+:py:func:`refusal_statuses`) refuse new tasks instead, which then go to the
+next backend; they never count as refusals of cancels.
 
 The TES version of a backend (:py:func:`backend_version`) is the label
 `tes.version` of its entry; otherwise, what its service info reports (read
@@ -63,7 +67,7 @@ leniently and cached per process. Backends of unknown versions count as the
 oldest supported version.
 """
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import suppress
 from dataclasses import dataclass
 from http import HTTPStatus
@@ -100,9 +104,11 @@ from urllib3.exceptions import ConnectTimeoutError, HTTPError, NewConnectionErro
 from pro_tes.config_models import (
     API_KEY_HEADER,
     DEFAULT_API_PATH,
+    DEFAULT_REFUSAL_STATUSES,
     ClientCredentials,
     CustomConfig,
     Tes,
+    TesRegistryEntry,
     TesServiceEntry,
     split_server_url,
 )
@@ -938,12 +944,14 @@ class TesClient(tes.HTTPClient):
         Raises:
             requests.RequestException: The backend did not accept the task:
                 it was not reached (cf. :py:func:`not_sent`), or it rejected
-                the task (e.g., with a client error).
+                the task (e.g., with a client error, or with a server error
+                that its entry lists as a refusal, cf.
+                :py:func:`refusal_statuses`).
             pro_tes.exceptions.BackendAuthError: No credentials are
                 available.
             pro_tes.exceptions.BackendOutcomeUnknown: The backend may have
                 accepted the task, but did not confirm it with its
-                identifier.
+                identifier (e.g., it answered with another server error).
         """
         path = outbound.path
         if path.startswith(f"{DEFAULT_API_PATH}/"):
@@ -973,6 +981,7 @@ class TesClient(tes.HTTPClient):
             # gets none)
             auth="none" if outbound.auth == "none" else None,
             connect_timeout=connect_timeout,
+            refusals=refusal_statuses(self.entry),
         )
         try:
             body = response.json()
@@ -1093,6 +1102,7 @@ class TesClient(tes.HTTPClient):
         headers: dict[str, str] | None = None,
         auth: str | None = None,
         connect_timeout: float | None = None,
+        refusals: Collection[int] = (),
     ) -> requests.Response:
         """Send a request once, e.g., a `POST` request to create a task.
 
@@ -1109,6 +1119,9 @@ class TesClient(tes.HTTPClient):
                 backend.
             connect_timeout: Timeout of connecting, in seconds, if shorter
                 than `CONNECT_TIMEOUT`.
+            refusals: Server error statuses (5xx) that count as refusals,
+                i.e., answers without processing the request (e.g., `503`
+                to requests to create tasks); none by default.
 
         Returns:
             The response, with a success status (2xx).
@@ -1117,13 +1130,14 @@ class TesClient(tes.HTTPClient):
             requests.RequestException: The request was certainly not
                 processed: it was not received (cf. :py:func:`not_sent`), or
                 it was answered with a status other than 2xx and 5xx (e.g.,
-                a client error, or a redirect, which is not followed).
+                a client error, or a redirect, which is not followed), or
+                with one of `refusals`.
             pro_tes.exceptions.BackendAuthError: No credentials are
                 available.
             pro_tes.exceptions.BackendOutcomeUnknown: The request may have
                 been processed: it failed after it may have been received
                 (e.g., the response timed out), or it was answered with a
-                server error (5xx).
+                server error (5xx) other than `refusals`.
         """
         deadline = (
             None if connect_timeout is None else time.monotonic() + connect_timeout
@@ -1159,9 +1173,9 @@ class TesClient(tes.HTTPClient):
             ) from exc
         if 200 <= response.status_code < 300:
             return response
-        if response.status_code >= 500:
-            # e.g., gateways answer 502, 503 or 504 also when the backend
-            # behind them got the request
+        if response.status_code >= 500 and response.status_code not in refusals:
+            # e.g., gateways answer 502 or 504 also when the backend behind
+            # them got the request
             raise BackendOutcomeUnknown(
                 f"Outcome of {method} {url} unknown: status {response.status_code}",
                 reason=f"http_{response.status_code}",
@@ -2060,6 +2074,24 @@ _REASONS: tuple[tuple[type[Exception], str], ...] = (
     (requests.ConnectTimeout, "connect_timeout"),
     (BackendRequestNotSent, "connect_error"),
 )
+
+
+def refusal_statuses(entry: ServiceEntry | RegistryEntry) -> frozenset[int]:
+    """Get the server error statuses with which a backend refuses new tasks.
+
+    Args:
+        entry: Entry of `custom.tes.backends` that the backend comes from
+            (the registry entry, for discovered backends).
+
+    Returns:
+        The entry's `refusal_statuses`; `DEFAULT_REFUSAL_STATUSES` for
+        entries of FOCA's models, which proTES parses into its own (cf.
+        :py:meth:`pro_tes.config_models.Tes.parse_tes_instances`), e.g., if
+        set in code.
+    """
+    if isinstance(entry, (TesServiceEntry, TesRegistryEntry)):
+        return frozenset(entry.refusal_statuses)
+    return frozenset(DEFAULT_REFUSAL_STATUSES)
 
 
 def forward_reason(exc: Exception) -> str:

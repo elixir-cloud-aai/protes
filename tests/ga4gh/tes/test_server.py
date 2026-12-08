@@ -289,6 +289,39 @@ def test_create_task_backend_auth_error(
     assert [config.url for config in backend.clients] == BACKENDS
 
 
+def test_create_task_backend_unavailable(
+    client: FlaskClient,
+    backend: type[FakeBackend],
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Tasks go to the next backend if a backend answers `503` (#575).
+
+    As backends' clients refuse tasks with `503` (cf.
+    :py:meth:`pro_tes.ga4gh.tes.backends.TesClient.forward`); the attempt
+    is recorded as not accepted, with the reason `http_503`.
+    """
+
+    def create_task(self: FakeBackend, task: tes.Task) -> str:
+        """Refuse at the first backend, as an unavailable one does."""
+        if self.url == BACKENDS[0]:
+            response = requests.Response()
+            response.status_code = 503
+            raise requests.HTTPError("status 503", response=response)
+        return "remote-1"
+
+    monkeypatch.setattr(backend, "create_task", create_task)
+    response = client.post(f"{BASE_PATH}/tasks", json=TASK)
+    assert response.status_code == 200
+    document = stored(mongo_client, response.get_json()["id"])
+    assert document["tes_endpoint"]["host"] == BACKENDS[1]
+    attempts = document["provenance"]["attempts"]
+    assert [
+        (attempt["backend"], attempt["outcome"], attempt["reason"])
+        for attempt in attempts
+    ] == [(BACKENDS[0], "not_accepted", "http_503"), (BACKENDS[1], "accepted", None)]
+
+
 def test_create_task_outcome_unknown(
     client: FlaskClient,
     backend: type[FakeBackend],

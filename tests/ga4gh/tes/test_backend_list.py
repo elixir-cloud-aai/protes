@@ -899,6 +899,46 @@ def test_api_path_discovered_at_url(
 
 
 @pytest.mark.parametrize(
+    "statuses, refused",
+    [(None, True), ([], False), ([502], False)],
+    ids=["default", "none", "other"],
+)
+def test_forward_discovered_refusal_statuses(
+    discovering: FakeRegistry,
+    fake_tes: FakeTes,
+    statuses: list[int] | None,
+    refused: bool,
+) -> None:
+    """Discovered backends refuse as their registry entry says (#575)."""
+    settings: dict[str, Any] = (
+        {} if statuses is None else {"refusal_statuses": statuses}
+    )
+    get_custom_config(CustomConfig).tes.backends = Tes.model_validate(
+        {
+            "backends": [
+                {
+                    "type": "ga4gh-service-registry",
+                    "url": REGISTRY,
+                    "auth": "none",
+                    **settings,
+                }
+            ]
+        }
+    ).backends
+    url = "https://tes1.example.org/v1"
+    discovering.add("a", url)
+    fake_tes.answers[f"{url}/service-info"] = json_response(SERVICE_INFO)
+    fake_tes.answers[f"{url}/tasks"] = http.HttpResponse(status=503)
+    client = backends.create_client(host=url)
+    request = OutboundRequest(
+        backend=client.backend, method="POST", path="/ga4gh/tes/v1/tasks"
+    )
+    expected = requests.HTTPError if refused else BackendOutcomeUnknown
+    with pytest.raises(expected, match="status 503"):
+        client.forward(request, tes.Task(executors=[]))
+
+
+@pytest.mark.parametrize(
     "answer",
     [
         http.HttpResponse(status=404),

@@ -88,9 +88,12 @@ For `POST /tasks`, proTES:
    of proTES for it (see [Credentials of TES
    instances](access-control.md#credentials-of-tes-instances)), in a single
    request; the next TES instance is tried only if a TES instance
-   certainly did not accept the task (see [TES
+   certainly did not accept the task, e.g., it answered with a client
+   error (4xx), or with `503 Service Unavailable` (the statuses of
+   `refusal_statuses` of its entry; see [TES
    instances](configuration.md#tes-instances)). If a TES instance may have
-   accepted it without confirming it (e.g., the response timed out), the
+   accepted it without confirming it (e.g., the response timed out, or it
+   answered with another server error, such as `500`, `502` or `504`), the
    task is not sent to other TES instances, its state is set to
    `SYSTEM_ERROR`, and the request fails with `502 Bad Gateway`: the task
    may run at that TES instance, but proTES can neither track nor cancel

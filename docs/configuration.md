@@ -158,17 +158,29 @@ to create or cancel a task again, so that no TES instance gets a task twice; the
 follow redirects. It tries the next TES instance only if a TES instance
 certainly did not accept the task: it was not reached (connection refused,
 host not resolved, connection timed out, certificate not accepted), there
-were no credentials for it, or it answered with a status other than 2xx and
+were no credentials for it, it answered with a status other than 2xx and
 5xx (e.g., `400` or `401`, or a redirect, e.g., of an authentication
 gateway or from `http` to `https`: configure the URL that the redirect
-leads to). If
+leads to), or with a server error that its entry lists as a refusal
+(`refusal_statuses`, by default `[503]`: `503 Service Unavailable`, which
+reverse proxies without a ready TES instance, maintenance pages and TES
+instances that shed load answer; the attempt is recorded with the reason
+`http_503`). If
 it may have accepted the task, because the response timed out, the
-connection was lost after the request was sent, or it answered with a
-server error (5xx; gateways answer `502`, `503` or `504` also when the TES
-instance behind them got the request), the task is not sent to other TES
-instances, as it may run already: it fails with `SYSTEM_ERROR` (see
-[Tasks](api.md#tasks)). For configured TES instances, other failures of TLS
-handshakes (e.g., an `https` URL of a plain HTTP port) and of proxies count
+connection was lost after the request was sent, or it answered with
+another server error (e.g., `500`, `502` or `504`; gateways answer them
+also when the TES instance behind them got the request), the task is not
+sent to other TES instances, as it may run already: it fails with
+`SYSTEM_ERROR` (see [Tasks](api.md#tasks)). `refusal_statuses` takes
+server errors (`500` to `599`) only, for TES instances and registries (for
+the TES instances they list); set it to `[]` for a TES instance behind a
+gateway that answers `503` also after it forwarded a request, as such a
+task would otherwise also be sent to the next TES instance, and could run
+twice: e.g., Envoy-based proxies (Istio and other service meshes, Contour,
+Envoy Gateway) answer `503` when the TES instance resets the connection
+after it got the request (e.g., a restarting pod). Requests to cancel
+tasks never count a server error as a refusal. For configured TES
+instances, other failures of TLS handshakes (e.g., an `https` URL of a plain HTTP port) and of proxies count
 as unknown outcomes too, so they stop the failover: check their URLs. For
 discovered ones, failed handshakes mean that nothing was sent, so that the
 next TES instance is tried. Set the

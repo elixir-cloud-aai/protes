@@ -70,7 +70,8 @@ in order, with the keys of the app's `custom.tes.backends` in camelCase
 (e.g., `apiPath`, `urlSchemes`, `refreshInterval`, `maxStale`,
 `allowPrivateAddresses`, `registryAllowPrivateAddresses`,
 `basic.usernameEnv`, `basic.passwordEnv`, `apiKey` with `keyEnv` and
-`header`, and `identityTags`; the keys of `labels` are kept), which the
+`header`, `identityTags` and `refusalStatuses`; the keys of `labels` are
+kept), which the
 chart renders into the config (see [TES
 instances](https://protes.readthedocs.io/en/latest/configuration/#tes-instances)):
 TES instances (`type: ga4gh-tes`) and service registries whose verified TES
@@ -85,6 +86,12 @@ Entries with `identityTags: true` (TES instances, or registries for the TES
 instances they list) get the identity of the submitter of each task as tags
 (`submitter.*`; personal data, off by default; see [User identity at TES
 instances](https://protes.readthedocs.io/en/latest/access-control/#user-identity-at-tes-instances)).
+TES instances that answer a new task with a server error of
+`refusalStatuses` (`[503]` by default) refused it, so that it goes to the
+next entry; set `refusalStatuses: []` for a TES instance behind a gateway
+that answers `503` also after forwarding a request, as tasks could
+otherwise run twice (see [TES
+instances](https://protes.readthedocs.io/en/latest/configuration/#tes-instances)).
 The service infos of TES instances, read for their TES versions (and the API
 paths of discovered ones), are read
 without credentials unless `config.custom.tes.probe_with_token` is `true`,
