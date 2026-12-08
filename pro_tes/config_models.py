@@ -376,6 +376,24 @@ DEFAULT_API_PATH = "/ga4gh/tes/v1"
 """Path of the TES API, relative to the URL of a backend, as the TES
 specification has it; that of the API of proTES too."""
 
+RefusalStatus = Annotated[int, Field(ge=500, le=599)]
+"""Server error status (5xx) that counts as a refusal of a new task."""
+
+DEFAULT_REFUSAL_STATUSES: tuple[int, ...] = (503,)
+"""Statuses with which backends refuse new tasks by default: `503 Service
+Unavailable` (RFC 9110, section 15.6.4), which reverse proxies without a
+ready backend, maintenance pages and backends that shed load answer."""
+
+
+def _default_refusal_statuses() -> list[int]:
+    """Get the refusal statuses of entries by default.
+
+    Returns:
+        A new list of `DEFAULT_REFUSAL_STATUSES`.
+    """
+    return list(DEFAULT_REFUSAL_STATUSES)
+
+
 # Absolute URIs without query and fragment (RFC 3986, sections 3 and 4.3):
 # a scheme, then unreserved, reserved (but `?`, `#`) and percent-encoded
 # characters only
@@ -498,6 +516,12 @@ class TesServiceEntry(ServiceEntry):
         identity_tags: Whether tasks relayed to the TES instance carry the
             identity of their submitter (tags `submitter.*`, cf.
             :py:mod:`pro_tes.identity`); off by default.
+        refusal_statuses: Server error statuses (5xx) with which the TES
+            instance refuses new tasks, so that they go to the next backend
+            (`503` by default); other server errors leave the outcome
+            unknown (cf. :py:meth:`pro_tes.ga4gh.tes.backends.TesClient.forward`).
+            Empty for gateways that answer `503` also after they forwarded
+            a request, which would otherwise run tasks twice.
         **data: Other fields of
             :py:class:`foca.plugins.backends.ServiceEntry`.
 
@@ -511,6 +535,8 @@ class TesServiceEntry(ServiceEntry):
         api_key: API key of proTES for the TES instance, if any.
         identity_tags: Whether tasks relayed to the TES instance carry the
             identity of their submitter.
+        refusal_statuses: Server error statuses with which the TES instance
+            refuses new tasks.
     """
 
     api_path: str = DEFAULT_API_PATH
@@ -520,6 +546,9 @@ class TesServiceEntry(ServiceEntry):
     auth: TesAuth = "client_credentials"  # type: ignore[assignment]
     api_key: ApiKey | None = None
     identity_tags: bool = False
+    refusal_statuses: list[RefusalStatus] = Field(
+        default_factory=_default_refusal_statuses
+    )
 
     @model_validator(mode="after")
     def check_api_key(self) -> Self:
@@ -568,14 +597,22 @@ class TesRegistryEntry(RegistryEntry):
         identity_tags: Whether tasks relayed to the TES instances discovered
             in the registry carry the identity of their submitter (tags
             `submitter.*`, cf. :py:mod:`pro_tes.identity`); off by default.
+        refusal_statuses: Server error statuses (5xx) with which the TES
+            instances discovered in the registry refuse new tasks (`503` by
+            default; cf. :py:class:`TesServiceEntry`).
         **data: Fields of :py:class:`foca.plugins.backends.RegistryEntry`.
 
     Attributes:
         identity_tags: Whether tasks relayed to the TES instances discovered
             in the registry carry the identity of their submitter.
+        refusal_statuses: Server error statuses with which the TES instances
+            discovered in the registry refuse new tasks.
     """
 
     identity_tags: bool = False
+    refusal_statuses: list[RefusalStatus] = Field(
+        default_factory=_default_refusal_statuses
+    )
 
 
 _ENTRY_MODELS: dict[str, type[BaseModel]] = {
@@ -594,7 +631,8 @@ class Tes(ConfigModel):
             verified TES services are used (`type: ga4gh-service-registry`;
             cf. :py:mod:`foca.plugins.backends`; TES instances also with
             `api_path`, cf. :py:class:`TesServiceEntry`, and both with
-            `identity_tags`, cf. :py:class:`TesRegistryEntry`).
+            `identity_tags` and `refusal_statuses`, cf.
+            :py:class:`TesRegistryEntry`).
         url_schemes: URL schemes allowed for the identity provider of
             `client_credentials` (those of backends and registries are set
             per entry, `url_schemes`).

@@ -638,6 +638,15 @@
                   "identityTags": {
                     "type": "boolean",
                     "description": "Whether tasks relayed to the backend carry the identity of their submitter, as tags submitter.* (personal data; see docs/access-control.md); false by default"
+                  },
+                  "refusalStatuses": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 500,
+                      "maximum": 599
+                    },
+                    "description": "Server error statuses (5xx) with which the backend refuses new tasks, which then go to the next backend (refusal_statuses); [503] by default; [] for gateways that answer 503 also after forwarding a request (see docs/configuration.md, TES instances)"
                   }
                 }
               },
@@ -723,6 +732,15 @@
                   "identityTags": {
                     "type": "boolean",
                     "description": "Whether tasks relayed to the backends discovered in the registry carry the identity of their submitter, as tags submitter.* (personal data; see docs/access-control.md); false by default"
+                  },
+                  "refusalStatuses": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 500,
+                      "maximum": 599
+                    },
+                    "description": "Server error statuses (5xx) with which the backends discovered in the registry refuse new tasks, which then go to the next backend (refusal_statuses); [503] by default (see docs/configuration.md, TES instances)"
                   }
                 }
               }

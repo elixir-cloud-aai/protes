@@ -355,10 +355,12 @@ tag. What clients can rely on:
   their URL as identifier, so clients can pin them by URL only.
 - A pinned task never goes to another TES instance. If the pinned one is
   unknown, or certainly didn't accept the task (e.g., it refused the
-  connection, or answered with a `4xx` status), `POST /tasks` fails with
+  connection, or answered with a `4xx` status or `503`, cf.
+  `refusal_statuses` in [TES instances](configuration.md#tes-instances)),
+  `POST /tasks` fails with
   `503 Service Unavailable`, and no task is kept, so clients can submit it
   again. If it may have accepted the task without confirming it (e.g., the
-  response timed out, or a `5xx` status), the request fails with
+  response timed out, or another `5xx` status), the request fails with
   `502 Bad Gateway` and the task is kept as `SYSTEM_ERROR`, as for any task
   (see [Tasks](api.md#tasks)): don't submit it again blindly. If the pinned
   TES instance can't run the task unchanged (e.g., a TES 1.0 instance and a

@@ -34,6 +34,7 @@ from pro_tes.config_models import (
     ClientCredentials,
     CustomConfig,
     Tes,
+    TesRegistryEntry,
     TesServiceEntry,
 )
 from pro_tes.exceptions import (
@@ -1884,16 +1885,109 @@ def test_get_task_camel_case(
     assert task.logs is None
 
 
-@pytest.mark.parametrize("status", [500, 502, 503, 504])
+@pytest.mark.parametrize("status", [500, 502, 504, 599])
 def test_post_server_error(post: Callable[..., FakePost], status: int) -> None:
     """Server errors leave the outcome unknown; requests aren't sent again."""
     fake = post(FakeResponse({"id": "remote-1"}, status_code=status))
     client = backends.create_client(host=NONE_URL)
-    with pytest.raises(BackendOutcomeUnknown, match=f"status {status}"):
+    with pytest.raises(BackendOutcomeUnknown, match=f"status {status}") as info:
         create_task(client)
+    assert info.value.reason == f"http_{status}"
     with pytest.raises(BackendOutcomeUnknown):
         client.cancel_task("remote-1")
     assert len(fake.sent) == 2
+
+
+def test_create_task_unavailable(post: Callable[..., FakePost]) -> None:
+    """`503` to a new task is a refusal by default (#575); sent once.
+
+    So that the next backend is tried; the reason is `http_503`.
+    """
+    fake = post(FakeResponse({"id": "remote-1"}, status_code=503))
+    with pytest.raises(requests.HTTPError, match="status 503") as info:
+        create_task(backends.create_client(host=NONE_URL))
+    assert backends.forward_reason(info.value) == "http_503"
+    assert len(fake.sent) == 1
+
+
+def test_cancel_task_unavailable(post: Callable[..., FakePost]) -> None:
+    """`503` to a cancel leaves its outcome unknown, as before (#575)."""
+    post(FakeResponse({}, status_code=503))
+    with pytest.raises(BackendOutcomeUnknown, match="status 503"):
+        backends.create_client(host=NONE_URL).cancel_task("remote-1")
+
+
+def use_refusal_statuses(statuses: list[int] | None) -> None:
+    """Configure the backend `NONE_URL` with refusal statuses, if given.
+
+    Args:
+        statuses: `refusal_statuses` of its entry; `None` to leave it out.
+    """
+    entry: dict[str, Any] = {"type": "ga4gh-tes", "url": NONE_URL, "auth": "none"}
+    if statuses is not None:
+        entry["refusal_statuses"] = statuses
+    get_custom_config(CustomConfig).tes.backends = Tes.model_validate(
+        {"backends": [entry]}
+    ).backends
+
+
+@pytest.mark.parametrize(
+    "statuses, status, refused",
+    [
+        (None, 503, True),
+        (None, 502, False),
+        ([], 503, False),
+        ([502, 503], 502, True),
+        ([502, 503], 503, True),
+        ([502], 503, False),
+        ([500, 504], 504, True),
+    ],
+)
+def test_create_task_refusal_statuses(
+    post: Callable[..., FakePost],
+    statuses: list[int] | None,
+    status: int,
+    refused: bool,
+) -> None:
+    """The refusal statuses of a backend's entry are refusals of new tasks."""
+    use_refusal_statuses(statuses)
+    fake = post(FakeResponse({"id": "remote-1"}, status_code=status))
+    client = backends.create_client(host=NONE_URL)
+    expected = requests.HTTPError if refused else BackendOutcomeUnknown
+    with pytest.raises(expected, match=f"status {status}"):
+        create_task(client)
+    # never for cancels
+    with pytest.raises(BackendOutcomeUnknown):
+        client.cancel_task("remote-1")
+    assert len(fake.sent) == 2
+
+
+def test_refusal_statuses_entries() -> None:
+    """Entries of proTES have their setting (default `503`); FOCA's the default."""
+    entry = ServiceEntry(type="ga4gh-tes", url="https://tes.example.org")
+    assert backends.refusal_statuses(entry) == frozenset({503})
+    service = TesServiceEntry(
+        type="ga4gh-tes", url="https://tes.example.org", refusal_statuses=[]
+    )
+    assert backends.refusal_statuses(service) == frozenset()
+    registry = TesRegistryEntry(
+        type="ga4gh-service-registry",
+        url="https://registry.example.org",
+        refusal_statuses=[502, 503, 503],
+    )
+    assert backends.refusal_statuses(registry) == frozenset({502, 503})
+    assert TesServiceEntry(
+        type="ga4gh-tes", url="https://tes.example.org"
+    ).refusal_statuses == [503]
+
+
+@pytest.mark.parametrize("status", [200, 404, 499, 600, True])
+@pytest.mark.parametrize("model", [TesServiceEntry, TesRegistryEntry])
+def test_refusal_statuses_invalid(model: type[Any], status: Any) -> None:
+    """Only server errors (5xx) can be refusals; others are refusals anyway."""
+    entry_type = "ga4gh-tes" if model is TesServiceEntry else "ga4gh-service-registry"
+    with pytest.raises(pydantic.ValidationError, match="refusal_statuses"):
+        model(type=entry_type, url="https://tes.example.org", refusal_statuses=[status])
 
 
 def create(client: backends.TesClient) -> None:
