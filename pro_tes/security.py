@@ -2,8 +2,10 @@
 
 import logging
 import os
+import re
 from typing import NamedTuple
 
+from casbin.util import key_match2
 from foca import get_config, get_custom_config
 from foca.models.config import Config
 from foca.plugins.backends import BackendList, RegistryEntry, ServiceEntry
@@ -81,6 +83,116 @@ def check_renamed_rules(config: Config) -> None:
                 "change them: rename it in your config (see the upgrade "
                 "notes in `docs/upgrading.md`)"
             )
+
+
+REMOVED_RULES: dict[str, str] = {
+    "admins-get-provenance": (
+        "only the owner of a task may get its provenance, admins neither"
+    ),
+}
+# Base path of the TES API, which rules may name as `{base_path}` (FOCA
+# replaces it on startup)
+TES_BASE_PATH = "/ga4gh/tes/v1"
+# A request for the provenance of a task, as the rules match it
+PROVENANCE_REQUEST = f"{TES_BASE_PATH}/tasks/TASK/provenance"
+PROVENANCE_METHODS = ("GET", "HEAD")
+
+
+def check_removed_rules(config: Config) -> None:
+    """Refuse rules under the names of rules that were removed.
+
+    A config overlay that still sets a removed rule would add it again, as a
+    rule of the operator's: e.g., `admins-get-provenance` (removed in 0.9.0)
+    would give admins the provenance of all tasks again. Rules under other
+    names are left to the operator (cf. :py:func:`check_provenance_rules`).
+    Must be called before the app is created, which stores the rules in the
+    database for all instances.
+
+    Args:
+        config: The app's config.
+
+    Raises:
+        RuntimeError: A rule has the name of a removed rule.
+    """
+    policies = config.security.access_control.named_policies or {}
+    for name, reason in REMOVED_RULES.items():
+        if name in policies:
+            raise RuntimeError(
+                f"Access control rule `{name}` was removed, as {reason}: drop "
+                "it from your config (see the upgrade notes in "
+                "`docs/upgrading.md`)"
+            )
+
+
+def _grants_provenance(rule: list[str]) -> bool:
+    """Check whether a rule lets others than owners get the provenance.
+
+    As the matcher of proTES' model (`access_control/model.conf`) does: the
+    path pattern (`keyMatch2`) matches the provenance of a task, and the
+    method pattern `GET` or `HEAD`.
+
+    Args:
+        rule: Policy rule (`p, sub, obj, act`).
+
+    Returns:
+        Whether the rule is a `p` rule for another subject than `owner` that
+        matches requests for the provenance of a task (or names a path
+        ending in `/provenance`, or a wildcard below `/tasks/`), or a role
+        rule that gives the role
+        `owner`. Rules that aren't
+        valid are left to FOCA's validation (`False`).
+    """
+    # role rules: the role `owner` everywhere (`g`), or on a path and the
+    # paths below it (`g2`), gives the provenance with `owners-get-provenance`
+    if len(rule) >= 3 and rule[0].startswith("g") and rule[2] == "owner":
+        return True
+    if len(rule) != 4 or rule[0] != "p" or rule[1] == "owner":
+        return False
+    path = rule[2].replace("{base_path}", TES_BASE_PATH)
+    try:
+        method = re.compile(f"^({rule[3]})$")
+    except re.error:
+        return False
+    # also the provenance of single tasks (also by wildcard below a task),
+    # or under other base paths
+    provenance = path.rstrip("/").endswith("/provenance") or (
+        "/tasks/" in path and path.endswith("*")
+    )
+    return (provenance or bool(key_match2(PROVENANCE_REQUEST, path))) and any(
+        method.search(name) for name in PROVENANCE_METHODS
+    )
+
+
+def check_provenance_rules(config: Config) -> None:
+    """Warn about rules that let others than owners get the provenance.
+
+    Only the owner of a task may get its provenance (`GET
+    /tasks/{id}/provenance`), admins neither, as it tells which plugins and
+    TES instances processed the task and when. Operators may change the
+    rules, so rules that give others access (e.g., the base config's rules
+    of earlier versions, or a wildcard path) only log a warning, named rules
+    and rules given as a list alike.
+
+    Args:
+        config: The app's config.
+    """
+    access_control = config.security.access_control
+    policies = access_control.policies or []
+    named = access_control.named_policies or {}
+    names = {tuple(rule): name for name, rule in named.items()}
+    for rule in policies:
+        if not _grants_provenance(rule):
+            continue
+        name = names.get(tuple(rule))
+        label = f"Access control rule `{name}`" if name else "An access control rule"
+        logger.warning(
+            "%s (%s) may give %r the provenance of tasks of others (role rules:"
+            " of the tasks on its path): only owners"
+            " should get it (see the upgrade notes in `docs/upgrading.md`)",
+            label,
+            ", ".join(rule),
+            rule[1],
+        )
 
 
 def check_user_groups() -> None:
