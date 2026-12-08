@@ -14,6 +14,59 @@ images tagged by date, on FOCA 0.12 ([From versions before
 
 ## To version 0.9.0
 
+**Upgrade without a rolling update (required):** don't let instances of
+0.8.0 serve while one of 0.9.0 runs. The first instance of 0.9.0 stores its
+rules for all instances (collection `policy_rules`), among them
+`authenticated-get-usage`, which lets every authenticated caller request
+`GET /usage`; 0.9.0 gives each caller only their own totals, but instances
+of 0.8.0 enforce the new rule at once and give every authenticated caller,
+also one without any role, the totals of all users, and those of anyone
+named in `user_id` or `acting_for`, until the last of them stops (also
+while an instance of 0.9.0 fails after storing its rules and restarts).
+Stop all instances of 0.8.0, the app's and the worker's, before the first
+instance of 0.9.0 starts. With the Helm chart (`<app>` as in its README,
+Names and labels; the app is down for the time of the upgrade, and the
+workers resume tracking the tasks when they start):
+
+1. Stop the app and the worker, and wait until their pods are gone:
+
+    ```bash
+    kubectl scale deploy/<app> deploy/<app>-worker -n <namespace> --replicas=0
+    kubectl wait pod -n <namespace> --for=delete --timeout=10m \
+      -l 'app.kubernetes.io/instance=<release>,app.kubernetes.io/component in (app,worker)'
+    kubectl get pods -n <namespace>
+    ```
+
+    `kubectl wait` may say `no matching resources found` if the pods are
+    gone already. The last command must list no pod of the app or the
+    worker (only MongoDB, the broker and Flower, if enabled), also none
+    terminating.
+
+2. Upgrade the release with the chart and image of 0.9.0 (see the chart's
+   README, Upgrades); Helm sets the numbers of replicas of the values file
+   again:
+
+    ```bash
+    helm upgrade <release> \
+      https://github.com/elixir-cloud-aai/protes/releases/download/v0.9.0/protes-0.9.0.tgz \
+      -n <namespace> -f <values file> --wait
+    kubectl get deploy/<app> deploy/<app>-worker -n <namespace>
+    ```
+
+    Both Deployments must show all their replicas ready (e.g., `1/1`). If
+    one shows `0/0`, scale it to its number in the values file
+    (`protes.replicas`, `worker.replicas`; e.g., `kubectl scale
+    deploy/<app> -n <namespace> --replicas=1`).
+
+Without downtime, upgrade in two steps instead: first to 0.9.0 with the
+overlay `authenticated-get-usage: null` in `security.access_control.policies`
+(`GET /usage` then gives `403 Forbidden` to everyone, on all instances,
+until the second step), and, once no instance of 0.8.0 runs anymore,
+without it. Tools that upgrade deployments automatically with a rolling
+update must not apply this upgrade. From 0.9.0 on, instances of earlier
+versions that (re)start during an upgrade no longer replace the stored
+rules (see the revision of the rules, below).
+
 **Usage: own totals for everyone, anonymous totals for admins (breaking
 change, rule renamed, new setting):** `GET /usage` no longer gives admins
 the totals of single users. Every authenticated caller now gets the totals
@@ -38,8 +91,9 @@ rename the entry, or drop it (an overlay that removes it, `null`, stops the
 start with FOCA's error naming the unknown rule). To keep the usage from
 everyone, set `authenticated-get-usage: null`. Custom lists of
 `security.access_control.policies` must replace the rule, or callers get
-`403`. During a rolling upgrade, instances of earlier versions still give
-admins the totals per user, until the last of them is replaced.
+`403`. Instances of 0.8.0 that serve after the first instance of 0.9.0
+started give every authenticated caller the totals of all users: upgrade
+without a rolling update (see above).
 
 **Provenance for owners only (breaking change, rule removed):** `GET
 /tasks/{id}/provenance` is now allowed for the owner of the task only:
@@ -56,11 +110,25 @@ token must use the owner's token instead (e.g., a service that created the
 tasks on its own client). Overlays that remove the rule
 (`admins-get-provenance: null`, as these docs suggested before) stop the
 start, with FOCA's error naming the unknown rule: drop that entry. An
-overlay that still sets the rule adds it again, as a rule of your own; drop
-it. Custom lists of `security.access_control.policies` (which replace the
-rules of the base config) must drop it too, or admins keep the access.
-During a rolling upgrade, instances of earlier versions that start store
-the rule again, until the last of them is replaced.
+overlay that still sets the rule stops the start, too: drop it. Custom
+lists of `security.access_control.policies` (which replace the rules of the
+base config) must drop it too, or admins keep the access; proTES logs a
+warning on startup for every rule, named or in a list, that gives someone
+else than `owner` the provenance (see [Roles](access-control.md#roles)).
+Instances of 0.8.0 that start after one of 0.9.0 no longer store the rule
+again (see the revision of the rules below).
+
+**Revision of the rules (new setting):** the base config sets
+`security.access_control.policies_revision: 1`. Instances with an older
+revision, or none (all earlier versions), no longer replace the stored
+rules when they (re)start, with the warning `Configured policy rules not
+replaced`: before, an instance of 0.8.0 that restarted during a rolling
+upgrade stored its rules again for all instances (e.g., admins got the
+provenance again, and users `403` for `GET /usage`) until an instance of
+0.9.0 started again. No changes to configs are needed. To roll back to
+0.8.0, stop all instances of 0.9.0 first, and set
+`security.access_control.policies_force: true` in the config of 0.8.0;
+remove it before you upgrade again (see [Roles](access-control.md#roles)).
 
 **Stale polls fenced (behaviour change, new field):** each run of a poll
 claims the tracking of its task with a token of its own, stored in

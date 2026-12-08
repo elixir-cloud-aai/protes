@@ -82,6 +82,32 @@ The access control model of proTES (`pro_tes/access_control/model.conf`)
 differs from FOCA's reference model in that the role `admin` may not do
 everything: admins only have the rights that rules give them.
 
+Only owners may get the provenance of a task (see [Task
+ownership](#task-ownership)). proTES refuses to start if a config overlay
+names the removed rule `admins-get-provenance`, and logs a warning on
+startup for every rule, named or in a list, that gives someone else than
+`owner` the provenance (e.g., the subject `admin`, `"*"` or a role of your
+own, or a path pattern such as `/ga4gh/tes/v1/tasks/*` with `GET`): such a
+rule is yours to keep, but it lets that subject read details of the tasks
+of others.
+
+The rules of the base config have a revision
+(`security.access_control.policies_revision`, see FOCA's [access
+control](https://foca.readthedocs.io/en/latest/access-control/)), raised
+with each release that changes them. An instance with an older revision,
+or none (as before 0.9.0), doesn't replace the stored rules when it
+starts, with a warning (`Configured policy rules not replaced`), so that an
+instance of an earlier version that (re)starts during a rolling upgrade
+doesn't bring back its rules for all instances. Config overlays don't need
+to set it: changes of your own to the rules apply on the next start, as
+the revision stays the same. To roll back to an earlier version, stop all
+instances of the later version first (as in the [upgrade
+notes](upgrading.md#to-version-090)), and set
+`security.access_control.policies_force: true` in the config of the
+earlier version, so that it stores its rules again; remove the setting
+before you upgrade again, or instances of the earlier version would
+replace the rules whenever they start.
+
 ## Task ownership
 
 The user who creates a task (the `sub` claim of the access token, or the
@@ -369,8 +395,12 @@ usage](configuration.md#accounting-of-resource-usage), the usage record of
 the task also holds the named user (`acting_for`), which is personal data
 as the owner is, and kept and deleted as the records are (see [Usage
 records](operations.md#usage-records)): the named user gets the totals of
-those tasks, and the client can split its totals by named user (`GET
-/usage`, see [Usage](api.md#usage)); admins get only anonymous totals, and
+those tasks, if the named user (`<sub>`, namespaced by the client's issuer)
+is the user's identity as owners are stored, i.e., the user's token comes
+from the same issuer (or one with the same `namespace`) and
+`security.access_control.claim_identity` is `sub` (the default); and the
+client can split its totals by named user (`GET /usage`, see
+[Usage](api.md#usage)); admins get only anonymous totals, and
 execution reports leave it out. The header is read on `POST /tasks` only,
 and ignored on other requests. proTES checks nothing about the named user
 (that the user exists, may run tasks, or consented): the client is trusted
