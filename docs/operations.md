@@ -436,7 +436,8 @@ annotate. Plugins must declare secret parameters as `pydantic.SecretStr`
 data; check this when you review a plugin (see FOCA's
 [documentation](https://foca.readthedocs.io/en/latest/plugins/)), and
 don't put secrets in parameters of presets or the default pipeline
-otherwise. Owners and admins get the records, with the parameters.
+otherwise. Only the owner of the task gets the records, with the
+parameters (see [Provenance](api.md#provenance)).
 
 Shared parts are stored once, by hash (`_id`), in two more collections of
 the database of the tasks, and the records refer to them:

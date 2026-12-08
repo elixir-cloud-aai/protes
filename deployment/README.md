@@ -903,6 +903,10 @@ Upgrade with the values file (`-f`), not with `--reuse-values`, which would
 keep values that the chart no longer has. The app's and the worker's pods
 are replaced when the config changes.
 
+Some upgrades must not run as a rolling update, e.g., from 0.8.0 to 0.9.0:
+stop the app and the worker first, as described in the [upgrade
+notes](https://protes.readthedocs.io/en/latest/upgrading/#to-version-090).
+
 ### From the legacy chart
 
 The legacy chart (versions 2.x and 3.0.0, before the library chart) used

@@ -223,7 +223,14 @@ as JSON has no infinity.
 [service clients](access-control.md#service-clients)), then, per service
 client, those of the tasks that it ran for the caller (`user_id`: the
 client, `acting_for`: the caller; see [Acting for
-users](access-control.md#acting-for-users)). The list is empty if the
+users](access-control.md#acting-for-users)). Tasks run for the caller are
+found by the user the client named, as stored (`acting_for`, namespaced by
+the client's issuer), which must equal the caller's identity, as owners are
+stored: that is, if the client sends the caller's `sub` at the client's
+issuer, the caller's own token has the same issuer (or one with the same
+`namespace`), and `security.access_control.claim_identity` is `sub` (the
+default). Otherwise the caller doesn't get these totals; the client still
+gets them, split by named user. The list is empty if the
 caller has no recorded tasks. A service client splits the totals of its own
 tasks by the users it ran them for with `group_by=acting_for` (the default
 is `user_id`; other values give `400 Bad Request`): its totals are then per
@@ -281,7 +288,9 @@ The minimum is no privacy guarantee: it counts tasks, not users (one
 user's five tasks in a time range are given), and an admin can compare the
 totals of overlapping time ranges (differencing), e.g., two ranges that
 differ by one second, to get the totals of the tasks that finished in
-between.
+between. It protects only these totals: admins still get one execution
+report per finished task (see [Execution reports](#execution-reports)),
+without user identifiers.
 
 Every authenticated caller may get it (rule `authenticated-get-usage`);
 requests without a valid access token get `401 Unauthorized` (see [Access

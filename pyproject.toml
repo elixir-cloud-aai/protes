@@ -66,6 +66,11 @@ warn_unused_ignores = true
 module = ["connexion", "connexion.*"]
 ignore_missing_imports = true
 
+# pycasbin ships no type information
+[[tool.mypy.overrides]]
+module = ["casbin", "casbin.*"]
+ignore_missing_imports = true
+
 # py-tes ships no type information
 [[tool.mypy.overrides]]
 module = ["tes", "tes.*"]
@@ -124,6 +129,9 @@ dependencies = [
     # hashes; Dependabot bumps the train
     "foca-plugins[generic-routing,tes-routing]==0.4.0",
     "gunicorn>=26.2.0,<28",
+    # Used directly (`keyMatch2`, as the access control model matches paths,
+    # cf. `check_provenance_rules`); FOCA bounds the minor
+    "pycasbin>=2.8,<3",
     "py-tes>=1.1,<2",
     # Used directly (TES backends, identity provider); 2.33.0 fixes
     # CVE-2026-25645
