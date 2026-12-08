@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from foca import get_config
+from foca.models.config import Config
 from foca.plugins.backends import BackendListConfig, ServiceEntry
 import pydantic
 import pytest
@@ -13,7 +14,7 @@ import yaml
 from pro_tes.app import init_app
 from pro_tes.config_models import Tes
 from pro_tes.ga4gh.tes.backends import CLIENT_ID_ENV, CLIENT_SECRET_ENV
-from pro_tes.security import check_backends
+from pro_tes.security import check_backends, check_provenance_rules
 from tests.conftest import (
     ADMIN_GROUP,
     PERMISSIONS_API_OVERLAY,
@@ -191,12 +192,14 @@ def test_groups_logged(app_env: None, capsys: pytest.CaptureFixture[str]) -> Non
 @pytest.mark.parametrize(
     "access_control",
     [
-        # FOCA refuses `require_admin` and `api_enabled: false` (the base
-        # config's) without access control itself
+        # FOCA refuses `require_admin`, `api_enabled: false` and
+        # `policies_revision` (the base config's) without access control
+        # itself
         {
             "enabled": False,
             "enforce": False,
             "policies": None,
+            "policies_revision": None,
             "require_admin": False,
             "api_enabled": True,
         },
@@ -628,3 +631,226 @@ def test_backend_at_public_url_unchecked() -> None:
         check_backends(conf, public_url="https://protes.example.org")
     conf = Tes(backends=[{**registry, "auth": "none"}])  # type: ignore[arg-type]
     check_backends(conf, public_url="https://protes.example.org")
+
+
+# Rules of the base config, by revision (`security.access_control.
+# policies_revision`): a change of the rules needs a new revision, so that
+# instances of earlier versions that restart during a rolling upgrade don't
+# store their rules again (#577). Add the rules under the next revision,
+# and keep the earlier ones.
+POLICIES_BY_REVISION: dict[int, dict[str, list[str]]] = {
+    1: {
+        "users-create-tasks": ["p", "user", "/ga4gh/tes/v1/tasks", "(POST)"],
+        "authenticated-list-tasks": [
+            "p",
+            "*",
+            "/ga4gh/tes/v1/tasks",
+            "(GET)|(HEAD)",
+        ],
+        "owners-get-cancel-tasks": [
+            "p",
+            "owner",
+            "/ga4gh/tes/v1/tasks/:id",
+            "(GET)|(HEAD)|(POST)",
+        ],
+        "owners-get-provenance": [
+            "p",
+            "owner",
+            "/ga4gh/tes/v1/tasks/:id/provenance",
+            "(GET)|(HEAD)",
+        ],
+        "authenticated-get-usage": ["p", "*", "/ga4gh/tes/v1/usage", "(GET)|(HEAD)"],
+        "admins-get-usage-reports": [
+            "p",
+            "admin",
+            "/ga4gh/tes/v1/usage/reports",
+            "(GET)|(HEAD)",
+        ],
+        "users-list-plugins": ["p", "user", "/ga4gh/tes/v1/plugins", "(GET)|(HEAD)"],
+        "users-get-plugins": [
+            "p",
+            "user",
+            "/ga4gh/tes/v1/plugins/:id",
+            "(GET)|(HEAD)",
+        ],
+    },
+}
+PROVENANCE_RULE = ["p", "admin", "/ga4gh/tes/v1/tasks/:id/provenance", "(GET)|(HEAD)"]
+
+
+def test_policies_revision() -> None:
+    """The rules of the base config have a revision, bumped with each change.
+
+    So that instances of earlier versions that restart during a rolling
+    upgrade don't replace the stored rules (FOCA's `policies_revision`).
+    """
+    access_control = yaml.safe_load(CONFIG.read_text(encoding="utf-8"))["security"][
+        "access_control"
+    ]
+    revision = access_control["policies_revision"]
+    assert revision == max(POLICIES_BY_REVISION), (
+        "Rules changed? Add them to POLICIES_BY_REVISION under the next revision"
+        " and set `policies_revision` to it"
+    )
+    assert access_control["policies"] == POLICIES_BY_REVISION[revision], (
+        "The rules of the base config changed: raise `policies_revision` and"
+        " add the rules to POLICIES_BY_REVISION under the new revision"
+    )
+
+
+def test_policies_revision_set(app_env: None) -> None:
+    """The app starts with the revision of the base config."""
+    init_app()
+    access_control = get_config().security.access_control
+    assert access_control.policies_revision == max(POLICIES_BY_REVISION)
+    assert access_control.policies_force is False
+
+
+def _provenance_warnings(err: str) -> list[str]:
+    """Get the log lines that warn about access to the provenance.
+
+    Args:
+        err: Captured standard error, to which FOCA configures logging.
+
+    Returns:
+        The lines with the warning.
+    """
+    return [line for line in err.splitlines() if "provenance of tasks" in line]
+
+
+def test_removed_provenance_rule_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, app_env: None
+) -> None:
+    """Overlays that still set the removed rule `admins-get-provenance` stop the start.
+
+    The rule was removed in 0.9.0, as only owners may get the provenance;
+    an overlay setting it would give admins the access again (#577).
+    """
+    overlay = write_overlay(
+        tmp_path / "overlay.yaml",
+        {
+            "security": {
+                "access_control": {
+                    "policies": {"admins-get-provenance": PROVENANCE_RULE}
+                }
+            }
+        },
+    )
+    set_overlays(monkeypatch, overlay)
+    with pytest.raises(RuntimeError, match=r"`admins-get-provenance` was removed"):
+        init_app()
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        PROVENANCE_RULE,
+        ["p", "*", "/ga4gh/tes/v1/tasks/:id/provenance", "(GET)"],
+        ["p", "user", "/ga4gh/tes/v1/tasks/:id/provenance", "HEAD"],
+        ["p", "admin", "/ga4gh/tes/v1/tasks/*", "(GET)|(HEAD)"],
+        ["p", "admin", "/ga4gh/tes/v1/*", ".*"],
+        ["p", "admin", "{base_path}/tasks/:id/provenance", "GET"],
+    ],
+    ids=["admin", "everyone", "user head", "tasks wildcard", "wildcard", "base path"],
+)
+def test_provenance_rule_warns(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    app_env: None,
+    capsys: pytest.CaptureFixture[str],
+    rule: list[str],
+) -> None:
+    """Rules that give others than owners the provenance log a warning.
+
+    Under any name: operators may change the rules (D-261), so the app
+    starts, but says that the rule lets others read the provenance.
+    """
+    overlay = write_overlay(
+        tmp_path / "overlay.yaml",
+        {"security": {"access_control": {"policies": {"my-rule": rule}}}},
+    )
+    set_overlays(monkeypatch, overlay)
+    init_app()
+    (line,) = _provenance_warnings(capsys.readouterr().err)
+    assert "my-rule" in line
+    assert repr(rule[1]) in line
+
+
+def test_provenance_rule_warns_list(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    app_env: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Rules given as a list are checked, too.
+
+    A list replaces the named rules of the base config.
+    """
+    rules = [*POLICIES_BY_REVISION[max(POLICIES_BY_REVISION)].values()]
+    overlay = write_overlay(
+        tmp_path / "overlay.yaml",
+        {"security": {"access_control": {"policies": [*rules, PROVENANCE_RULE]}}},
+    )
+    set_overlays(monkeypatch, overlay)
+    init_app()
+    assert get_config().security.access_control.named_policies is None
+    (line,) = _provenance_warnings(capsys.readouterr().err)
+    assert "'admin'" in line
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        ["p", "admin", "/ga4gh/tes/v1/tasks/:id/provenance", "(POST)"],
+        ["p", "admin", "/ga4gh/tes/v1/tasks/:id", "(GET)|(HEAD)"],
+        ["p", "admin", "/ga4gh/tes/v1/usage", "(GET)"],
+    ],
+    ids=["other method", "task", "other path"],
+)
+def test_other_rules_no_provenance_warning(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    app_env: None,
+    capsys: pytest.CaptureFixture[str],
+    rule: list[str],
+) -> None:
+    """Rules that don't give the provenance log no warning, nor the base config."""
+    init_app()
+    assert _provenance_warnings(capsys.readouterr().err) == []
+    overlay = write_overlay(
+        tmp_path / "overlay.yaml",
+        {"security": {"access_control": {"policies": {"my-rule": rule}}}},
+    )
+    set_overlays(monkeypatch, overlay)
+    reset_gateway()
+    init_app()
+    assert _provenance_warnings(capsys.readouterr().err) == []
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        ["p", "admin", "/ga4gh/tes/v1/tasks/:id/provenance", "(GET"],
+        ["g", "alice", "admin"],
+        ["p", "admin"],
+    ],
+    ids=["invalid method", "role", "incomplete"],
+)
+def test_provenance_check_skips(
+    caplog: pytest.LogCaptureFixture, rule: list[str]
+) -> None:
+    """Rules that are no valid `p` rules are left to FOCA's validation."""
+    config = Config()
+    config.security.access_control.policies = [rule]
+    with caplog.at_level(logging.WARNING):
+        check_provenance_rules(config)
+    assert caplog.records == []
+
+
+def test_provenance_check_without_rules(caplog: pytest.LogCaptureFixture) -> None:
+    """Without rules, nothing is checked."""
+    config = Config()
+    config.security.access_control.policies = None
+    with caplog.at_level(logging.WARNING):
+        check_provenance_rules(config)
+    assert caplog.records == []

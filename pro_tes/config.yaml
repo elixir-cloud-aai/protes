@@ -87,6 +87,13 @@ security:
     # The app refuses to start unless a group is mapped to the role `admin`
     # (`group_mapping`); set to false to run without admins (FOCA's check)
     require_admin: True
+    # Revision of the rules below, raised with each release that changes
+    # them: instances with an older revision (or none, as before 0.9.0)
+    # don't replace the stored rules when they (re)start, e.g., during a
+    # rolling upgrade (see docs/upgrading.md). Overlays don't need to change
+    # it; for a rollback to an earlier version, set `policies_force: true`
+    # there
+    policies_revision: 1
     # Managed on startup (removed rules are deleted). Named, so that overlays
     # can change, add or remove single rules by name (`null` removes a rule)
     policies:

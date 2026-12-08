@@ -278,7 +278,10 @@ def test_admins_provenance_not_configured() -> None:
 
 
 def _app_with_policies(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, policies: dict[str, Any]
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    policies: dict[str, Any],
+    **access_control: Any,
 ) -> FlaskClient:
     """Start the app with an overlay of access control rules.
 
@@ -286,13 +289,16 @@ def _app_with_policies(
         monkeypatch: Pytest's monkeypatch fixture.
         tmp_path: Directory for the overlay.
         policies: Rules of the overlay, by name.
+        **access_control: Other settings of `security.access_control`.
 
     Returns:
         A test client of the app, with the token of the default user.
     """
     overlay = tmp_path / "policies.yaml"
     overlay.write_text(
-        yaml.safe_dump({"security": {"access_control": {"policies": policies}}}),
+        yaml.safe_dump(
+            {"security": {"access_control": {"policies": policies, **access_control}}}
+        ),
         encoding="utf-8",
     )
     set_overlays(monkeypatch, overlay)
@@ -300,6 +306,18 @@ def _app_with_policies(
     client = init_app().app.test_client()
     client.environ_base["HTTP_AUTHORIZATION"] = make_headers()["Authorization"]
     return client
+
+
+# The rule of earlier versions that gave admins the provenance; under another
+# name, as proTES refuses the removed name (#577)
+OLD_RULE = {
+    "legacy-admins-provenance": [
+        "p",
+        "admin",
+        "/ga4gh/tes/v1/tasks/:id/provenance",
+        "(GET)|(HEAD)",
+    ]
+}
 
 
 def test_admins_provenance_upgrade(
@@ -310,13 +328,14 @@ def test_admins_provenance_upgrade(
 ) -> None:
     """The stored rule of earlier versions stops applying on upgrade (#568).
 
-    An app with the former rule `admins-get-provenance` (as stored by 0.8.0)
-    lets admins read the provenance; the app started next without it
-    replaces the stored rules, so that admins get `403`.
+    An app with the former rule (as stored by 0.8.0, without revision) lets
+    admins read the provenance; the app started next without it replaces
+    the stored rules, so that admins get `403`. The fixtures started an app
+    of this version already, so the first app forces its rules
+    (`policies_force`), as if 0.8.0 had stored them.
     """
-    old_rule = ["p", "admin", "/ga4gh/tes/v1/tasks/:id/provenance", "(GET)|(HEAD)"]
     client = _app_with_policies(
-        monkeypatch, tmp_path, {"admins-get-provenance": old_rule}
+        monkeypatch, tmp_path, OLD_RULE, policies_revision=None, policies_force=True
     )
     task_id = client.post(f"{BASE_PATH}/tasks", json=TASK).get_json()["id"]
     path = provenance_path(task_id)
@@ -324,6 +343,35 @@ def test_admins_provenance_upgrade(
     client = _app_with_policies(monkeypatch, tmp_path, {})
     assert client.get(path).status_code == 200
     assert client.get(path, headers=make_headers(ADMIN)).status_code == 403
+
+
+def test_old_instance_restart_keeps_rules(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    app_env: None,
+    backend: type[FakeBackend],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Instances of earlier versions that restart don't restore their rules.
+
+    During a rolling upgrade, an instance of 0.8.0 (rules without revision)
+    that (re)starts after one of this version keeps the stored rules, which
+    have a revision (`policies_revision`), with a warning; all instances
+    keep enforcing them (#577). A rollback sets `policies_force`.
+    """
+    client = _app_with_policies(monkeypatch, tmp_path, {})
+    task_id = client.post(f"{BASE_PATH}/tasks", json=TASK).get_json()["id"]
+    path = provenance_path(task_id)
+    old = _app_with_policies(monkeypatch, tmp_path, OLD_RULE, policies_revision=None)
+    assert "Configured policy rules not replaced" in capsys.readouterr().err
+    for app_client in (client, old):
+        assert app_client.get(path, headers=make_headers(ADMIN)).status_code == 403
+        assert app_client.get(path).status_code == 200
+    rollback = _app_with_policies(
+        monkeypatch, tmp_path, OLD_RULE, policies_revision=None, policies_force=True
+    )
+    for app_client in (client, rollback):
+        assert app_client.get(path, headers=make_headers(ADMIN)).status_code == 200
 
 
 @pytest.mark.parametrize(

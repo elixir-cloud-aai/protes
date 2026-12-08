@@ -10,6 +10,8 @@ from pro_tes.gateway import GATEWAY, add_plugin_listing
 from pro_tes.security import (
     check_backends,
     check_permissions_api,
+    check_provenance_rules,
+    check_removed_rules,
     check_renamed_rules,
     check_task_ownership,
     check_user_groups,
@@ -34,7 +36,9 @@ def init_app() -> FlaskApp:
     audiences of their tokens before each request (cf.
     :py:func:`pro_tes.service_clients.check_service_audience`), logs the
     groups of the role `user`, warns if the permissions API is on (cf.
-    :py:func:`pro_tes.security.check_permissions_api`), checks the
+    :py:func:`pro_tes.security.check_permissions_api`) and about rules that
+    give others than owners the provenance of tasks (cf.
+    :py:func:`pro_tes.security.check_provenance_rules`), checks the
     credentials of the TES backends, removes credentials of callers from
     tasks stored by earlier versions, and drops the index of earlier
     versions on the tasks. FOCA validates the config, e.g., that groups are
@@ -49,7 +53,8 @@ def init_app() -> FlaskApp:
         FOCA application.
 
     Raises:
-        RuntimeError: Access control is not enabled and enforced, service
+        RuntimeError: Access control is not enabled and enforced, a rule
+            has the name of a renamed or removed rule, service
             clients are configured that proTES doesn't support (e.g., acting
             for users), credentials of TES backends are missing,
             or stored tasks share identifiers (cf.
@@ -71,6 +76,8 @@ def init_app() -> FlaskApp:
     )
     # Before the app is created, which stores the rules for all instances
     check_renamed_rules(foca.conf)
+    check_removed_rules(foca.conf)
+    check_provenance_rules(foca.conf)
     add_plugin_listing(foca.conf)
     try:
         app = foca.create_app()
