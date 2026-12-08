@@ -630,14 +630,19 @@ plugins:
   31536000; `0` turns a limit off) are the numbers of seconds for which the
   TES instance may report a task as `QUEUED` or `INITIALIZING` in a row
   (counted from the first poll that reports the state; another state starts
-  the time again, failed polls in between don't). Then, e.g., if the TES
-  instance accepted the task but stalled, the next poll sets the task to
-  `SYSTEM_ERROR`, adds a system log naming the state, the setting and the TES
-  instance, ends its tracking, logs a warning (`canceled there, no longer
-  tracked`) and cancels the task at the TES instance (best effort: a failed
-  cancel is logged as `Task not canceled at its backend`). Tasks being
-  canceled are left to `max_cancel_time`. Raise the limits (or turn them off)
-  for TES instances whose queues can be long, e.g., of HPC clusters;
+  the time again, as does an answer after `attempts` consecutive failed
+  polls, so that tasks don't fail all at once after an outage; fewer failed
+  polls in between don't). Then, e.g., if the TES instance accepted the task
+  but stalled, the next poll cancels the task at the TES instance (best
+  effort: a failed cancel is logged as `Task not canceled at its backend`),
+  sets it to `SYSTEM_ERROR`, adds a system log naming the state, the
+  setting, the TES instance and whether the cancel failed, ends its tracking
+  and logs a warning (`no longer tracked`). Tasks being canceled are left
+  to `max_cancel_time`. TES instances may report tasks as `INITIALIZING`
+  while they download their inputs (e.g., TESK), and as `QUEUED` while they
+  wait for resources (e.g., in the queue of an HPC cluster, or within a
+  namespace quota): raise the limits (or turn them off) where tasks may take
+  longer;
 - `post_task.url_credentials`: what happens to tasks with credentials in the
   URLs of their inputs or outputs (`https://user:password@host/...`): they
   are rejected with `400 Bad Request` (`reject`, the default), or the

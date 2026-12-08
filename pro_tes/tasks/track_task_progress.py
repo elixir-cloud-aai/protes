@@ -85,8 +85,9 @@ GONE_SINCE_FIELD = "tracking.gone_since"
 GONE_STATUSES = frozenset({HTTPStatus.NOT_FOUND, HTTPStatus.GONE})
 # Fields of stored tasks with the unfinished state that their backend reported
 # last, and the time (seconds since the epoch) of the first of the consecutive
-# polls that reported it (failed polls in between don't count), after which
-# their tracking gives up in some states (`STUCK_LIMITS`)
+# polls that reported it (fewer than `polling.attempts` failed polls in
+# between don't count, more start it again), after which their tracking gives
+# up in some states (`STUCK_LIMITS`)
 STATE_FIELD = "tracking.state"
 STATE_SINCE_FIELD = "tracking.state_since"
 # Settings of `polling` with the seconds that backends may report tasks in a
@@ -874,10 +875,11 @@ def _stuck_timed_out(
     `INITIALIZING` for more than `polling.max_queued_time` or
     `polling.max_initializing_time` seconds in a row (since
     `STATE_SINCE_FIELD`; `0` turns a limit off), e.g., as the backend stalled:
-    its state is set to `SYSTEM_ERROR`, with a system log naming the limit and
-    the backend (cf. :py:func:`_end_tracking`), no poll claims it any longer,
-    and it is canceled at its backend (best effort: a failed cancel is
-    logged). Not tasks being canceled, which `polling.max_cancel_time` ends.
+    it is canceled at its backend (best effort: a failed cancel is logged),
+    and then its state is set to `SYSTEM_ERROR`, with a system log naming the
+    limit, the backend and whether the cancel failed (cf.
+    :py:func:`_end_tracking`), and no poll claims it any longer. Not tasks
+    being canceled, which `polling.max_cancel_time` ends.
 
     Args:
         collection: Database collection of the tasks.
@@ -901,11 +903,6 @@ def _stuck_timed_out(
         return False
     worker_id = kwargs["worker_id"]
     backend = strip_auth(kwargs["remote_host"])
-    message = (
-        f"proTES: the TES instance {backend} reported the task as {state} for"
-        f" more than {limit} seconds (`{setting}`); proTES canceled the task"
-        " there and no longer tracks it"
-    )
     query: dict[str, Any] = {
         "worker_id": worker_id,
         # not `CANCELING` (cf. :py:func:`_cancel_timed_out`)
@@ -915,21 +912,14 @@ def _stuck_timed_out(
         STATE_FIELD: state,
         STATE_SINCE_FIELD: {"$lt": time.time() - limit},
     }
-    if not _end_tracking(collection=collection, query=query, message=message):
+    if collection.find_one(query, projection={"_id": True}) is None:
         return False
-    logger.warning(
-        "[%s] %s: its backend %s reported it as %s for more than %d seconds"
-        " (`%s`); canceled there, no longer tracked",
-        worker_id,
-        TesState.SYSTEM_ERROR.value,
-        backend,
-        state,
-        limit,
-        setting,
-    )
+    # before the tracking ends, so that the task is still tracked if the
+    # worker is lost meanwhile (its backend then reports it as canceled)
     try:
         cli.cancel_task(task_id=kwargs["remote_task_id"])
     except Exception as exc:
+        canceled = "proTES failed to cancel the task there (it may still run)"
         logger.warning(
             "[%s] Task not canceled at its backend %s: %s: %s",
             worker_id,
@@ -937,6 +927,25 @@ def _stuck_timed_out(
             type(exc).__name__,
             exc,
         )
+    else:
+        canceled = "proTES canceled the task there"
+    message = (
+        f"proTES: the TES instance {backend} reported the task as {state} for"
+        f" more than {limit} seconds (`{setting}`); {canceled}, and no longer"
+        " tracks it"
+    )
+    if not _end_tracking(collection=collection, query=query, message=message):
+        return False
+    logger.warning(
+        "[%s] %s: its backend %s reported it as %s for more than %d seconds"
+        " (`%s`); no longer tracked",
+        worker_id,
+        TesState.SYSTEM_ERROR.value,
+        backend,
+        state,
+        limit,
+        setting,
+    )
     return True
 
 
@@ -1168,6 +1177,12 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0) -
                 worker_id=worker_id,
                 state=TesState.UNKNOWN.value,
                 claim=claim,
+            )
+            # the time in a state starts again once the backend answers, so
+            # that an outage doesn't end the tracking of all its waiting tasks
+            collection.update_one(
+                {"worker_id": worker_id, CLAIM_FIELD: claim},
+                {"$unset": {STATE_FIELD: "", STATE_SINCE_FIELD: ""}},
             )
         _schedule(
             collection=collection,

@@ -2105,7 +2105,7 @@ def test_stuck_task_backend_without_credentials(
     assert system_log == (
         "proTES: the TES instance https://tes.example.org/ reported the task as"
         f" INITIALIZING for more than {polling.max_initializing_time} seconds"
-        " (`max_initializing_time`); proTES canceled the task there and no"
+        " (`max_initializing_time`); proTES canceled the task there, and no"
         " longer tracks it"
     )
 
@@ -2136,6 +2136,43 @@ def test_stuck_task_cancel_fails(
     assert FakeClient.canceled == [ARGS["remote_task_id"]]
     assert not scheduled
     assert "not canceled at its backend" in caplog.text
+    (system_log,) = document["task"]["logs"][-1]["system_logs"]
+    assert "failed to cancel the task there (it may still run)" in system_log
+
+
+def test_stuck_time_restarts_after_outage(
+    tasks: Collection[dict[str, Any]],
+    answers: list[int | str],
+    scheduled: list[dict[str, Any]],
+    polling: Polling,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Once polls have failed `attempts` times in a row, the time starts again.
+
+    So that the tasks waiting at a backend that was unavailable for longer
+    than the limit don't all fail when it answers again.
+    """
+    monkeypatch.setattr(polling, "attempts", 2)
+    answers[:] = ["QUEUED", 503, 503, "QUEUED"]
+    run(poll="p1")
+    stuck_since(tasks, polling.max_queued_time + 1)
+    for _ in range(2):
+        (call,) = scheduled
+        scheduled.clear()
+        TRACK.run(**call["kwargs"])
+    assert tracked_state(tasks) == (None, None)
+    (call,) = scheduled
+    scheduled.clear()
+    before = time.time()
+    TRACK.run(**call["kwargs"])
+    state, since = tracked_state(tasks)
+    assert state == "QUEUED"
+    assert since >= before
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "QUEUED"
+    assert len(scheduled) == 1
+    assert FakeClient.canceled == []
 
 
 def test_progressing_task_unaffected(

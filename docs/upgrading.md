@@ -28,8 +28,8 @@ their TES instance reported another state, however long that took. The
 time counts from the first poll of the new version that reports the state,
 so tasks already waiting when the workers are upgraded get the full limit.
 If tasks may wait longer at one of your TES instances, e.g., in the queue of
-an HPC cluster, raise the limits, or set them to `0` to keep the earlier
-behaviour:
+an HPC cluster, or while TESK downloads large inputs (`INITIALIZING`),
+raise the limits, or set them to `0` to keep the earlier behaviour:
 
 ```yaml
 custom:
