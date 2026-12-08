@@ -72,11 +72,14 @@ a system log to the task naming the state, the limit, the TES instance and
 whether the cancel failed, ends their tracking and logs a warning (`no
 longer tracked`). Raise these limits for TES instances at which tasks may
 wait longer, e.g., in long queues, or while large inputs are downloaded
-(`INITIALIZING` at TESK). After
-`polling.attempts` consecutive failed polls (e.g., while the TES instance or
-the identity provider is down), the state of the task is `UNKNOWN` until the
-TES instance answers again, and polls back off to every `polling.max_wait`
-seconds; such tasks are not marked as failed, as they may still be running.
+(`INITIALIZING` at TESK). If the worker is lost between the cancel and the
+end of the tracking, the task is still tracked, and ends `CANCELED` as its
+TES instance reports (without that system log, and recorded by accounting).
+After `polling.attempts` consecutive failed polls (e.g., while the TES
+instance or the identity provider is down), the state of the task is
+`UNKNOWN` until the TES instance answers again, and polls back off to every
+`polling.max_wait` seconds; such tasks are not marked as failed, as they
+may still be running.
 
 The workers need little capacity per task: a worker process is busy only
 for the duration of a poll (one request to the TES instance). As a rule of

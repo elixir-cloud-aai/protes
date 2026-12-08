@@ -2,8 +2,7 @@
 
 The [release notes](changelog.md) list the breaking changes of each release.
 This page describes how existing setups and data are affected, and what to
-change: first for upgrades from the latest release ([Next
-version](#next-version)), then from 0.8.0 ([To version
+change: first for upgrades from 0.8.0 ([To version
 0.9.0](#to-version-090)), then from 0.7.0 ([To version
 0.8.0](#to-version-080)), then from 0.6.0 ([To version
 0.7.0](#to-version-070)), then from 0.5.0 ([To version
@@ -43,16 +42,13 @@ it again; before, it failed with `502 Bad Gateway` and the task was kept
 as `SYSTEM_ERROR`. Requests to cancel tasks are unchanged: a `503` leaves
 their outcome unknown.
 
-## Next version
-
-Changes on `dev` since the latest release, for the release that follows it.
-
-**Tasks stuck in `QUEUED` or `INITIALIZING` fail:** tasks that their TES
-instance reports as `QUEUED` or `INITIALIZING` for more than
+**Tasks stuck in `QUEUED` or `INITIALIZING` fail (behaviour change, new
+settings):** tasks that their TES instance reports as `QUEUED` or
+`INITIALIZING` for more than
 `custom.controllers.post_task.polling.max_queued_time` or
 `max_initializing_time` seconds in a row (new, default 3600 each) are now
-set to `SYSTEM_ERROR`, with a system log saying why, no longer tracked, and
-canceled at their TES instance (best effort; see [Task
+canceled at their TES instance (best effort), set to `SYSTEM_ERROR`, with
+a system log saying why, and no longer tracked (see [Task
 tracking](operations.md#task-tracking)). Earlier versions polled them until
 their TES instance reported another state, however long that took. The
 time counts from the first poll of the new version that reports the state,
