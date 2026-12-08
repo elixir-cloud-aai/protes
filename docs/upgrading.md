@@ -113,7 +113,7 @@ start, with FOCA's error naming the unknown rule: drop that entry. An
 overlay that still sets the rule stops the start, too: drop it. Custom
 lists of `security.access_control.policies` (which replace the rules of the
 base config) must drop it too, or admins keep the access; proTES logs a
-warning on startup for every rule, named or in a list, that gives someone
+warning on startup for every rule, named or in a list, that may give someone
 else than `owner` the provenance (see [Roles](access-control.md#roles)).
 Instances of 0.8.0 that start after one of 0.9.0 no longer store the rule
 again (see the revision of the rules below).

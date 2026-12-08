@@ -85,9 +85,9 @@ everything: admins only have the rights that rules give them.
 Only owners may get the provenance of a task (see [Task
 ownership](#task-ownership)). proTES refuses to start if a config overlay
 names the removed rule `admins-get-provenance`, and logs a warning on
-startup for every rule, named or in a list, that gives someone else than
+startup for every rule, named or in a list, that may give someone else than
 `owner` the provenance (e.g., the subject `admin`, `"*"` or a role of your
-own, or a path pattern such as `/ga4gh/tes/v1/tasks/*` with `GET`): such a
+own, a path pattern such as `/ga4gh/tes/v1/tasks/*` or `/ga4gh/tes/v1/tasks/<id>/*` with `GET`, or a role rule, `g` or `g2`, that gives the role `owner`, for a `g2` rule on the tasks on its path): such a
 rule is yours to keep, but it lets that subject read details of the tasks
 of others.
 
