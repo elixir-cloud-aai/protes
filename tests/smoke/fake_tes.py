@@ -26,9 +26,10 @@ that it doesn't have (`404`), and requires no access tokens, as those of the
 identity provider of another instance can't be checked. It is stricter than
 TESK in one way, so that the smoke test sees whether proTES adapts tasks:
 TESK accepts `backend_parameters` and files without `type`, and ignores the
-former. Tasks with the tag `fake.hold` run until they are canceled. Otherwise, it
-serves tasks with a field that the TES specification doesn't have (`author`, as
-TESP does): TES instances may add such fields.
+former. Tasks with the tag `fake.hold` run until they are canceled, or stay
+`INITIALIZING` until then if its value is `INITIALIZING` (a stalled backend).
+Otherwise, it serves tasks with a field that the TES specification doesn't have
+(`author`, as TESP does): TES instances may add such fields.
 
 With the environment variable `FAKE_TES_BASE_PATH=/v1`, it serves the TES API at
 that path only, and requires no access tokens, as TESP does (behind no rewriting
@@ -54,6 +55,9 @@ from urllib.parse import parse_qs, unquote_plus, urlsplit
 from cryptography.hazmat.primitives.asymmetric import rsa
 import jwt
 
+# States of held tasks (tag `fake.hold`) by the value of the tag; `RUNNING` for
+# other values
+HELD = {"true": "RUNNING", "INITIALIZING": "INITIALIZING"}
 BASE_PATH = os.environ.get("FAKE_TES_BASE_PATH", "/ga4gh/tes/v1")
 # Issuer of the fake identity provider, as proTES reaches it (`config.yaml` of
 # this directory)
@@ -342,14 +346,16 @@ class Handler(BaseHTTPRequestHandler):
             if unknown:
                 self._send(HTTPStatus.BAD_REQUEST, {"msg": f"unknown: {unknown}"})
                 return
-            hold = "fake.hold" in (task.get("tags") or {})
+            hold = (task.get("tags") or {}).get("fake.hold")
             with LOCK:
                 task_id = f"fake-{len(TASKS) + 1}"
                 TASKS[task_id] = {
                     **task,
                     **({} if TES_10 else {"author": None}),
                     "id": task_id,
-                    "state": "RUNNING" if hold else "COMPLETE",
+                    "state": HELD.get(hold, "RUNNING")
+                    if hold is not None
+                    else "COMPLETE",
                     "logs": [{"logs": [], "outputs": []}],
                 }
             self._send(HTTPStatus.OK, {"id": task_id})
@@ -359,11 +365,11 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 task = TASKS.get(task_id)
                 state = task["state"] if task is not None else None
-                if task is not None and state == "RUNNING":
+                if task is not None and state in HELD.values():
                     task["state"] = "CANCELED"
             if TES_10 and state is None:
                 self._send(HTTPStatus.NOT_FOUND, {"message": "not found"})
-            elif TES_10 and state != "RUNNING":
+            elif TES_10 and state not in HELD.values():
                 self._send(HTTPStatus.BAD_REQUEST, {"message": "no running pods"})
             else:
                 self._send(HTTPStatus.OK, {})
