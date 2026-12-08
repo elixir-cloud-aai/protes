@@ -17,12 +17,16 @@ FROM elixircloud/foca:0.23.0-py3.13@sha256:a3b53a07399a1e6c8d9ea192f6b6cd6b16db1
 ## CVE-2026-124709 and others; fixed by 3.5.10) and glibc (2.41-12+deb13u5:
 ## CVE-2026-115819 and others; fixed by 2.41-12+deb13u6), both fixed in
 ## `trixie-security`, which no FOCA image has yet
-## (elixir-cloud-aai/foca#850): the upgrade can go with the move to one that
-## has them
+## (elixir-cloud-aai/foca#850). These packages are thus the newest of the
+## build time, not those of the pinned image: the upgrade (and its test,
+## `test_base_stage_upgrades_openssl_glibc`) can go with the move to a FOCA
+## image that has the fixes
 USER root
 RUN apt-get update --error-on=any \
-  && apt-get install -y --no-install-recommends --only-upgrade \
-    libssl3t64 openssl openssl-provider-legacy libc6 libc-bin \
+  && DEBIAN_FRONTEND=noninteractive \
+    apt-get install -y --no-install-recommends --only-upgrade \
+      -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+      libssl3t64 openssl openssl-provider-legacy libc6 libc-bin \
   && rm -rf /var/lib/apt/lists/*
 USER 1000
 

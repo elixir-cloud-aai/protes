@@ -402,21 +402,23 @@ def test_trivyignore_without_pip_entries() -> None:
 
 
 def test_base_stage_upgrades_openssl_glibc() -> None:
-    """All later stages get the fixed OpenSSL and glibc, with the base image.
+    """All later stages get the fixed OpenSSL and glibc (see the Dockerfile).
 
-    The FOCA 0.23.0 image has OpenSSL 3.5.9 (CVE-2026-107494 and
-    CVE-2026-124709, among others; fixed by 3.5.10) and glibc
-    2.41-12+deb13u5 (fixed by 2.41-12+deb13u6), both fixed in
-    `trixie-security`. The upgrade goes with the move to a FOCA image that
-    has the fixes.
+    As root, from fresh package lists (a failed fetch fails the build), which
+    are removed again, without prompts; then back to the non-root user of the
+    FOCA image.
     """
     text = DOCKERFILE.read_text(encoding="utf-8")
     base_stage = text.partition(" AS base\n")[2].partition(" AS build\n")[0]
     assert re.search(
-        r"apt-get install -y --no-install-recommends --only-upgrade \\?\s*"
-        r"libssl3t64 openssl openssl-provider-legacy libc6 libc-bin\b",
+        r"\nUSER root\n"
+        r"RUN apt-get update --error-on=any \\\n"
+        r"\s+&& DEBIAN_FRONTEND=noninteractive \\\n"
+        r"\s+apt-get install -y --no-install-recommends --only-upgrade \\\n"
+        r"\s+-o Dpkg::Options::=--force-confdef "
+        r"-o Dpkg::Options::=--force-confold \\\n"
+        r"\s+libssl3t64 openssl openssl-provider-legacy libc6 libc-bin \\\n"
+        r"\s+&& rm -rf /var/lib/apt/lists/\*\n"
+        r"USER 1000\n",
         base_stage,
-    )
-    # The FOCA image runs as non-root user, and so do the stages after it
-    assert "\nUSER root\n" in base_stage
-    assert "\nUSER 1000\n" in base_stage
+    ), base_stage
