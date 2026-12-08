@@ -30,11 +30,17 @@ they list; `refusalStatuses` in the chart's `tes.backends`) lists the
 server errors that count as refusals, by default `[503]` (see [TES
 instances](configuration.md#tes-instances)). No changes to configs are
 needed, unless a TES instance sits behind a gateway that answers `503` also
-after it forwarded the request (e.g., after a timeout of the TES
-instance): such a task may then run at that TES instance and at the next
-one. Set `refusal_statuses: []` for that entry to keep the earlier
-behaviour. Requests to cancel tasks are unchanged: a `503` leaves their
-outcome unknown.
+after it forwarded the request (e.g., Envoy-based proxies such as Istio
+and other service meshes, which answer `503` when the TES instance resets
+the connection after it got the request): such a task may then run at
+that TES instance and at the next one. Set `refusal_statuses: []` for
+that entry to keep the earlier behaviour. Clients see the change for
+tasks pinned to a TES instance (`gateway.backends`, see
+[Plugins](plugins.md)) that answers `503`: `POST /tasks` now fails with
+`503 Service Unavailable` and the task is not kept, so clients may submit
+it again; before, it failed with `502 Bad Gateway` and the task was kept
+as `SYSTEM_ERROR`. Requests to cancel tasks are unchanged: a `503` leaves
+their outcome unknown.
 
 ## To version 0.9.0
 

@@ -646,6 +646,7 @@
                       "minimum": 500,
                       "maximum": 599
                     },
+                    "uniqueItems": true,
                     "description": "Server error statuses (5xx) with which the backend refuses new tasks, which then go to the next backend (refusal_statuses); [503] by default; [] for gateways that answer 503 also after forwarding a request (see docs/configuration.md, TES instances)"
                   }
                 }
@@ -740,6 +741,7 @@
                       "minimum": 500,
                       "maximum": 599
                     },
+                    "uniqueItems": true,
                     "description": "Server error statuses (5xx) with which the backends discovered in the registry refuse new tasks, which then go to the next backend (refusal_statuses); [503] by default (see docs/configuration.md, TES instances)"
                   }
                 }
