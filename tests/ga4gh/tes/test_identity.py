@@ -494,21 +494,19 @@ class TestOnBehalfOf:
         assert "submitter.sub" not in relayed_tags(backend)[0]
         assert stored(mongo_client, task_id).get("acting_for") is None
 
-    @pytest.mark.parametrize(
-        "headers",
-        [
-            make_headers(),
-            client_headers(OTHER_CLIENT),
-        ],
-        ids=["user", "client not allowed"],
-    )
+    @pytest.mark.parametrize("caller", ["user", "client not allowed"])
     def test_on_behalf_of_refused(
         self,
         on_behalf_client: FlaskClient,
         backend: type[FakeBackend],
-        headers: dict[str, str],
+        caller: str,
     ) -> None:
-        """Callers not allowed to act for users can't name them (`403`)."""
+        """Callers not allowed to act for users can't name them (`403`).
+
+        The tokens are made in the test, not when tests are collected, so
+        that they don't expire in long test runs.
+        """
+        headers = make_headers() if caller == "user" else client_headers(OTHER_CLIENT)
         response = on_behalf_client.post(
             f"{BASE_PATH}/tasks", json=TASK, headers={**headers, HEADER: OTHER_USER}
         )

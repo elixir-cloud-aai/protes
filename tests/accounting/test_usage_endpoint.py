@@ -170,6 +170,20 @@ def test_get_usage_no_own_tasks(client: FlaskClient, records: None, user: str) -
     assert response.get_json()["users"] == []
 
 
+@pytest.mark.parametrize("user", [USER, OTHER_USER, OUTSIDER])
+def test_get_usage_no_aggregate(
+    app: FlaskApp, client: FlaskClient, records: None, user: str
+) -> None:
+    """Callers without the role `admin` get no anonymous totals (#577).
+
+    Also with a minimum that would give them.
+    """
+    set_minimum(app, 1)
+    response = client.get(PATH, headers=make_headers(user))
+    assert response.status_code == 200
+    assert "aggregate" not in response.get_json()
+
+
 def test_get_own_usage_filtered(client: FlaskClient, records: None) -> None:
     """Users may name themselves in the filters, and limit the time range.
 
@@ -326,6 +340,8 @@ def test_get_usage_service_client(
     record(mongo_client, "T3", subject(USER))
     response = client.get(PATH, headers=client_headers())
     assert response.status_code == 200
+    # anonymous totals are for admins only (#577)
+    assert "aggregate" not in response.get_json()
     (row,) = response.get_json()["users"]
     assert (row["user_id"], row["tasks"], row["wall_seconds"]) == (
         CLIENT_OWNER,
