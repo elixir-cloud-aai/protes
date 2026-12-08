@@ -90,6 +90,13 @@ class Polling(ConfigModel):
             has the task) at which an unfinished task is set to
             `SYSTEM_ERROR`, and no longer tracked; any other answer resets
             the time; at most a year.
+        max_queued_time: Seconds for which the backend may report a task
+            as `QUEUED` in a row (counted from the first poll that reports
+            it so), after which the task is canceled there (best effort), set
+            to `SYSTEM_ERROR`, and no longer tracked; `0` turns the limit off;
+            at most a year.
+        max_initializing_time: Seconds for which the backend may report a
+            task as `INITIALIZING` in a row, as `max_queued_time`.
 
     Attributes:
         wait: Seconds between polls of the state of a task.
@@ -106,6 +113,12 @@ class Polling(ConfigModel):
         max_gone_time: Seconds after the first of consecutive polls that the
             backend answers that it no longer has the task at which the task
             is set to `SYSTEM_ERROR`, and no longer tracked.
+        max_queued_time: Seconds for which the backend may report a task as
+            `QUEUED` in a row before it is canceled there and set to
+            `SYSTEM_ERROR`; `0` turns the limit off.
+        max_initializing_time: Seconds for which the backend may report a
+            task as `INITIALIZING` in a row before it is canceled there and
+            set to `SYSTEM_ERROR`; `0` turns the limit off.
     """
 
     wait: Annotated[int, Field(gt=0, lt=CONSUMER_TIMEOUT)] = 3
@@ -113,6 +126,8 @@ class Polling(ConfigModel):
     max_wait: Annotated[int, Field(gt=0, lt=CONSUMER_TIMEOUT)] = 600
     max_cancel_time: Annotated[int, Field(gt=0, le=MAX_SECONDS)] = 3600
     max_gone_time: Annotated[int, Field(gt=0, le=MAX_SECONDS)] = 3600
+    max_queued_time: Annotated[int, Field(ge=0, le=MAX_SECONDS)] = 3600
+    max_initializing_time: Annotated[int, Field(ge=0, le=MAX_SECONDS)] = 3600
 
 
 class PostTask(ConfigModel):
