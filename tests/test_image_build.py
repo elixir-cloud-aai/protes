@@ -399,3 +399,24 @@ def test_trivyignore_without_pip_entries() -> None:
     for entry in ignored["vulnerabilities"] or []:
         assert not vendored & set(entry.get("purls", [])), entry
         assert entry["id"] not in vulnerabilities, entry
+
+
+def test_base_stage_upgrades_openssl_glibc() -> None:
+    """All later stages get the fixed OpenSSL and glibc, with the base image.
+
+    The FOCA 0.23.0 image has OpenSSL 3.5.9 (CVE-2026-107494 and
+    CVE-2026-124709, among others; fixed by 3.5.10) and glibc
+    2.41-12+deb13u5 (fixed by 2.41-12+deb13u6), both fixed in
+    `trixie-security`. The upgrade goes with the move to a FOCA image that
+    has the fixes.
+    """
+    text = DOCKERFILE.read_text(encoding="utf-8")
+    base_stage = text.partition(" AS base\n")[2].partition(" AS build\n")[0]
+    assert re.search(
+        r"apt-get install -y --no-install-recommends --only-upgrade \\?\s*"
+        r"libssl3t64 openssl openssl-provider-legacy libc6 libc-bin\b",
+        base_stage,
+    )
+    # The FOCA image runs as non-root user, and so do the stages after it
+    assert "\nUSER root\n" in base_stage
+    assert "\nUSER 1000\n" in base_stage
