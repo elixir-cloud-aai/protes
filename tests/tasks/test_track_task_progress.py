@@ -2334,6 +2334,43 @@ def test_stuck_task_tracked_elsewhere(
     cli.cancel_task.assert_not_called()
 
 
+def test_stuck_task_claimed_during_cancel(
+    tasks: Collection[dict[str, Any]], polling: Polling
+) -> None:
+    """A run whose claim is taken during the cancel doesn't end the tracking.
+
+    The run that claimed it goes on tracking the task (its backend then
+    reports it as canceled).
+    """
+    tasks.update_one(
+        {},
+        {
+            "$set": {
+                "tracking.poll": "p1",
+                "tracking.claim": CLAIM,
+                "tracking.state": "QUEUED",
+            }
+        },
+    )
+    stuck_since(tasks, polling.max_queued_time + 1)
+    cli = Mock()
+    cli.cancel_task.side_effect = lambda **kwargs: tasks.update_one(
+        {}, {"$set": {"tracking.claim": "other"}}
+    )
+    assert not track_task_progress._stuck_timed_out(
+        collection=tasks,
+        cli=cli,
+        kwargs={**ARGS, "poll": "p1"},
+        claim=CLAIM,
+        state="QUEUED",
+    )
+    cli.cancel_task.assert_called_once_with(task_id=ARGS["remote_task_id"])
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "QUEUED"
+    assert document["tracking"]["poll"] == "p1"
+
+
 def test_stuck_state_tracked_elsewhere(
     tasks: Collection[dict[str, Any]],
 ) -> None:
