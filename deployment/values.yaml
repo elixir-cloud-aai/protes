@@ -149,6 +149,12 @@ tes:
   # TES instances they list) get the identity of the submitter of each task
   # as tags `submitter.*`: issuer, subject and client; personal data, off by
   # default (see docs/access-control.md, User identity at TES instances).
+  # TES instances that answer a new task with a status of `refusalStatuses`
+  # (server errors, `[503]` by default) refused it, and the task goes to the
+  # next entry; set `refusalStatuses: []` for a TES instance behind a gateway
+  # that answers `503` also after forwarding (e.g., Envoy-based proxies such
+  # as Istio), or tasks may run twice (see docs/configuration.md, TES
+  # instances).
   # Examples:
   backends: []
   #   - type: ga4gh-tes
@@ -159,6 +165,8 @@ tes:
   #     identityTags: true
   #   - type: ga4gh-tes
   #     url: "https://tes.example.com"
+  #     # behind a gateway that answers 503 also after forwarding
+  #     refusalStatuses: []
   #     auth: basic
   #     basic:
   #       usernameEnv: TES_EXAMPLE_COM_USERNAME

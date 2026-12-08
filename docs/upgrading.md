@@ -12,6 +12,36 @@ version](#next-version)), then from 0.8.0 ([To version
 0.4.0](#to-version-040)), then for deployments from before 0.3.0, i.e.,
 images tagged by date, on FOCA 0.12 ([From versions before
 0.3.0](#from-versions-before-030)), which apply the steps of both parts.
+Changes on `dev` since the latest release come first ([Unreleased
+changes](#unreleased-changes)).
+
+## Unreleased changes
+
+**`503` from a TES instance sends the task to the next one (behaviour
+change, new setting):** a TES instance that answers a request to create a
+task with `503 Service Unavailable` now counts as having refused it: the
+task goes to the next TES instance in the order, and the attempt is
+recorded as not accepted with the reason `http_503`. Before, a `503` left
+the outcome unknown: proTES stopped forwarding, stored the task as
+`SYSTEM_ERROR` and answered `502 Bad Gateway`, also when other TES
+instances were free. `500`, `502`, `504` and other server errors still
+stop forwarding. The new setting `refusal_statuses` of entries of
+`custom.tes.backends` (TES instances, and registries for the TES instances
+they list; `refusalStatuses` in the chart's `tes.backends`) lists the
+server errors that count as refusals, by default `[503]` (see [TES
+instances](configuration.md#tes-instances)). No changes to configs are
+needed, unless a TES instance sits behind a gateway that answers `503` also
+after it forwarded the request (e.g., Envoy-based proxies such as Istio
+and other service meshes, which answer `503` when the TES instance resets
+the connection after it got the request): such a task may then run at
+that TES instance and at the next one. Set `refusal_statuses: []` for
+that entry to keep the earlier behaviour. Clients see the change for
+tasks pinned to a TES instance (`gateway.backends`, see
+[Plugins](plugins.md)) that answers `503`: `POST /tasks` now fails with
+`503 Service Unavailable` and the task is not kept, so clients may submit
+it again; before, it failed with `502 Bad Gateway` and the task was kept
+as `SYSTEM_ERROR`. Requests to cancel tasks are unchanged: a `503` leaves
+their outcome unknown.
 
 ## Next version
 

@@ -1264,6 +1264,7 @@ CHART_BACKENDS = [
         "registryAllowPrivateAddresses": True,
         "labels": {"source": "registry"},
         "identityTags": True,
+        "refusalStatuses": [],
     },
     {
         "type": "ga4gh-tes",
@@ -1271,6 +1272,7 @@ CHART_BACKENDS = [
         "auth": "api_key",
         "apiKey": {"keyEnv": "TES_POIESIS_API_KEY", "header": "X-API-Key"},
         "identityTags": True,
+        "refusalStatuses": [502, 503],
     },
 ]
 CONFIG_BACKENDS = [
@@ -1299,6 +1301,7 @@ CONFIG_BACKENDS = [
         "registry_allow_private_addresses": True,
         "labels": {"source": "registry"},
         "identity_tags": True,
+        "refusal_statuses": [],
     },
     {
         "type": "ga4gh-tes",
@@ -1306,6 +1309,7 @@ CONFIG_BACKENDS = [
         "auth": "api_key",
         "api_key": {"key_env": "TES_POIESIS_API_KEY", "header": "X-API-Key"},
         "identity_tags": True,
+        "refusal_statuses": [502, 503],
     },
 ]
 WITH_BACKENDS = ("--set-json", f"tes.backends={json.dumps(CHART_BACKENDS)}")
