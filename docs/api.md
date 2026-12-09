@@ -420,8 +420,10 @@ mapping of exceptions to problem details is
 [`pro_tes.exceptions`](reference.md#pro_tes.exceptions).
 
 The TES specification declares only the successful responses. The served
-specification adds, as proTES extensions, `413 Content Too Large` and `429
-Too Many Requests` to `POST /tasks` and `409 Conflict` to `POST /tasks/{id}:cancel`, with the
+specification adds, as proTES extensions, `413 Content Too Large`, `429
+Too Many Requests`, `502 Bad Gateway` (the task may run at a TES instance:
+don't submit it again unchanged) and `503 Service Unavailable` (no TES
+instance accepted the task: it may be submitted again) to `POST /tasks` and `409 Conflict` to `POST /tasks/{id}:cancel`, with the
 schema `ProblemDetails` (cf.
 [`additions.openapi.yaml`](https://github.com/elixir-cloud-aai/protes/blob/dev/pro_tes/api/additions.openapi.yaml)),
 as clients don't get these from TES servers in general; the operations are

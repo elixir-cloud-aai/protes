@@ -1973,7 +1973,7 @@ def test_refusal_statuses_entries() -> None:
     registry = TesRegistryEntry(
         type="ga4gh-service-registry",
         url="https://registry.example.org",
-        refusal_statuses=[502, 503, 503],
+        refusal_statuses=[502, 503],
     )
     assert backends.refusal_statuses(registry) == frozenset({502, 503})
     assert TesServiceEntry(
@@ -1988,6 +1988,18 @@ def test_refusal_statuses_invalid(model: type[Any], status: Any) -> None:
     entry_type = "ga4gh-tes" if model is TesServiceEntry else "ga4gh-service-registry"
     with pytest.raises(pydantic.ValidationError, match="refusal_statuses"):
         model(type=entry_type, url="https://tes.example.org", refusal_statuses=[status])
+
+
+@pytest.mark.parametrize("model", [TesServiceEntry, TesRegistryEntry])
+def test_refusal_statuses_duplicates(model: type[Any]) -> None:
+    """Statuses listed twice are rejected, as the chart's schema does."""
+    entry_type = "ga4gh-tes" if model is TesServiceEntry else "ga4gh-service-registry"
+    with pytest.raises(pydantic.ValidationError, match="more than once: 503"):
+        model(
+            type=entry_type,
+            url="https://tes.example.org",
+            refusal_statuses=[503, 502, 503],
+        )
 
 
 def create(client: backends.TesClient) -> None:

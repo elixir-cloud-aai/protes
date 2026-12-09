@@ -6,6 +6,7 @@ from urllib.parse import SplitResult, urlsplit
 
 from foca.plugins.backends import BackendListConfig, RegistryEntry, ServiceEntry
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -400,6 +401,32 @@ Unavailable` (RFC 9110, section 15.6.4), which reverse proxies without a
 ready backend, maintenance pages and backends that shed load answer."""
 
 
+def _unique_statuses(statuses: list[int]) -> list[int]:
+    """Check that no refusal status is listed twice.
+
+    As the chart's schema has it (`uniqueItems`), so that the config and the
+    chart accept the same values.
+
+    Args:
+        statuses: Refusal statuses of an entry.
+
+    Returns:
+        The statuses, unchanged.
+
+    Raises:
+        ValueError: A status is listed more than once.
+    """
+    twice = sorted({status for status in statuses if statuses.count(status) > 1})
+    if twice:
+        listed = ", ".join(str(status) for status in twice)
+        raise ValueError(f"statuses listed more than once: {listed}")
+    return statuses
+
+
+RefusalStatuses = Annotated[list[RefusalStatus], AfterValidator(_unique_statuses)]
+"""Server error statuses that count as refusals of new tasks, each once."""
+
+
 def _default_refusal_statuses() -> list[int]:
     """Get the refusal statuses of entries by default.
 
@@ -531,7 +558,7 @@ class TesServiceEntry(ServiceEntry):
         identity_tags: Whether tasks relayed to the TES instance carry the
             identity of their submitter (tags `submitter.*`, cf.
             :py:mod:`pro_tes.identity`); off by default.
-        refusal_statuses: Server error statuses (5xx) with which the TES
+        refusal_statuses: Server error statuses (5xx), each once, with which the TES
             instance refuses new tasks, so that they go to the next backend
             (`503` by default); other server errors leave the outcome
             unknown (cf. :py:meth:`pro_tes.ga4gh.tes.backends.TesClient.forward`).
@@ -561,9 +588,7 @@ class TesServiceEntry(ServiceEntry):
     auth: TesAuth = "client_credentials"  # type: ignore[assignment]
     api_key: ApiKey | None = None
     identity_tags: bool = False
-    refusal_statuses: list[RefusalStatus] = Field(
-        default_factory=_default_refusal_statuses
-    )
+    refusal_statuses: RefusalStatuses = Field(default_factory=_default_refusal_statuses)
 
     @model_validator(mode="after")
     def check_api_key(self) -> Self:
@@ -612,7 +637,7 @@ class TesRegistryEntry(RegistryEntry):
         identity_tags: Whether tasks relayed to the TES instances discovered
             in the registry carry the identity of their submitter (tags
             `submitter.*`, cf. :py:mod:`pro_tes.identity`); off by default.
-        refusal_statuses: Server error statuses (5xx) with which the TES
+        refusal_statuses: Server error statuses (5xx), each once, with which the TES
             instances discovered in the registry refuse new tasks (`503` by
             default; cf. :py:class:`TesServiceEntry`).
         **data: Fields of :py:class:`foca.plugins.backends.RegistryEntry`.
@@ -625,9 +650,7 @@ class TesRegistryEntry(RegistryEntry):
     """
 
     identity_tags: bool = False
-    refusal_statuses: list[RefusalStatus] = Field(
-        default_factory=_default_refusal_statuses
-    )
+    refusal_statuses: RefusalStatuses = Field(default_factory=_default_refusal_statuses)
 
 
 _ENTRY_MODELS: dict[str, type[BaseModel]] = {
