@@ -67,8 +67,10 @@ custom:
     post_task:
       polling:
         wait: 1
-        # Short, so that the check of tasks stuck at a backend is quick
+        # Short, so that the checks of tasks stuck at a backend are quick
         max_initializing_time: 5
+        max_queued_time: 5
+        max_cancel_time: 10
 plugins:
   # Explicit pipeline, FOCA's ordered failover (needs no network access)
   pipeline:

@@ -160,6 +160,34 @@ await_state "${stuck}" INITIALIZING
 await_state "${stuck}" SYSTEM_ERROR
 check GET "/tasks/${stuck}?view=FULL" 200 \
   '.logs[-1].system_logs[-1] | contains("max_initializing_time")'
+# ... as are tasks held in `QUEUED` (`max_queued_time`)
+check POST /tasks 200 '.id | length > 0' \
+  '{"tags": {"fake.hold": "QUEUED", "gateway.backends":
+    "{\"type\": \"allow\", \"backends\": [\"http://fake-tes:8080\"]}"},
+    "executors": [{"image": "alpine", "command": ["true"]}]}'
+queued="$(jq -r .id "${body}")"
+await_state "${queued}" QUEUED
+await_state "${queued}" SYSTEM_ERROR
+check GET "/tasks/${queued}?view=FULL" 200 \
+  '.logs[-1].system_logs[-1] | contains("max_queued_time")'
+# A stuck task whose cancel the backend (of TES 1.0) refuses may still run
+# there: it is `CANCELING`, and tracked on until `max_cancel_time`
+# (`config.yaml`), then `SYSTEM_ERROR`; the backend still has it
+check POST /tasks 200 '.id | length > 0' \
+  '{"tags": {"fake.hold": "QUEUED", "fake.cancel": "refuse", "gateway.backends":
+    "{\"type\": \"allow\", \"backends\": [\"http://fake-tes-10:8080\"]}"},
+    "executors": [{"image": "alpine", "command": ["true"]}]}'
+refused="$(jq -r .id "${body}")"
+await_state "${refused}" CANCELING
+await_state "${refused}" SYSTEM_ERROR
+check GET "/tasks/${refused}?view=BASIC" 200 \
+  '.tags["gateway.backend"] == "http://fake-tes-10:8080"'
+refused_remote="$(jq -r '.tags["gateway.backend_task_id"]' "${body}")"
+docker compose exec -T fake-tes-10 python -c \
+  "import json, sys, urllib.request; \
+  task = json.load(urllib.request.urlopen(sys.argv[1])); \
+  assert task['state'] == 'QUEUED', task" \
+  "http://localhost:8080/ga4gh/tes/v1/tasks/${refused_remote}"
 # Unknown tasks are forbidden, as tasks of others are
 check GET /tasks/UNKNWN 403 '.status == 403'
 # Access control: no token (but the service info is public), no role, other
