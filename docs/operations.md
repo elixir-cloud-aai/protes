@@ -82,7 +82,8 @@ that it no longer has the task (`CANCELED`), or `polling.max_cancel_time`
 passes (`SYSTEM_ERROR`, with a system log naming the limit and saying that
 the task may still run at the TES instance: check there). Meanwhile, polls
 send the cancel again, at most every `polling.max_wait` seconds, while the
-TES instance reports the task as unfinished (`Task not canceled at its
+TES instance reports the task as `QUEUED`, `INITIALIZING`, `RUNNING` or
+`PAUSED` (`Task not canceled at its
 backend again` if that fails); the owner's own cancel changes nothing, as
 the task is being canceled. The task still counts against the owner's [task
 limits](configuration.md#task-limits), and it is recorded by accounting if

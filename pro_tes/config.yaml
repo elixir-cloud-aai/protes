@@ -308,7 +308,8 @@ custom:
         # `INITIALIZING` in a row; then the task is canceled at its backend,
         # set to `SYSTEM_ERROR` and no longer tracked, with a warning (if the
         # cancel fails, and the backend doesn't report the task as canceled,
-        # it is `CANCELING`, as above). 0 turns a limit off (see
+        # or it reports the task as moved on after the cancel, it is
+        # `CANCELING`, as above). 0 turns a limit off (see
         # `docs/configuration.md`)
         max_queued_time: 3600
         max_initializing_time: 3600
