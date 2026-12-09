@@ -2,7 +2,8 @@
 
 The [release notes](changelog.md) list the breaking changes of each release.
 This page describes how existing setups and data are affected, and what to
-change: first for upgrades from 0.8.0 ([To version
+change: first for upgrades from 0.9.0 ([To version
+0.10.0](#to-version-0100)), then from 0.8.0 ([To version
 0.9.0](#to-version-090)), then from 0.7.0 ([To version
 0.8.0](#to-version-080)), then from 0.6.0 ([To version
 0.7.0](#to-version-070)), then from 0.5.0 ([To version
@@ -11,10 +12,8 @@ change: first for upgrades from 0.8.0 ([To version
 0.4.0](#to-version-040)), then for deployments from before 0.3.0, i.e.,
 images tagged by date, on FOCA 0.12 ([From versions before
 0.3.0](#from-versions-before-030)), which apply the steps of both parts.
-Changes on `dev` since the latest release come first ([Unreleased
-changes](#unreleased-changes)).
 
-## Unreleased changes
+## To version 0.10.0
 
 **`503` from a TES instance sends the task to the next one (behaviour
 change, new setting):** a TES instance that answers a request to create a
@@ -24,7 +23,7 @@ recorded as not accepted with the reason `http_503`. Before, a `503` left
 the outcome unknown: proTES stopped forwarding, stored the task as
 `SYSTEM_ERROR` and answered `502 Bad Gateway`, also when other TES
 instances were free. `500`, `502`, `504` and other server errors still
-stop forwarding. The new setting `refusal_statuses` of entries of
+stop forwarding by default. The new setting `refusal_statuses` of entries of
 `custom.tes.backends` (TES instances, and registries for the TES instances
 they list; `refusalStatuses` in the chart's `tes.backends`) lists the
 server errors that count as refusals, by default `[503]` (see [TES
@@ -34,9 +33,13 @@ after it forwarded the request (e.g., Envoy-based proxies such as Istio
 and other service meshes, which answer `503` when the TES instance resets
 the connection after it got the request): such a task may then run at
 that TES instance and at the next one. Set `refusal_statuses: []` for
-that entry to keep the earlier behaviour. Clients see the change for
-tasks pinned to a TES instance (`gateway.backends`, see
-[Plugins](plugins.md)) that answers `503`: `POST /tasks` now fails with
+that entry to keep the earlier behaviour. TES instances may also answer
+`503` themselves after they created part of a task: check what a `503`
+of each TES instance means, and set `refusal_statuses: []` where it may
+mean that the task was created. Clients see the change when
+the last TES instance tried answers `503`, e.g., with a single TES
+instance, when all of them answer `503`, or for tasks pinned to one
+(`gateway.backends`, see [Plugins](plugins.md)): `POST /tasks` now fails with
 `503 Service Unavailable` and the task is not kept, so clients may submit
 it again; before, it failed with `502 Bad Gateway` and the task was kept
 as `SYSTEM_ERROR`. Requests to cancel tasks are unchanged: a `503` leaves
@@ -47,15 +50,25 @@ settings):** tasks that their TES instance reports as `QUEUED` or
 `INITIALIZING` for more than
 `custom.controllers.post_task.polling.max_queued_time` or
 `max_initializing_time` seconds in a row (new, default 3600 each) are now
-canceled at their TES instance (best effort), set to `SYSTEM_ERROR`, with
-a system log saying why, and no longer tracked (see [Task
-tracking](operations.md#task-tracking)). Earlier versions polled them until
-their TES instance reported another state, however long that took. The
+canceled at their TES instance, set to `SYSTEM_ERROR`, with a system log
+saying why, and no longer tracked (see [Task
+tracking](operations.md#task-tracking)). If that cancel fails while the
+task is still stuck there, or the TES instance accepts it but reports the
+task as moved on, the task is `CANCELING` instead: proTES sends the
+cancel again at most every `polling.max_wait` seconds, stores the final
+state that the TES instance reports, or, after `max_cancel_time`, sets it
+to `SYSTEM_ERROR` with a system log (it may still run there). Earlier
+versions polled them until their TES instance reported another state,
+however long that took. The
 time counts from the first poll of the new version that reports the state,
 so tasks already waiting when the workers are upgraded get the full limit.
 If tasks may wait longer at one of your TES instances, e.g., in the queue of
 an HPC cluster, or while TESK downloads large inputs (`INITIALIZING`),
-raise the limits, or set them to `0` to keep the earlier behaviour:
+raise the limits, or set them to `0` to keep the earlier behaviour. TESK
+reports a task as `QUEUED` again after `RUNNING` while the pod of a later
+executor waits for resources, so tasks with several executors can reach
+`max_queued_time` between executors and lose the work of earlier ones.
+For example:
 
 ```yaml
 custom:
@@ -65,6 +78,27 @@ custom:
         max_queued_time: 86400
         max_initializing_time: 0
 ```
+
+**Rolling updates and rollbacks:** a rolling update from 0.9.0 is
+possible (from 0.8.0, follow [To version 0.9.0](#to-version-090) first),
+but finish it within `max_queued_time` and `max_initializing_time`:
+workers of 0.9.0 don't start the time again after failed polls, so a task
+whose TES instance was unreachable while they polled it may fail as soon
+as a worker of 0.10.0 polls it again. Workers of 0.9.0 ignore the new
+limits, end stuck tasks that 0.10.0 set to `CANCELING` at
+`max_cancel_time` without the system log, and don't send their cancel
+again. Version 0.9.0 refuses the new settings (`refusal_statuses`,
+`max_queued_time`, `max_initializing_time`; in the chart,
+`refusalStatuses`): don't add them in the same upgrade if pods of 0.9.0
+may still restart, and remove them before you roll back to 0.9.0, or its
+app and worker don't start (the chart of 0.9.0 refuses `refusalStatuses`).
+
+**Tested TES implementations:** CI tested this release against Funnel
+0.12.3 (TES 1.1, by the label `tes.version` and from its service info),
+TESP-API 0.2.0 with Pulsar 0.14.16 (TES 1.0) and tesk-api 1.1.0 with the
+taskmaster and filer v0.10.6 (TES 1.0), as in [Notes on TES
+implementations](configuration.md#notes-on-tes-implementations). Not tested
+in CI: tesk-api 2.x (TES 1.1) and Poiesis.
 
 ## To version 0.9.0
 
