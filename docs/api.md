@@ -107,8 +107,11 @@ For `POST /tasks`, proTES:
    `FULL`, for the logs of the TES instance. If the TES instance keeps
    answering that it no longer has the task (`404` or `410`) for
    `polling.max_gone_time` seconds (default 3600), the task is set to
-   `SYSTEM_ERROR`, with a system log saying so, and no longer tracked (see
-   [Task tracking](operations.md#task-tracking)).
+   `SYSTEM_ERROR`, with a system log saying so, and no longer tracked; so is
+   a task that the TES instance keeps reporting as `QUEUED` or
+   `INITIALIZING` for `polling.max_queued_time` or
+   `polling.max_initializing_time` seconds (default 3600 each), which is
+   also canceled there (see [Task tracking](operations.md#task-tracking)).
 
 proTES keeps the task as received (`task_original`) as well as the task as
 forwarded; the TES instance and the remote identifier of the task are in its

@@ -59,11 +59,30 @@ after that time sets them to `SYSTEM_ERROR`, adds a system log to the task
 instance (or a proxy in front of it) that answers `404` for all its tasks
 for that long, e.g., after its base path changed, ends the tracking of all of
 them, as does a first poll answered `404` after the workers were down for
-longer; raise `max_gone_time` (or stop the workers) for such changes. After
-`polling.attempts` consecutive failed polls (e.g., while the TES instance or
-the identity provider is down), the state of the task is `UNKNOWN` until the
-TES instance answers again, and polls back off to every `polling.max_wait`
-seconds; such tasks are not marked as failed, as they may still be running.
+longer; raise `max_gone_time` (or stop the workers) for such changes. Tasks
+that the TES instance keeps reporting as `QUEUED` or `INITIALIZING` (e.g.,
+as it accepted them but stalled) are polled on for
+`polling.max_queued_time` or `polling.max_initializing_time` seconds
+(default 3600 each, `0` turns a limit off; counted from the first poll that
+reports the state; another state starts again, as does the first answer
+after `polling.attempts` consecutive failed polls): then the first poll
+after that time cancels them at the TES instance (best effort; `Task not
+canceled at its backend` if that fails), sets them to `SYSTEM_ERROR`, adds
+a system log to the task naming the state, the limit, the TES instance and
+whether the cancel failed, ends their tracking and logs a warning (`no
+longer tracked`). Raise these limits for TES instances at which tasks may
+wait longer, e.g., in long queues, or while large inputs are downloaded
+(`INITIALIZING` at TESK). If the TES instance reports the task as finished
+after the cancel (other than `CANCELED`, e.g., it refused the cancel as the
+task had just finished), the task is tracked on, and the next poll stores its
+final state. If the worker is lost between the cancel and the
+end of the tracking, the task is still tracked, and ends `CANCELED` as its
+TES instance reports (without that system log, and recorded by accounting).
+After `polling.attempts` consecutive failed polls (e.g., while the TES
+instance or the identity provider is down), the state of the task is
+`UNKNOWN` until the TES instance answers again, and polls back off to every
+`polling.max_wait` seconds; such tasks are not marked as failed, as they
+may still be running.
 
 The workers need little capacity per task: a worker process is busy only
 for the duration of a poll (one request to the TES instance). As a rule of

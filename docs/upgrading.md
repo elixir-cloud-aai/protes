@@ -42,6 +42,30 @@ it again; before, it failed with `502 Bad Gateway` and the task was kept
 as `SYSTEM_ERROR`. Requests to cancel tasks are unchanged: a `503` leaves
 their outcome unknown.
 
+**Tasks stuck in `QUEUED` or `INITIALIZING` fail (behaviour change, new
+settings):** tasks that their TES instance reports as `QUEUED` or
+`INITIALIZING` for more than
+`custom.controllers.post_task.polling.max_queued_time` or
+`max_initializing_time` seconds in a row (new, default 3600 each) are now
+canceled at their TES instance (best effort), set to `SYSTEM_ERROR`, with
+a system log saying why, and no longer tracked (see [Task
+tracking](operations.md#task-tracking)). Earlier versions polled them until
+their TES instance reported another state, however long that took. The
+time counts from the first poll of the new version that reports the state,
+so tasks already waiting when the workers are upgraded get the full limit.
+If tasks may wait longer at one of your TES instances, e.g., in the queue of
+an HPC cluster, or while TESK downloads large inputs (`INITIALIZING`),
+raise the limits, or set them to `0` to keep the earlier behaviour:
+
+```yaml
+custom:
+  controllers:
+    post_task:
+      polling:
+        max_queued_time: 86400
+        max_initializing_time: 0
+```
+
 ## To version 0.9.0
 
 **Upgrade without a rolling update (required):** don't let instances of

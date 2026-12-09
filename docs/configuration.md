@@ -637,7 +637,24 @@ plugins:
   and logged with a warning, e.g., if the TES instance lost the task or
   deleted it; the next poll after that time ends it, so up to `max_wait`
   seconds later (tasks being canceled are `CANCELED` at the first such
-  answer instead);
+  answer instead).
+  `max_queued_time` and `max_initializing_time` (default 3600 each, at most
+  31536000; `0` turns a limit off) are the numbers of seconds for which the
+  TES instance may report a task as `QUEUED` or `INITIALIZING` in a row
+  (counted from the first poll that reports the state; another state starts
+  the time again, as does an answer after `attempts` consecutive failed
+  polls, so that tasks don't fail all at once after an outage; fewer failed
+  polls in between don't). Then, e.g., if the TES instance accepted the task
+  but stalled, the next poll cancels the task at the TES instance (best
+  effort: a failed cancel is logged as `Task not canceled at its backend`),
+  sets it to `SYSTEM_ERROR`, adds a system log naming the state, the
+  setting, the TES instance and whether the cancel failed, ends its tracking
+  and logs a warning (`no longer tracked`). Tasks being canceled are left
+  to `max_cancel_time`. TES instances may report tasks as `INITIALIZING`
+  while they download their inputs (e.g., TESK), and as `QUEUED` while they
+  wait for resources (e.g., in the queue of an HPC cluster, or within a
+  namespace quota): raise the limits (or turn them off) where tasks may take
+  longer;
 - `post_task.url_credentials`: what happens to tasks with credentials in the
   URLs of their inputs or outputs (`https://user:password@host/...`): they
   are rejected with `400 Bad Request` (`reject`, the default), or the
@@ -863,7 +880,8 @@ right before they store its final state:
   with the run time would not be finite.
 - **Not recorded:** tasks that never reached a TES instance, tasks whose
   final state proTES set itself (e.g., `SYSTEM_ERROR` after
-  `max_cancel_time`, `max_gone_time` or `max_create_time`, or `CANCELED`
+  `max_cancel_time`, `max_gone_time`, `max_queued_time`,
+  `max_initializing_time` or `max_create_time`, or `CANCELED`
   when the TES instance no longer has a canceled task), tasks that
   finished while accounting was off, and tasks whose record failed, also
   by any other error of the MongoDB client than a lost connection (e.g., a refused
