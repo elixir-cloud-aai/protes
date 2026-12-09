@@ -69,8 +69,8 @@ after `polling.attempts` consecutive failed polls): then the first poll
 after that time cancels them at the TES instance and reads their state
 there again. If the TES instance accepted the cancel (or reports the task
 as `CANCELING` or `CANCELED`), the task is set to `SYSTEM_ERROR`, gets a
-system log naming the state, the limit and the TES instance, its tracking
-ends, and a warning is logged (`no longer tracked`). If the cancel failed
+system log naming the state, the limit and the TES instance (and, if the
+cancel failed, that proTES' cancel failed), its tracking ends, and a warning is logged (`no longer tracked`). If the cancel failed
 (logged as `Task not canceled at its backend`, e.g., the TES instance was
 unavailable, or refused to cancel a task that doesn't run yet), and the
 TES instance doesn't report the task as canceled, the task may still run
@@ -81,8 +81,8 @@ state (e.g., the task ran after all, or a later cancel succeeded: then
 that it no longer has the task (`CANCELED`), or `polling.max_cancel_time`
 passes (`SYSTEM_ERROR`, with a system log naming the limit and saying that
 the task may still run at the TES instance: check there). Meanwhile, polls
-send the cancel again, at most every `polling.max_wait` seconds, while the
-TES instance reports the task as `QUEUED`, `INITIALIZING`, `RUNNING` or
+send the cancel again, at most every `polling.max_wait` seconds and not
+after `polling.max_cancel_time`, while the TES instance reports the task as `QUEUED`, `INITIALIZING`, `RUNNING` or
 `PAUSED` (`Task not canceled at its
 backend again` if that fails); the owner's own cancel changes nothing, as
 the task is being canceled. The task still counts against the owner's [task
@@ -90,7 +90,8 @@ limits](configuration.md#task-limits), and it is recorded by accounting if
 it finishes at the TES instance. The same holds for a task that the TES
 instance reports in another unfinished state (e.g., `RUNNING`: the task
 moved on meanwhile) after it accepted the cancel; if the cancel failed,
-such a task is tracked on as before. If the TES instance reports the task
+such a task is tracked on as before. Either way, the time in a state starts
+again with that state. If the TES instance reports the task
 as finished after the cancel (other than `CANCELED`, e.g., it refused the
 cancel as the task had just finished), the task is tracked on, and the next
 poll stores its final state. If the tracking can't be ended after an accepted

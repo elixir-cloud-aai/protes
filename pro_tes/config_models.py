@@ -119,10 +119,12 @@ class Polling(ConfigModel):
             is set to `SYSTEM_ERROR`, and no longer tracked.
         max_queued_time: Seconds for which the backend may report a task as
             `QUEUED` in a row before it is canceled there and set to
-            `SYSTEM_ERROR`; `0` turns the limit off.
+            `SYSTEM_ERROR` (or `CANCELING`, until a final state or
+            `max_cancel_time`, if the cancel fails while the task is still
+            stuck, or the backend reports it as moved on after the cancel);
+            `0` turns the limit off.
         max_initializing_time: Seconds for which the backend may report a
-            task as `INITIALIZING` in a row before it is canceled there and
-            set to `SYSTEM_ERROR`; `0` turns the limit off.
+            task as `INITIALIZING` in a row, as `max_queued_time`.
     """
 
     wait: Annotated[int, Field(gt=0, lt=CONSUMER_TIMEOUT)] = 3

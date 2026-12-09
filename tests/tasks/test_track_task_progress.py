@@ -2227,6 +2227,40 @@ def test_stuck_cancel_timed_out_not_ended(
     assert document["task"]["state"] == "CANCELING"
 
 
+def test_stuck_cancel_not_retried_after_timeout(
+    tasks: Collection[dict[str, Any]],
+    answers: list[int | str],
+    scheduled: list[dict[str, Any]],
+    polling: Polling,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stuck task past `max_cancel_time` isn't canceled again.
+
+    Also if its tracking can't be ended on that poll (e.g., as a task log was
+    added meanwhile), so that it doesn't end `CANCELED` instead of with the
+    system log.
+    """
+    answers[:] = ["RUNNING"]
+    tasks.update_one(
+        {},
+        {
+            "$set": {
+                "task.state": "CANCELING",
+                "tracking.canceled_at": time.time() - polling.max_cancel_time - 1,
+                "tracking.stuck": "max_queued_time",
+                "tracking.stuck_cancel_at": time.time() - polling.max_wait - 1,
+            }
+        },
+    )
+    monkeypatch.setattr(track_task_progress, "_end_tracking", lambda **kwargs: False)
+    run()
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "CANCELING"
+    assert FakeClient.canceled == []
+    assert len(scheduled) == 1
+
+
 def test_stuck_cancel_retry_succeeds(
     tasks: Collection[dict[str, Any]],
     answers: list[int | str],
@@ -2348,6 +2382,7 @@ def test_stuck_task_moved_on_during_cancel(
     if cancel_fails:
         cli.cancel_task.side_effect = requests.HTTPError("400")
     cli.get_task.return_value = tes.Task(id="remote-1", state=after)
+    before = time.time()
     assert not track_task_progress._stuck_timed_out(
         collection=tasks,
         cli=cli,
@@ -2359,6 +2394,10 @@ def test_stuck_task_moved_on_during_cancel(
     document = tasks.find_one({})
     assert document is not None
     assert document["tracking"]["poll"] == "p1"
+    # the time in a state starts again (e.g., if the backend reports the
+    # task as `QUEUED` again later)
+    assert tracked_state(tasks)[0] == after
+    assert tracked_state(tasks)[1] >= before
     if cancel_fails:
         assert document["task"]["state"] == "QUEUED"
         assert "canceled_at" not in document["tracking"]
@@ -2455,7 +2494,9 @@ def test_stuck_task_canceled_although_cancel_failed(
     assert document is not None
     assert document["task"]["state"] == "SYSTEM_ERROR"
     (system_log,) = document["task"]["logs"][-1]["system_logs"]
-    assert "proTES canceled the task there" in system_log
+    # not attributed to proTES' cancel, which failed
+    assert "proTES canceled the task there" not in system_log
+    assert f"reported it as {after}" in system_log
 
 
 def test_stuck_task_claimed_during_failed_cancel(
