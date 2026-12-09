@@ -86,9 +86,14 @@ instance reports the task as finished after the cancel (other than
 `CANCELED`, e.g., it refused the cancel as the task had just finished), or
 in another unfinished state (e.g., `RUNNING`: the task moved on meanwhile),
 the task is tracked on as before, and the next poll stores what the TES
-instance reports then. If the worker is lost between the cancel and the
-end of the tracking, the task is still tracked, and ends `CANCELED` as its
-TES instance reports (without that system log, and recorded by accounting).
+instance reports then. If the tracking can't be ended after an accepted
+cancel, the task is still tracked, and ends `CANCELED` as its TES instance
+reports (without that system log, and recorded by accounting as a cancel),
+although its owner may not have canceled it: if the worker is lost between
+the cancel and the end of the tracking, another run of the poll took the
+tracking over meanwhile (e.g., a poll that the broker delivered again), a
+task log was added meanwhile, or the owner canceled the task at the same
+moment.
 Raise these limits for TES instances at which tasks may wait longer, e.g.,
 in long queues, or while large inputs are downloaded (`INITIALIZING` at
 TESK). TESK also reports a task as `QUEUED` again after `RUNNING` while the
