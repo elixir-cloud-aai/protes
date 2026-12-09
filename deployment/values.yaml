@@ -153,8 +153,9 @@ tes:
   # (server errors, `[503]` by default) refused it, and the task goes to the
   # next entry; set `refusalStatuses: []` for a TES instance behind a gateway
   # that answers `503` also after forwarding (e.g., Envoy-based proxies such
-  # as Istio), or tasks may run twice (see docs/configuration.md, TES
-  # instances).
+  # as Istio), and for a TES instance whose own `503` may mean that it
+  # created part of the task, or tasks may run twice (see
+  # docs/configuration.md, TES instances).
   # Examples:
   backends: []
   #   - type: ga4gh-tes

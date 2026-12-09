@@ -172,13 +172,19 @@ another server error (e.g., `500`, `502` or `504`; gateways answer them
 also when the TES instance behind them got the request), the task is not
 sent to other TES instances, as it may run already: it fails with
 `SYSTEM_ERROR` (see [Tasks](api.md#tasks)). `refusal_statuses` takes
-server errors (`500` to `599`) only, for TES instances and registries (for
-the TES instances they list); set it to `[]` for a TES instance behind a
-gateway that answers `503` also after it forwarded a request, as such a
-task would otherwise also be sent to the next TES instance, and could run
+server errors (`500` to `599`) only, each at most once, for TES instances
+and registries (for the TES instances they list); set it to `[]` for a TES
+instance behind a gateway that answers `503` also after it forwarded a
+request, as such a task would otherwise also be sent to the next TES instance, and could run
 twice: e.g., Envoy-based proxies (Istio and other service meshes, Contour,
 Envoy Gateway) answer `503` when the TES instance resets the connection
-after it got the request (e.g., a restarting pod). Requests to cancel
+after it got the request (e.g., a restarting pod). TES instances may also
+answer `503` themselves after they created part of a task, e.g., an
+implementation that answers `503` when the API of its cluster fails midway,
+after it stored the task's volume or job: the task may then run there
+too. Check what a `503` of each TES instance (and of every gateway in
+front of it) means, and set `refusal_statuses: []` for those whose `503`
+may mean that the task was created. Requests to cancel
 tasks never count a server error as a refusal. For configured TES
 instances, other failures of TLS handshakes (e.g., an `https` URL of a plain HTTP port) and of proxies count
 as unknown outcomes too, so they stop the failover: check their URLs. For
