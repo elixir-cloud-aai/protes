@@ -50,7 +50,8 @@ paths:
             2xx and 5xx (e.g., `400`, or a redirect) or a server error that
             its configuration counts as
             a refusal (`refusal_statuses`, by default `503`). The task is not
-            kept. It may be submitted again, e.g., later, if the refusals
+            kept (if it can't be deleted, it is kept as `SYSTEM_ERROR`). It
+            may be submitted again, e.g., later, if the refusals
             were temporary, and if those server errors mean a refusal at
             each TES instance, as operators check (see the configuration of
             TES instances in the documentation).

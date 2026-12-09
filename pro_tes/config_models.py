@@ -1,5 +1,6 @@
 """Custom app config models."""
 
+from collections import Counter
 import re
 from typing import Annotated, Any, Literal, Self
 from urllib.parse import SplitResult, urlsplit
@@ -416,7 +417,8 @@ def _unique_statuses(statuses: list[int]) -> list[int]:
     Raises:
         ValueError: A status is listed more than once.
     """
-    twice = sorted({status for status in statuses if statuses.count(status) > 1})
+    # one pass over the statuses
+    twice = sorted(status for status, n in Counter(statuses).items() if n > 1)
     if twice:
         listed = ", ".join(str(status) for status in twice)
         raise ValueError(f"statuses listed more than once: {listed}")

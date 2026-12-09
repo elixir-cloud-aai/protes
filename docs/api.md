@@ -82,7 +82,8 @@ For `POST /tasks`, proTES:
    of the task (plugins may change the response); if no TES instance
    accepts it (within `plugins.defaults.forward_timeout`), the request fails
    with `503 Service Unavailable`, and the task is not kept (it is deleted,
-   with its owner's roles on it). Each TES instance gets its own copy of
+   with its owner's roles on it; if that fails, it is kept as
+   `SYSTEM_ERROR`). Each TES instance gets its own copy of
    the task, in its TES version (see [TES versions](tes-versions.md)), without
    tags under `gateway.`, with the credentials
    of proTES for it (see [Credentials of TES
