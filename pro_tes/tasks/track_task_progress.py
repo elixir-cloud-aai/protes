@@ -862,6 +862,29 @@ def _track_state(
     )
 
 
+def _finished_meanwhile(cli: Any, kwargs: dict[str, Any]) -> bool:
+    """Check whether a backend finished a task before proTES canceled it.
+
+    E.g., if the backend refused the cancel as the task had finished, or
+    accepted it as a no-op.
+
+    Args:
+        cli: Client of the backend.
+        kwargs: Arguments of the poll (cf.
+            :py:func:`task__track_task_progress`).
+
+    Returns:
+        Whether the backend reports a final state other than `CANCELED` (which
+        the cancel of proTES may have caused); `False` if the state can't be
+        got.
+    """
+    try:
+        task = cli.get_task(task_id=kwargs["remote_task_id"])
+    except Exception:
+        return False
+    return task.state in FINISHED_BY_POLLS
+
+
 def _stuck_timed_out(
     collection: Collection[dict[str, Any]],
     cli: Any,
@@ -929,6 +952,13 @@ def _stuck_timed_out(
         )
     else:
         canceled = "proTES canceled the task there"
+    if _finished_meanwhile(cli=cli, kwargs=kwargs):
+        logger.info(
+            "[%s] Finished at its backend %s before the cancel; tracked on",
+            worker_id,
+            backend,
+        )
+        return False
     message = (
         f"proTES: the TES instance {backend} reported the task as {state} for"
         f" more than {limit} seconds (`{setting}`); {canceled}, and no longer"
