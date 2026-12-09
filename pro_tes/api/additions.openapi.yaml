@@ -46,8 +46,9 @@ paths:
           description: >-
             proTES extension: no TES instance accepted the task, as far as
             proTES can tell: none is available for it, none accepted it in
-            time, or each that was tried refused it, with a client error
-            (e.g., `400`) or a server error that its configuration counts as
+            time, or each that was tried refused it, with a status other than
+            2xx and 5xx (e.g., `400`, or a redirect) or a server error that
+            its configuration counts as
             a refusal (`refusal_statuses`, by default `503`). The task is not
             kept. It may be submitted again, e.g., later, if the refusals
             were temporary, and if those server errors mean a refusal at

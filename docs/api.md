@@ -426,8 +426,9 @@ don't submit it again unchanged) and `503 Service Unavailable` (no TES
 instance accepted the task, as far as proTES can tell: it may be
 submitted again if the refusals were temporary, and if the
 `refusal_statuses` of the TES instances mean a refusal there, see [TES
-instances](configuration.md#tes-instances)) to `POST /tasks` and `409 Conflict` to `POST /tasks/{id}:cancel`, with the
-schema `ProblemDetails` (cf.
+instances](configuration.md#tes-instances)) to `POST /tasks` and `409
+Conflict` to `POST /tasks/{id}:cancel`, with the schema `ProblemDetails`
+(cf.
 [`additions.openapi.yaml`](https://github.com/elixir-cloud-aai/protes/blob/dev/pro_tes/api/additions.openapi.yaml)),
 as clients don't get these from TES servers in general; the operations are
 otherwise those of the TES specification. The other errors are those of

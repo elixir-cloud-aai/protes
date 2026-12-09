@@ -174,8 +174,8 @@ sent to other TES instances, as it may run already: it fails with
 `SYSTEM_ERROR` (see [Tasks](api.md#tasks)). `refusal_statuses` takes
 server errors (`500` to `599`) only, each at most once, for TES instances
 and registries (for the TES instances they list); set it to `[]` for a TES
-instance behind a gateway that answers `503` also after it forwarded a request, as such a
-task would otherwise also be sent to the next TES instance, and could run
+instance behind a gateway that answers `503` also after it forwarded a
+request, as such a task would otherwise also be sent to the next TES instance, and could run
 twice: e.g., Envoy-based proxies (Istio and other service meshes, Contour,
 Envoy Gateway) answer `503` when the TES instance resets the connection
 after it got the request (e.g., a restarting pod). TES instances may also
