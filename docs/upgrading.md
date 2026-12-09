@@ -33,7 +33,10 @@ after it forwarded the request (e.g., Envoy-based proxies such as Istio
 and other service meshes, which answer `503` when the TES instance resets
 the connection after it got the request): such a task may then run at
 that TES instance and at the next one. Set `refusal_statuses: []` for
-that entry to keep the earlier behaviour. Clients see the change when
+that entry to keep the earlier behaviour. TES instances may also answer
+`503` themselves after they created part of a task: check what a `503`
+of each TES instance means, and set `refusal_statuses: []` where it may
+mean that the task was created. Clients see the change when
 the last TES instance tried answers `503`, e.g., with a single TES
 instance, when all of them answer `503`, or for tasks pinned to one
 (`gateway.backends`, see [Plugins](plugins.md)): `POST /tasks` now fails with
@@ -47,15 +50,25 @@ settings):** tasks that their TES instance reports as `QUEUED` or
 `INITIALIZING` for more than
 `custom.controllers.post_task.polling.max_queued_time` or
 `max_initializing_time` seconds in a row (new, default 3600 each) are now
-canceled at their TES instance (best effort), set to `SYSTEM_ERROR`, with
-a system log saying why, and no longer tracked (see [Task
-tracking](operations.md#task-tracking)). Earlier versions polled them until
-their TES instance reported another state, however long that took. The
+canceled at their TES instance, set to `SYSTEM_ERROR`, with a system log
+saying why, and no longer tracked (see [Task
+tracking](operations.md#task-tracking)). If that cancel fails while the
+task is still stuck there, or the TES instance accepts it but reports the
+task as moved on, the task is `CANCELING` instead: proTES sends the
+cancel again at most every `polling.max_wait` seconds, stores the final
+state that the TES instance reports, or, after `max_cancel_time`, sets it
+to `SYSTEM_ERROR` with a system log (it may still run there). Earlier
+versions polled them until their TES instance reported another state,
+however long that took. The
 time counts from the first poll of the new version that reports the state,
 so tasks already waiting when the workers are upgraded get the full limit.
 If tasks may wait longer at one of your TES instances, e.g., in the queue of
 an HPC cluster, or while TESK downloads large inputs (`INITIALIZING`),
-raise the limits, or set them to `0` to keep the earlier behaviour:
+raise the limits, or set them to `0` to keep the earlier behaviour. TESK
+reports a task as `QUEUED` again after `RUNNING` while the pod of a later
+executor waits for resources, so tasks with several executors can reach
+`max_queued_time` between executors and lose the work of earlier ones.
+For example:
 
 ```yaml
 custom:
@@ -72,7 +85,9 @@ but finish it within `max_queued_time` and `max_initializing_time`:
 workers of 0.9.0 don't start the time again after failed polls, so a task
 whose TES instance was unreachable while they polled it may fail as soon
 as a worker of 0.10.0 polls it again. Workers of 0.9.0 ignore the new
-limits. Version 0.9.0 refuses the new settings (`refusal_statuses`,
+limits, end stuck tasks that 0.10.0 set to `CANCELING` at
+`max_cancel_time` without the system log, and don't send their cancel
+again. Version 0.9.0 refuses the new settings (`refusal_statuses`,
 `max_queued_time`, `max_initializing_time`; in the chart,
 `refusalStatuses`): don't add them in the same upgrade if pods of 0.9.0
 may still restart, and remove them before you roll back to 0.9.0, or its
