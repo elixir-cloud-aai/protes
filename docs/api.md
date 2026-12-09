@@ -111,9 +111,11 @@ For `POST /tasks`, proTES:
    a task that the TES instance keeps reporting as `QUEUED` or
    `INITIALIZING` for `polling.max_queued_time` or
    `polling.max_initializing_time` seconds (default 3600 each), which is
-   also canceled there; if that cancel fails, or the TES instance reports
-   the task as moved on after it, the task is `CANCELING` instead, and tracked on as a task that its owner canceled (see
-   [Task tracking](operations.md#task-tracking)).
+   also canceled there; if that cancel fails while the task is still
+   stuck there, or the TES instance accepts it but reports the task as
+   moved on, the task is `CANCELING` instead, and tracked on as a task
+   that its owner canceled (see [Task
+   tracking](operations.md#task-tracking)).
 
 proTES keeps the task as received (`task_original`) as well as the task as
 forwarded; the TES instance and the remote identifier of the task are in its
