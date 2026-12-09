@@ -44,11 +44,15 @@ paths:
                 $ref: '#/components/schemas/ProblemDetails'
         503:
           description: >-
-            proTES extension: no TES instance accepted the task (none is
-            available for it, all that were tried refused it, e.g., with
-            `503 Service Unavailable`, or none accepted it in time); the
-            task is not kept, and no TES instance runs it, so it may be
-            submitted again, e.g., later.
+            proTES extension: no TES instance accepted the task, as far as
+            proTES can tell: none is available for it, none accepted it in
+            time, or each that was tried refused it, with a client error
+            (e.g., `400`) or a server error that its configuration counts as
+            a refusal (`refusal_statuses`, by default `503`). The task is not
+            kept. It may be submitted again, e.g., later, if the refusals
+            were temporary, and if those server errors mean a refusal at
+            each TES instance, as operators check (see the configuration of
+            TES instances in the documentation).
           content:
             application/json:
               schema:
