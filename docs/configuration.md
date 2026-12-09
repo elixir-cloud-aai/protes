@@ -172,13 +172,19 @@ another server error (e.g., `500`, `502` or `504`; gateways answer them
 also when the TES instance behind them got the request), the task is not
 sent to other TES instances, as it may run already: it fails with
 `SYSTEM_ERROR` (see [Tasks](api.md#tasks)). `refusal_statuses` takes
-server errors (`500` to `599`) only, for TES instances and registries (for
-the TES instances they list); set it to `[]` for a TES instance behind a
-gateway that answers `503` also after it forwarded a request, as such a
-task would otherwise also be sent to the next TES instance, and could run
+server errors (`500` to `599`) only, each at most once, for TES instances
+and registries (for the TES instances they list); set it to `[]` for a TES
+instance behind a gateway that answers `503` also after it forwarded a
+request, as such a task would otherwise also be sent to the next TES instance, and could run
 twice: e.g., Envoy-based proxies (Istio and other service meshes, Contour,
 Envoy Gateway) answer `503` when the TES instance resets the connection
-after it got the request (e.g., a restarting pod). Requests to cancel
+after it got the request (e.g., a restarting pod). TES instances may also
+answer `503` themselves after they created part of a task, e.g., an
+implementation that answers `503` when the API of its cluster fails midway,
+after it stored the task's volume or job: the task may then run there
+too. Check what a `503` of each TES instance (and of every gateway in
+front of it) means, and set `refusal_statuses: []` for those whose `503`
+may mean that the task was created. Requests to cancel
 tasks never count a server error as a refusal. For configured TES
 instances, other failures of TLS handshakes (e.g., an `https` URL of a plain HTTP port) and of proxies count
 as unknown outcomes too, so they stop the failover: check their URLs. For
@@ -645,16 +651,25 @@ plugins:
   the time again, as does an answer after `attempts` consecutive failed
   polls, so that tasks don't fail all at once after an outage; fewer failed
   polls in between don't). Then, e.g., if the TES instance accepted the task
-  but stalled, the next poll cancels the task at the TES instance (best
-  effort: a failed cancel is logged as `Task not canceled at its backend`),
-  sets it to `SYSTEM_ERROR`, adds a system log naming the state, the
-  setting, the TES instance and whether the cancel failed, ends its tracking
-  and logs a warning (`no longer tracked`). Tasks being canceled are left
-  to `max_cancel_time`. TES instances may report tasks as `INITIALIZING`
-  while they download their inputs (e.g., TESK), and as `QUEUED` while they
-  wait for resources (e.g., in the queue of an HPC cluster, or within a
-  namespace quota): raise the limits (or turn them off) where tasks may take
-  longer;
+  but stalled, the next poll cancels the task at the TES instance; if the
+  TES instance accepted the cancel, the task is set to `SYSTEM_ERROR`, gets a
+  system log naming the state, the setting and the TES instance, its
+  tracking ends, and a warning is logged (`no longer tracked`). If the cancel
+  failed (logged as `Task not canceled at its backend`), and the TES
+  instance doesn't report the task as canceled, the task may still run: it
+  is `CANCELING`, and tracked on until the TES instance reports a
+  final state or `max_cancel_time` passes, and the cancel is sent again at
+  most every `max_wait` seconds; a task that the TES instance reports in
+  another state after the cancel (e.g., `RUNNING`) is `CANCELING` too if the
+  TES instance accepted the cancel, and tracked on as before if not (see
+  [Task tracking](operations.md#task-tracking)). Tasks being
+  canceled are left to `max_cancel_time`. TES instances may report tasks as
+  `INITIALIZING` while they download their inputs (e.g., TESK), and as
+  `QUEUED` while they wait for resources (e.g., in the queue of an HPC
+  cluster, or within a namespace quota; TESK also between two executors, so
+  a task may go from `RUNNING` back to `QUEUED`): raise the limits (or turn
+  them off) where tasks may take longer. The limits apply to all TES
+  instances;
 - `post_task.url_credentials`: what happens to tasks with credentials in the
   URLs of their inputs or outputs (`https://user:password@host/...`): they
   are rejected with `400 Bad Request` (`reject`, the default), or the

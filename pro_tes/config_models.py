@@ -1,11 +1,13 @@
 """Custom app config models."""
 
+from collections import Counter
 import re
 from typing import Annotated, Any, Literal, Self
 from urllib.parse import SplitResult, urlsplit
 
 from foca.plugins.backends import BackendListConfig, RegistryEntry, ServiceEntry
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -92,9 +94,13 @@ class Polling(ConfigModel):
             the time; at most a year.
         max_queued_time: Seconds for which the backend may report a task
             as `QUEUED` in a row (counted from the first poll that reports
-            it so), after which the task is canceled there (best effort), set
-            to `SYSTEM_ERROR`, and no longer tracked; `0` turns the limit off;
-            at most a year.
+            it so), after which the task is canceled there, set to
+            `SYSTEM_ERROR`, and no longer tracked (if the cancel fails while the
+            backend still reports the task as stuck, or the backend accepts
+            it but reports the task as moved on, it is `CANCELING`
+            instead, until its backend reports a final state or
+            `max_cancel_time` passes); `0` turns the limit off; at most a
+            year.
         max_initializing_time: Seconds for which the backend may report a
             task as `INITIALIZING` in a row, as `max_queued_time`.
 
@@ -115,10 +121,12 @@ class Polling(ConfigModel):
             is set to `SYSTEM_ERROR`, and no longer tracked.
         max_queued_time: Seconds for which the backend may report a task as
             `QUEUED` in a row before it is canceled there and set to
-            `SYSTEM_ERROR`; `0` turns the limit off.
+            `SYSTEM_ERROR` (or `CANCELING`, until a final state or
+            `max_cancel_time`, if the cancel fails while the task is still
+            stuck, or the backend reports it as moved on after the cancel);
+            `0` turns the limit off.
         max_initializing_time: Seconds for which the backend may report a
-            task as `INITIALIZING` in a row before it is canceled there and
-            set to `SYSTEM_ERROR`; `0` turns the limit off.
+            task as `INITIALIZING` in a row, as `max_queued_time`.
     """
 
     wait: Annotated[int, Field(gt=0, lt=CONSUMER_TIMEOUT)] = 3
@@ -400,6 +408,33 @@ Unavailable` (RFC 9110, section 15.6.4), which reverse proxies without a
 ready backend, maintenance pages and backends that shed load answer."""
 
 
+def _unique_statuses(statuses: list[int]) -> list[int]:
+    """Check that no refusal status is listed twice.
+
+    As the chart's schema has it (`uniqueItems`), so that the config and the
+    chart accept the same values.
+
+    Args:
+        statuses: Refusal statuses of an entry.
+
+    Returns:
+        The statuses, unchanged.
+
+    Raises:
+        ValueError: A status is listed more than once.
+    """
+    # one pass over the statuses
+    twice = sorted(status for status, n in Counter(statuses).items() if n > 1)
+    if twice:
+        listed = ", ".join(str(status) for status in twice)
+        raise ValueError(f"statuses listed more than once: {listed}")
+    return statuses
+
+
+RefusalStatuses = Annotated[list[RefusalStatus], AfterValidator(_unique_statuses)]
+"""Server error statuses that count as refusals of new tasks, each once."""
+
+
 def _default_refusal_statuses() -> list[int]:
     """Get the refusal statuses of entries by default.
 
@@ -531,7 +566,7 @@ class TesServiceEntry(ServiceEntry):
         identity_tags: Whether tasks relayed to the TES instance carry the
             identity of their submitter (tags `submitter.*`, cf.
             :py:mod:`pro_tes.identity`); off by default.
-        refusal_statuses: Server error statuses (5xx) with which the TES
+        refusal_statuses: Server error statuses (5xx), each once, with which the TES
             instance refuses new tasks, so that they go to the next backend
             (`503` by default); other server errors leave the outcome
             unknown (cf. :py:meth:`pro_tes.ga4gh.tes.backends.TesClient.forward`).
@@ -561,9 +596,7 @@ class TesServiceEntry(ServiceEntry):
     auth: TesAuth = "client_credentials"  # type: ignore[assignment]
     api_key: ApiKey | None = None
     identity_tags: bool = False
-    refusal_statuses: list[RefusalStatus] = Field(
-        default_factory=_default_refusal_statuses
-    )
+    refusal_statuses: RefusalStatuses = Field(default_factory=_default_refusal_statuses)
 
     @model_validator(mode="after")
     def check_api_key(self) -> Self:
@@ -612,7 +645,7 @@ class TesRegistryEntry(RegistryEntry):
         identity_tags: Whether tasks relayed to the TES instances discovered
             in the registry carry the identity of their submitter (tags
             `submitter.*`, cf. :py:mod:`pro_tes.identity`); off by default.
-        refusal_statuses: Server error statuses (5xx) with which the TES
+        refusal_statuses: Server error statuses (5xx), each once, with which the TES
             instances discovered in the registry refuse new tasks (`503` by
             default; cf. :py:class:`TesServiceEntry`).
         **data: Fields of :py:class:`foca.plugins.backends.RegistryEntry`.
@@ -625,9 +658,7 @@ class TesRegistryEntry(RegistryEntry):
     """
 
     identity_tags: bool = False
-    refusal_statuses: list[RefusalStatus] = Field(
-        default_factory=_default_refusal_statuses
-    )
+    refusal_statuses: RefusalStatuses = Field(default_factory=_default_refusal_statuses)
 
 
 _ENTRY_MODELS: dict[str, type[BaseModel]] = {

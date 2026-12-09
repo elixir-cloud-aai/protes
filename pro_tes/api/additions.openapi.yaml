@@ -31,6 +31,34 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
+        502:
+          description: >-
+            proTES extension: a TES instance may have accepted the task
+            without confirming it (e.g., its response timed out, or it
+            answered with a server error that doesn't count as a refusal);
+            the task is kept as `SYSTEM_ERROR`, and may run at that TES
+            instance. Don't submit it again unchanged: it could run twice.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        503:
+          description: >-
+            proTES extension: no TES instance accepted the task, as far as
+            proTES can tell: none is available for it, none accepted it in
+            time, or each that was tried refused it, with a status other than
+            2xx and 5xx (e.g., `400`, or a redirect) or a server error that
+            its configuration counts as
+            a refusal (`refusal_statuses`, by default `503`). The task is not
+            kept (if it can't be deleted, it is kept as `SYSTEM_ERROR`). It
+            may be submitted again, e.g., later, if the refusals
+            were temporary, and if those server errors mean a refusal at
+            each TES instance, as operators check (see the configuration of
+            TES instances in the documentation).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
   /tasks/{id}:cancel:
     post:
       responses:

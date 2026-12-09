@@ -89,8 +89,9 @@ instances](https://protes.readthedocs.io/en/latest/access-control/#user-identity
 TES instances that answer a new task with a server error of
 `refusalStatuses` (`[503]` by default) refused it, so that it goes to the
 next entry; set `refusalStatuses: []` for a TES instance behind a gateway
-that answers `503` also after forwarding a request, as tasks could
-otherwise run twice (see [TES
+that answers `503` also after forwarding a request, and for a TES
+instance whose own `503` may mean that it created part of the task, as
+tasks could otherwise run twice (see [TES
 instances](https://protes.readthedocs.io/en/latest/configuration/#tes-instances)).
 The service infos of TES instances, read for their TES versions (and the API
 paths of discovered ones), are read
