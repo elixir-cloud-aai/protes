@@ -20,14 +20,19 @@ FROM elixircloud/foca:0.23.0-py3.13@sha256:a3b53a07399a1e6c8d9ea192f6b6cd6b16db1
 ## (elixir-cloud-aai/foca#850). These packages are thus the newest of the
 ## build time, not those of the pinned image: the upgrade (and its test,
 ## `test_base_stage_upgrades_openssl_glibc`) can go with the move to a FOCA
-## image that has the fixes
+## image that has the fixes. Without prompts: configuration files modified
+## in the base image keep their version, as in FOCA's own upgrade step. The
+## build fails unless the fixed versions (or later ones) are installed, e.g.,
+## if the configured archives don't offer them
 USER root
 RUN apt-get update --error-on=any \
   && DEBIAN_FRONTEND=noninteractive \
     apt-get install -y --no-install-recommends --only-upgrade \
       -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
       libssl3t64 openssl openssl-provider-legacy libc6 libc-bin \
-  && rm -rf /var/lib/apt/lists/*
+  && rm -rf /var/lib/apt/lists/* \
+  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libssl3t64)" ge 3.5.10-1~deb13u1 \
+  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge 2.41-12+deb13u6
 USER 1000
 
 ##### BUILD #####
