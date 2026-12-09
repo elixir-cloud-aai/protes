@@ -23,7 +23,7 @@ recorded as not accepted with the reason `http_503`. Before, a `503` left
 the outcome unknown: proTES stopped forwarding, stored the task as
 `SYSTEM_ERROR` and answered `502 Bad Gateway`, also when other TES
 instances were free. `500`, `502`, `504` and other server errors still
-stop forwarding. The new setting `refusal_statuses` of entries of
+stop forwarding by default. The new setting `refusal_statuses` of entries of
 `custom.tes.backends` (TES instances, and registries for the TES instances
 they list; `refusalStatuses` in the chart's `tes.backends`) lists the
 server errors that count as refusals, by default `[503]` (see [TES
