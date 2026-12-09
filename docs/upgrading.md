@@ -33,9 +33,10 @@ after it forwarded the request (e.g., Envoy-based proxies such as Istio
 and other service meshes, which answer `503` when the TES instance resets
 the connection after it got the request): such a task may then run at
 that TES instance and at the next one. Set `refusal_statuses: []` for
-that entry to keep the earlier behaviour. Clients see the change for
-tasks pinned to a TES instance (`gateway.backends`, see
-[Plugins](plugins.md)) that answers `503`: `POST /tasks` now fails with
+that entry to keep the earlier behaviour. Clients see the change when
+the last TES instance tried answers `503`, e.g., with a single TES
+instance, when all of them answer `503`, or for tasks pinned to one
+(`gateway.backends`, see [Plugins](plugins.md)): `POST /tasks` now fails with
 `503 Service Unavailable` and the task is not kept, so clients may submit
 it again; before, it failed with `502 Bad Gateway` and the task was kept
 as `SYSTEM_ERROR`. Requests to cancel tasks are unchanged: a `503` leaves
@@ -64,6 +65,18 @@ custom:
         max_queued_time: 86400
         max_initializing_time: 0
 ```
+
+**Rolling updates and rollbacks:** a rolling update from 0.9.0 is
+possible (from 0.8.0, follow [To version 0.9.0](#to-version-090) first),
+but finish it within `max_queued_time` and `max_initializing_time`:
+workers of 0.9.0 don't start the time again after failed polls, so a task
+whose TES instance was unreachable while they polled it may fail as soon
+as a worker of 0.10.0 polls it again. Workers of 0.9.0 ignore the new
+limits. Version 0.9.0 refuses the new settings (`refusal_statuses`,
+`max_queued_time`, `max_initializing_time`; in the chart,
+`refusalStatuses`): don't add them in the same upgrade if pods of 0.9.0
+may still restart, and remove them before you roll back to 0.9.0, or its
+app and worker don't start (the chart of 0.9.0 refuses `refusalStatuses`).
 
 **Tested TES implementations:** CI tested this release against Funnel
 0.12.3 (TES 1.1, by the label `tes.version` and from its service info),
