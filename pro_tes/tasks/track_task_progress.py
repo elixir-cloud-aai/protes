@@ -970,7 +970,8 @@ def _stuck_timed_out(
       (cf. :py:func:`_retry_stuck_cancel`).
 
     For a task that moved on, the time in a state starts again (cf.
-    :py:func:`_track_state`). Not tasks being canceled, which `polling.max_cancel_time` ends.
+    :py:func:`_track_state`). Not tasks being canceled, which
+    `polling.max_cancel_time` ends.
 
     Args:
         collection: Database collection of the tasks.
