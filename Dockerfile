@@ -13,6 +13,27 @@ FROM ghcr.io/astral-sh/uv:0.13.8@sha256:5cc1805e2426484abca4ad46ea783bab281fdb22
 ## image; Dependabot updates the tag and digest together
 ## (`.github/dependabot.yml`)
 FROM elixircloud/foca:0.23.0-py3.13@sha256:a3b53a07399a1e6c8d9ea192f6b6cd6b16db18d10cf10d29aa4cd4d2faec5057 AS base
+## The pinned base image has a vulnerable OpenSSL (3.5.9: CVE-2026-107494,
+## CVE-2026-124709 and others; fixed by 3.5.10) and glibc (2.41-12+deb13u5:
+## CVE-2026-115819 and others; fixed by 2.41-12+deb13u6), both fixed in
+## `trixie-security`, which no FOCA image has yet
+## (elixir-cloud-aai/foca#850). These packages are thus the newest of the
+## build time, not those of the pinned image: the upgrade (and its test,
+## `test_base_stage_upgrades_openssl_glibc`) can go with the move to a FOCA
+## image that has the fixes. Without prompts: configuration files modified
+## in the base image keep their version, as in FOCA's own upgrade step. The
+## build fails unless the fixed versions (or later ones) are installed, e.g.,
+## if the configured archives don't offer them
+USER root
+RUN apt-get update --error-on=any \
+  && DEBIAN_FRONTEND=noninteractive \
+    apt-get install -y --no-install-recommends --only-upgrade \
+      -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+      libssl3t64 openssl openssl-provider-legacy libc6 libc-bin \
+  && rm -rf /var/lib/apt/lists/* \
+  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libssl3t64)" ge 3.5.10-1~deb13u1 \
+  && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge 2.41-12+deb13u6
+USER 1000
 
 ##### BUILD #####
 ## Build the app's wheel, in a stage of its own, so that the image doesn't
