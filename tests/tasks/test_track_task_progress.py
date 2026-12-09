@@ -2110,16 +2110,32 @@ def test_stuck_task_backend_without_credentials(
     )
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        requests.ConnectionError("down"),
+        # e.g., a backend of TES 1.0 that has no running pods for the task yet
+        requests.HTTPError("400"),
+        requests.HTTPError("500"),
+    ],
+)
 def test_stuck_task_cancel_fails(
     tasks: Collection[dict[str, Any]],
     answers: list[int | str],
     scheduled: list[dict[str, Any]],
     polling: Polling,
     caplog: pytest.LogCaptureFixture,
+    error: Exception,
 ) -> None:
-    """A cancel that fails at the backend is logged; the task fails all the same."""
+    """A stuck task whose cancel fails is `CANCELING`, and still tracked.
+
+    As a task that its owner canceled: it may still run at its backend, so
+    only a final state of its backend or `max_cancel_time` ends its tracking
+    (and it counts against the limits of its owner meanwhile); it isn't
+    canceled again.
+    """
     answers[:] = ["INITIALIZING"]
-    FakeClient.cancel_error = requests.ConnectionError("down")
+    FakeClient.cancel_error = error
     tasks.update_one(
         {},
         {
@@ -2129,15 +2145,398 @@ def test_stuck_task_cancel_fails(
             }
         },
     )
+    before = time.time()
     run()
     document = tasks.find_one({})
     assert document is not None
-    assert document["task"]["state"] == "SYSTEM_ERROR"
+    assert document["task"]["state"] == "CANCELING"
+    assert document["tracking"]["canceled_at"] >= before
+    assert document["tracking"]["poll"] != track_task_progress.TRACKING_ENDED
+    assert "finished_at" not in document["tracking"]
     assert FakeClient.canceled == [ARGS["remote_task_id"]]
-    assert not scheduled
     assert "not canceled at its backend" in caplog.text
+    assert "`max_cancel_time`" in caplog.text
+    assert document["tracking"]["stuck"] == "max_initializing_time"
+    # still reported as stuck: kept, not canceled again before `max_wait`
+    (call,) = scheduled
+    scheduled.clear()
+    TRACK.run(**call["kwargs"])
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "CANCELING"
+    assert FakeClient.canceled == [ARGS["remote_task_id"]]
+    # ... then again, once per `max_wait` (best effort)
+    tasks.update_one(
+        {},
+        {"$set": {"tracking.stuck_cancel_at": time.time() - polling.max_wait - 1}},
+    )
+    (call,) = scheduled
+    scheduled.clear()
+    before = time.time()
+    TRACK.run(**call["kwargs"])
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "CANCELING"
+    assert document["tracking"]["stuck_cancel_at"] >= before
+    assert FakeClient.canceled == [ARGS["remote_task_id"]] * 2
+    # ended once `max_cancel_time` has passed
+    tasks.update_one(
+        {},
+        {"$set": {"tracking.canceled_at": time.time() - polling.max_cancel_time - 1}},
+    )
+    (call,) = scheduled
+    scheduled.clear()
+    TRACK.run(**call["kwargs"])
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "SYSTEM_ERROR"
+    assert document["tracking"]["poll"] == track_task_progress.TRACKING_ENDED
+    assert not scheduled
+    system_log = document["task"]["logs"][-1]["system_logs"][-1]
+    assert "`max_initializing_time`" in system_log
+    assert "`max_cancel_time`" in system_log
+    assert "may still run" in system_log
+
+
+def test_stuck_cancel_timed_out_not_ended(
+    tasks: Collection[dict[str, Any]],
+    polling: Polling,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stuck task whose tracking can't be ended at `max_cancel_time` stays.
+
+    E.g., as a task log was added meanwhile: the next poll tries again.
+    """
+    tasks.update_one(
+        {},
+        {
+            "$set": {
+                "task.state": "CANCELING",
+                "tracking.claim": CLAIM,
+                "tracking.canceled_at": time.time() - polling.max_cancel_time - 1,
+                "tracking.stuck": "max_queued_time",
+            }
+        },
+    )
+    monkeypatch.setattr(track_task_progress, "_end_tracking", lambda **kwargs: False)
+    assert not track_task_progress._cancel_timed_out(
+        collection=tasks, worker_id=ARGS["worker_id"], claim=CLAIM
+    )
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "CANCELING"
+
+
+def test_stuck_cancel_not_retried_after_timeout(
+    tasks: Collection[dict[str, Any]],
+    answers: list[int | str],
+    scheduled: list[dict[str, Any]],
+    polling: Polling,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stuck task past `max_cancel_time` isn't canceled again.
+
+    Also if its tracking can't be ended on that poll (e.g., as a task log was
+    added meanwhile), so that it doesn't end `CANCELED` instead of with the
+    system log.
+    """
+    answers[:] = ["RUNNING"]
+    tasks.update_one(
+        {},
+        {
+            "$set": {
+                "task.state": "CANCELING",
+                "tracking.canceled_at": time.time() - polling.max_cancel_time - 1,
+                "tracking.stuck": "max_queued_time",
+                "tracking.stuck_cancel_at": time.time() - polling.max_wait - 1,
+            }
+        },
+    )
+    monkeypatch.setattr(track_task_progress, "_end_tracking", lambda **kwargs: False)
+    run()
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "CANCELING"
+    assert FakeClient.canceled == []
+    assert len(scheduled) == 1
+
+
+def test_stuck_cancel_retry_succeeds(
+    tasks: Collection[dict[str, Any]],
+    answers: list[int | str],
+    scheduled: list[dict[str, Any]],
+    polling: Polling,
+) -> None:
+    """A retried cancel that succeeds ends as the backend then reports."""
+    answers[:] = ["QUEUED", "QUEUED", "QUEUED", "CANCELED"]
+    FakeClient.cancel_error = requests.ConnectionError("down")
+    tasks.update_one(
+        {},
+        {
+            "$set": {
+                "tracking.state": "QUEUED",
+                "tracking.state_since": time.time() - polling.max_queued_time - 1,
+            }
+        },
+    )
+    run()
+    FakeClient.cancel_error = None
+    tasks.update_one(
+        {},
+        {"$set": {"tracking.stuck_cancel_at": time.time() - polling.max_wait - 1}},
+    )
+    (call,) = scheduled
+    scheduled.clear()
+    TRACK.run(**call["kwargs"])
+    assert FakeClient.canceled == [ARGS["remote_task_id"]] * 2
+    (call,) = scheduled
+    scheduled.clear()
+    TRACK.run(**call["kwargs"])
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "CANCELED"
+    assert not scheduled
+
+
+def test_user_cancel_not_retried(
+    tasks: Collection[dict[str, Any]],
+    answers: list[int | str],
+    scheduled: list[dict[str, Any]],
+) -> None:
+    """Tasks that their owners canceled are not canceled again by polls."""
+    answers[:] = ["RUNNING"]
+    tasks.update_one(
+        {},
+        {
+            "$set": {
+                "task.state": "CANCELING",
+                "tracking.canceled_at": time.time(),
+                "tracking.stuck_cancel_at": 0.0,
+            }
+        },
+    )
+    run()
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "CANCELING"
+    assert FakeClient.canceled == []
+    assert len(scheduled) == 1
+
+
+def test_stuck_task_cancel_fails_then_finishes(
+    tasks: Collection[dict[str, Any]],
+    answers: list[int | str],
+    scheduled: list[dict[str, Any]],
+    polling: Polling,
+) -> None:
+    """A stuck task whose cancel failed gets the final state of its backend.
+
+    E.g., if it ran after all.
+    """
+    answers[:] = ["QUEUED", "QUEUED", "COMPLETE"]
+    FakeClient.cancel_error = requests.HTTPError("400")
+    tasks.update_one(
+        {},
+        {
+            "$set": {
+                "tracking.state": "QUEUED",
+                "tracking.state_since": time.time() - polling.max_queued_time - 1,
+            }
+        },
+    )
+    track(scheduled)
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "COMPLETE"
+    assert FakeClient.canceled == [ARGS["remote_task_id"]]
+
+
+@pytest.mark.parametrize("cancel_fails", [False, True])
+@pytest.mark.parametrize("after", ["RUNNING", "INITIALIZING", "PAUSED"])
+def test_stuck_task_moved_on_during_cancel(
+    tasks: Collection[dict[str, Any]],
+    polling: Polling,
+    cancel_fails: bool,
+    after: str,
+) -> None:
+    """A task that its backend reports in another state after the cancel.
+
+    It is tracked on (e.g., it got unstuck as proTES canceled it): in its
+    state if the cancel failed, `CANCELING` if the backend accepted it, so
+    that `max_cancel_time` applies, and the next poll stores what the
+    backend reports then (e.g., that it canceled the task).
+    """
+    tasks.update_one(
+        {},
+        {
+            "$set": {
+                "task.state": "QUEUED",
+                "tracking.poll": "p1",
+                "tracking.claim": CLAIM,
+                "tracking.state": "QUEUED",
+            }
+        },
+    )
+    stuck_since(tasks, polling.max_queued_time + 1)
+    cli = Mock()
+    if cancel_fails:
+        cli.cancel_task.side_effect = requests.HTTPError("400")
+    cli.get_task.return_value = tes.Task(id="remote-1", state=after)
+    before = time.time()
+    assert not track_task_progress._stuck_timed_out(
+        collection=tasks,
+        cli=cli,
+        kwargs={**ARGS, "poll": "p1"},
+        claim=CLAIM,
+        state="QUEUED",
+    )
+    cli.cancel_task.assert_called_once_with(task_id=ARGS["remote_task_id"])
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["tracking"]["poll"] == "p1"
+    # the time in a state starts again (e.g., if the backend reports the
+    # task as `QUEUED` again later)
+    assert tracked_state(tasks)[0] == after
+    assert tracked_state(tasks)[1] >= before
+    if cancel_fails:
+        assert document["task"]["state"] == "QUEUED"
+        assert "canceled_at" not in document["tracking"]
+    else:
+        assert document["task"]["state"] == "CANCELING"
+        assert "canceled_at" in document["tracking"]
+        assert document["tracking"]["stuck"] == "max_queued_time"
+
+
+@pytest.mark.parametrize("cancel_fails", [False, True])
+@pytest.mark.parametrize("after", ["QUEUED", "UNKNOWN", None])
+def test_stuck_task_after_cancel(
+    tasks: Collection[dict[str, Any]],
+    polling: Polling,
+    cancel_fails: bool,
+    after: str | None,
+) -> None:
+    """A task still stuck (or of unknown state) after the cancel.
+
+    Fails, untracked, if the backend accepted the cancel; is `CANCELING`, and
+    tracked on, if not (`None`: the state isn't available).
+    """
+    tasks.update_one(
+        {},
+        {
+            "$set": {
+                "task.state": "QUEUED",
+                "tracking.poll": "p1",
+                "tracking.claim": CLAIM,
+                "tracking.state": "QUEUED",
+            }
+        },
+    )
+    stuck_since(tasks, polling.max_queued_time + 1)
+    cli = Mock()
+    if cancel_fails:
+        cli.cancel_task.side_effect = requests.ConnectionError("down")
+    if after is None:
+        cli.get_task.side_effect = requests.ConnectionError("down")
+    else:
+        cli.get_task.return_value = tes.Task(id="remote-1", state=after)
+    assert (
+        track_task_progress._stuck_timed_out(
+            collection=tasks,
+            cli=cli,
+            kwargs={**ARGS, "poll": "p1"},
+            claim=CLAIM,
+            state="QUEUED",
+        )
+        is not cancel_fails
+    )
+    document = tasks.find_one({})
+    assert document is not None
+    if cancel_fails:
+        assert document["task"]["state"] == "CANCELING"
+        assert "canceled_at" in document["tracking"]
+        assert document["tracking"]["poll"] == "p1"
+    else:
+        assert document["task"]["state"] == "SYSTEM_ERROR"
+        assert document["tracking"]["poll"] == track_task_progress.TRACKING_ENDED
+
+
+@pytest.mark.parametrize("after", ["CANCELING", "CANCELED"])
+def test_stuck_task_canceled_although_cancel_failed(
+    tasks: Collection[dict[str, Any]], polling: Polling, after: str
+) -> None:
+    """A task that its backend cancels although the cancel failed fails, untracked.
+
+    E.g., the cancel timed out, but the backend canceled the task.
+    """
+    tasks.update_one(
+        {},
+        {
+            "$set": {
+                "task.state": "QUEUED",
+                "tracking.poll": "p1",
+                "tracking.claim": CLAIM,
+                "tracking.state": "QUEUED",
+            }
+        },
+    )
+    stuck_since(tasks, polling.max_queued_time + 1)
+    cli = Mock()
+    cli.cancel_task.side_effect = requests.Timeout("slow")
+    cli.get_task.return_value = tes.Task(id="remote-1", state=after)
+    assert track_task_progress._stuck_timed_out(
+        collection=tasks,
+        cli=cli,
+        kwargs={**ARGS, "poll": "p1"},
+        claim=CLAIM,
+        state="QUEUED",
+    )
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "SYSTEM_ERROR"
     (system_log,) = document["task"]["logs"][-1]["system_logs"]
-    assert "failed to cancel the task there (it may still run)" in system_log
+    # not attributed to proTES' cancel, which failed
+    assert "proTES canceled the task there" not in system_log
+    assert f"reported it as {after}" in system_log
+
+
+def test_stuck_task_claimed_during_failed_cancel(
+    tasks: Collection[dict[str, Any]], polling: Polling
+) -> None:
+    """A run whose claim is taken during a failed cancel stores no `CANCELING`.
+
+    The run that claimed it goes on tracking the task.
+    """
+    tasks.update_one(
+        {},
+        {
+            "$set": {
+                "task.state": "QUEUED",
+                "tracking.poll": "p1",
+                "tracking.claim": CLAIM,
+                "tracking.state": "QUEUED",
+            }
+        },
+    )
+    stuck_since(tasks, polling.max_queued_time + 1)
+    cli = Mock()
+
+    def fail(**kwargs: Any) -> None:
+        tasks.update_one({}, {"$set": {"tracking.claim": "other"}})
+        raise requests.ConnectionError("down")
+
+    cli.cancel_task.side_effect = fail
+    cli.get_task.return_value = tes.Task(id="remote-1", state="QUEUED")
+    assert not track_task_progress._stuck_timed_out(
+        collection=tasks,
+        cli=cli,
+        kwargs={**ARGS, "poll": "p1"},
+        claim=CLAIM,
+        state="QUEUED",
+    )
+    document = tasks.find_one({})
+    assert document is not None
+    assert document["task"]["state"] == "QUEUED"
+    assert "canceled_at" not in document["tracking"]
 
 
 def test_stuck_time_restarts_after_outage(

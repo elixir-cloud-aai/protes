@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Checks, after `../check.sh`, that canceling a running task stopped its
-# executor at TESK, as TESK reports `CANCELED` at once, whether or not it did.
+# executor at TESK, as TESK reports `CANCELED` at once, whether or not it did;
+# or, with a marker as argument, the executor of the task with that marker in
+# its command (e.g., of `stuck.sh`).
 # That task is the only one with this marker in its script; `../check.sh` saw it
 # `RUNNING`, which TESK reports once its executor's job exists. Pods are checked,
 # as they may outlive their job, which a cancel deletes. The task canceled
@@ -10,7 +12,7 @@
 # `COMPOSE_FILE` set as for `up`).
 set -euo pipefail
 
-marker=integration-started
+marker="${1:-integration-started}"
 active=""
 for _ in $(seq 60); do
   active="$(docker compose exec -T k3s kubectl get pods --namespace tesk \

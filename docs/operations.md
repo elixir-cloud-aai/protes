@@ -66,18 +66,49 @@ as it accepted them but stalled) are polled on for
 (default 3600 each, `0` turns a limit off; counted from the first poll that
 reports the state; another state starts again, as does the first answer
 after `polling.attempts` consecutive failed polls): then the first poll
-after that time cancels them at the TES instance (best effort; `Task not
-canceled at its backend` if that fails), sets them to `SYSTEM_ERROR`, adds
-a system log to the task naming the state, the limit, the TES instance and
-whether the cancel failed, ends their tracking and logs a warning (`no
-longer tracked`). Raise these limits for TES instances at which tasks may
-wait longer, e.g., in long queues, or while large inputs are downloaded
-(`INITIALIZING` at TESK). If the TES instance reports the task as finished
-after the cancel (other than `CANCELED`, e.g., it refused the cancel as the
-task had just finished), the task is tracked on, and the next poll stores its
-final state. If the worker is lost between the cancel and the
-end of the tracking, the task is still tracked, and ends `CANCELED` as its
-TES instance reports (without that system log, and recorded by accounting).
+after that time cancels them at the TES instance and reads their state
+there again. If the TES instance accepted the cancel (or reports the task
+as `CANCELING` or `CANCELED`), the task is set to `SYSTEM_ERROR`, gets a
+system log naming the state, the limit and the TES instance (and, if the
+cancel failed, that proTES' cancel failed), its tracking ends, and a warning is logged (`no longer tracked`). If the cancel failed
+(logged as `Task not canceled at its backend`, e.g., the TES instance was
+unavailable, or refused to cancel a task that doesn't run yet), and the
+TES instance doesn't report the task as canceled, the task may still run
+there: it is `CANCELING` (logged as `the cancel failed`), and tracked on as
+a task that its owner canceled, until the TES instance reports a final
+state (e.g., the task ran after all, or a later cancel succeeded: then
+`CANCELED`, without a system log), answers
+that it no longer has the task (`CANCELED`), or `polling.max_cancel_time`
+passes (`SYSTEM_ERROR`, with a system log naming the limit and saying that
+the task may still run at the TES instance: check there). Meanwhile, polls
+send the cancel again, at most every `polling.max_wait` seconds and not
+after `polling.max_cancel_time`, while the TES instance reports the task as `QUEUED`, `INITIALIZING`, `RUNNING` or
+`PAUSED` (`Task not canceled at its
+backend again` if that fails); the owner's own cancel changes nothing, as
+the task is being canceled. The task still counts against the owner's [task
+limits](configuration.md#task-limits), and it is recorded by accounting if
+it finishes at the TES instance. The same holds for a task that the TES
+instance reports in another unfinished state (e.g., `RUNNING`: the task
+moved on meanwhile) after it accepted the cancel; if the cancel failed,
+such a task is tracked on as before. Either way, the time in a state starts
+again with that state. If the TES instance reports the task
+as finished after the cancel (other than `CANCELED`, e.g., it refused the
+cancel as the task had just finished), the task is tracked on, and the next
+poll stores its final state. If the tracking can't be ended after an accepted
+cancel, the task is still tracked, and ends `CANCELED` as its TES instance
+reports (without that system log, and recorded by accounting as a cancel),
+although its owner may not have canceled it: if the worker is lost between
+the cancel and the end of the tracking, another run of the poll took the
+tracking over meanwhile (e.g., a poll that the broker delivered again), a
+task log was added meanwhile, or the owner canceled the task at the same
+moment.
+Raise these limits for TES instances at which tasks may wait longer, e.g.,
+in long queues, or while large inputs are downloaded (`INITIALIZING` at
+TESK). TESK also reports a task as `QUEUED` again after `RUNNING` while the
+pod of a later executor waits for resources (e.g., within a namespace
+quota): each change of state starts the time again, but a task with several
+executors that waits that long between two of them is canceled, and the work
+of its earlier executors is lost.
 After `polling.attempts` consecutive failed polls (e.g., while the TES
 instance or the identity provider is down), the state of the task is
 `UNKNOWN` until the TES instance answers again, and polls back off to every

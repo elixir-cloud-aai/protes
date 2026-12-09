@@ -525,6 +525,14 @@ jobs:
       - name: Check TES 1.0 on TESK
         if: ${{ !cancelled() }}
         run: tests/integration/versions.sh "${API}" http://k3s:31567 /ga4gh/tes/v1 1.0
+      # Last, as it restarts proTES with short limits of stuck tasks
+      - name: Check stuck tasks on TESK
+        if: ${{ !cancelled() }}
+        env:
+          TESK_OVERLAY: config-stuck.yaml
+        run: |
+          docker compose up -d --wait --wait-timeout 300 protes protes-worker
+          tests/integration/tesk/stuck.sh "${API}" http://k3s:31567
       - name: Show logs
         if: failure()
         run: |

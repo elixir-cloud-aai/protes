@@ -1,0 +1,11 @@
+# Config overlay for the check of tasks stuck at TESK (`stuck.sh`), on top of
+# `config.yaml` (`TESK_OVERLAY=config-stuck.yaml`, see `compose.yaml`): short
+# limits of the time in `QUEUED` and `INITIALIZING`, so that the check is
+# quick; not for the other checks, whose tasks may wait as long while TESK
+# pulls images
+custom:
+  controllers:
+    post_task:
+      polling:
+        max_queued_time: 30
+        max_initializing_time: 120
