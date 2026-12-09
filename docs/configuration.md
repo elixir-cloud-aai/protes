@@ -652,9 +652,11 @@ plugins:
   failed (logged as `Task not canceled at its backend`), and the TES
   instance doesn't report the task as canceled, the task may still run: it
   is `CANCELING`, and tracked on until the TES instance reports a
-  final state or `max_cancel_time` passes; a task that the TES instance
-  reports in another state after the cancel (e.g., `RUNNING`) is tracked on
-  as before (see [Task tracking](operations.md#task-tracking)). Tasks being
+  final state or `max_cancel_time` passes, and the cancel is sent again at
+  most every `max_wait` seconds; a task that the TES instance reports in
+  another state after the cancel (e.g., `RUNNING`) is `CANCELING` too if the
+  TES instance accepted the cancel, and tracked on as before if not (see
+  [Task tracking](operations.md#task-tracking)). Tasks being
   canceled are left to `max_cancel_time`. TES instances may report tasks as
   `INITIALIZING` while they download their inputs (e.g., TESK), and as
   `QUEUED` while they wait for resources (e.g., in the queue of an HPC

@@ -96,6 +96,13 @@ STUCK_LIMITS = {
     TesState.QUEUED.value: "max_queued_time",
     TesState.INITIALIZING.value: "max_initializing_time",
 }
+# Fields of stored tasks that proTES set to `CANCELING` as their backend held
+# them too long (cf. :py:func:`_stuck_timed_out`): the setting of the limit,
+# and the time (seconds since the epoch) of the last cancel, which polls send
+# again every `polling.max_wait` seconds while the backend reports the task
+# as unfinished (cf. :py:func:`_retry_stuck_cancel`)
+STUCK_FIELD = "tracking.stuck"
+STUCK_CANCEL_AT_FIELD = "tracking.stuck_cancel_at"
 # Field of stored tasks with the time (seconds since the epoch) at which a
 # final state was stored without a poll (`SYSTEM_ERROR` after recovery), as
 # the retention of finished tasks counts from it (`pro_tes.retention`)
@@ -944,19 +951,23 @@ def _stuck_timed_out(
     it is canceled at its backend, and its state is read again. Then:
 
     - If the backend reports a final state other than `CANCELED` (it finished
-      the task before the cancel), or another of the states `QUEUED`,
-      `INITIALIZING`, `RUNNING` or `PAUSED` (the task moved on meanwhile),
-      the task is tracked on, in its state, as before.
-    - Otherwise, if the backend accepted the cancel, or reports the task as
-      `CANCELING` or `CANCELED`, its state is set to `SYSTEM_ERROR`, with a
-      system log naming the limit and the backend (cf.
+      the task before the cancel), the task is tracked on, in its state, as
+      before; so is a task that it reports in another of the states
+      `QUEUED`, `INITIALIZING`, `RUNNING` or `PAUSED` (the task moved on
+      meanwhile) if the cancel failed.
+    - If the backend accepted the cancel and still reports the state,
+      `UNKNOWN` or nothing, or reports the task as `CANCELING` or `CANCELED`
+      (also after a failed cancel), its state is set to `SYSTEM_ERROR`, with
+      a system log naming the limit and the backend (cf.
       :py:func:`_end_tracking`), and no poll claims it any longer.
     - Otherwise (the cancel failed, and the backend still reports the state,
-      `UNKNOWN`, or nothing), the task may still run: it is `CANCELING`, with
-      the time of the cancel, and tracked on as tasks that their owners
+      `UNKNOWN` or nothing; or the backend accepted the cancel, but reports
+      the task as moved on), the task may still run: it is `CANCELING` (cf.
+      :py:func:`_stuck_canceling`), and tracked on as tasks that their owners
       canceled, until its backend reports a final state, or no longer has the
-      task, or `polling.max_cancel_time` passes (cf.
-      :py:func:`_cancel_timed_out`). It isn't canceled again.
+      task, or `polling.max_cancel_time` passes (then with a system log, cf.
+      :py:func:`_cancel_timed_out`); polls send the cancel again meanwhile
+      (cf. :py:func:`_retry_stuck_cancel`).
 
     Not tasks being canceled, which `polling.max_cancel_time` ends.
 
@@ -995,7 +1006,8 @@ def _stuck_timed_out(
     else:
         canceled = True
     after = _state_after_cancel(cli=cli, kwargs=kwargs)
-    if after in FINISHED_BY_POLLS or (after in States.CANCELABLE and after != state):
+    moved_on = after in States.CANCELABLE and after != state
+    if after in FINISHED_BY_POLLS or (moved_on and not canceled):
         logger.info(
             "[%s] %s at its backend %s after the cancel; tracked on",
             worker_id,
@@ -1003,11 +1015,17 @@ def _stuck_timed_out(
             backend,
         )
         return False
-    if not canceled and after not in (
-        TesState.CANCELING.value,
-        TesState.CANCELED.value,
+    if moved_on or (
+        not canceled
+        and after not in (TesState.CANCELING.value, TesState.CANCELED.value)
     ):
-        _cancel_failed(collection=collection, query=query, kwargs=kwargs, limit=limit)
+        _stuck_canceling(
+            collection=collection,
+            query=query,
+            kwargs=kwargs,
+            setting=setting,
+            canceled=canceled,
+        )
         return False
     message = (
         f"proTES: the TES instance {backend} reported the task as {state} for"
@@ -1029,17 +1047,22 @@ def _stuck_timed_out(
     return True
 
 
-def _cancel_failed(
+def _stuck_canceling(
     collection: Collection[dict[str, Any]],
     query: dict[str, Any],
     kwargs: dict[str, Any],
-    limit: int,
+    setting: str,
+    canceled: bool,
 ) -> None:
-    """Set a stuck task whose cancel failed to `CANCELING`.
+    """Set a stuck task that proTES canceled, but that may still run, to `CANCELING`.
 
-    With the time of the cancel, so that `polling.max_cancel_time` ends its
-    tracking unless its backend reports a final state before (cf.
-    :py:func:`_stuck_timed_out`).
+    That is, if the cancel failed, or the backend accepted it but reports the
+    task as running on (cf. :py:func:`_stuck_timed_out`). With the time of the
+    cancel, so that `polling.max_cancel_time` ends its tracking unless its
+    backend reports a final state before, and with the setting of the limit
+    (`STUCK_FIELD`), so that polls send the cancel again (cf.
+    :py:func:`_retry_stuck_cancel`) and the end of the tracking says why
+    (cf. :py:func:`_cancel_timed_out`).
 
     Args:
         collection: Database collection of the tasks.
@@ -1047,28 +1070,87 @@ def _cancel_failed(
             that the run of the poll still holds the tracking.
         kwargs: Arguments of the poll (cf.
             :py:func:`task__track_task_progress`).
-        limit: Seconds of the limit that the task exceeded.
+        setting: Setting of the limit that the task exceeded.
+        canceled: Whether the backend accepted the cancel.
     """
+    now = time.time()
     result = collection.update_one(
         query,
         {
             "$set": {
                 "task.state": TesState.CANCELING.value,
-                CANCELED_AT_FIELD: time.time(),
+                CANCELED_AT_FIELD: now,
+                STUCK_FIELD: setting,
+                STUCK_CANCEL_AT_FIELD: now,
             }
         },
     )
     if not result.modified_count:
         return
     logger.warning(
-        "[%s] %s: its backend %s held it for more than %d seconds, and the"
-        " cancel failed; it may still run there, and is tracked until it"
-        " finishes there or `max_cancel_time` passes",
+        "[%s] %s: its backend %s held it too long (`%s`), and %s; it may still"
+        " run there, and is tracked until it finishes there or"
+        " `max_cancel_time` passes",
         kwargs["worker_id"],
         TesState.CANCELING.value,
         strip_auth(kwargs["remote_host"]),
-        limit,
+        setting,
+        "reports it as running on after the cancel"
+        if canceled
+        else "the cancel failed",
     )
+
+
+def _retry_stuck_cancel(
+    collection: Collection[dict[str, Any]],
+    cli: Any,
+    kwargs: dict[str, Any],
+    claim: str,
+) -> None:
+    """Cancel a stuck task that proTES is canceling again, best effort.
+
+    Only tasks that proTES set to `CANCELING` as their backend held them too
+    long (`STUCK_FIELD`, cf. :py:func:`_stuck_canceling`), not tasks that
+    their owners canceled, and at most once per `polling.max_wait` seconds.
+
+    Args:
+        collection: Database collection of the tasks.
+        cli: Client of the backend.
+        kwargs: Arguments of the poll (cf.
+            :py:func:`task__track_task_progress`).
+        claim: Token of the run of the poll, which must still hold the
+            tracking (cf. :py:func:`_claim`).
+    """
+    max_wait = get_custom_config(CustomConfig).controllers.post_task.polling.max_wait
+    # the time first, so that another run of the poll doesn't send it too
+    result = collection.update_one(
+        {
+            "worker_id": kwargs["worker_id"],
+            "task.state": TesState.CANCELING.value,
+            CLAIM_FIELD: claim,
+            STUCK_FIELD: {"$exists": True},
+            STUCK_CANCEL_AT_FIELD: {"$lt": time.time() - max_wait},
+        },
+        {"$set": {STUCK_CANCEL_AT_FIELD: time.time()}},
+    )
+    if not result.modified_count:
+        return
+    try:
+        cli.cancel_task(task_id=kwargs["remote_task_id"])
+    except Exception as exc:
+        logger.warning(
+            "[%s] Task not canceled at its backend %s again: %s: %s",
+            kwargs["worker_id"],
+            strip_auth(kwargs["remote_host"]),
+            type(exc).__name__,
+            exc,
+        )
+    else:
+        logger.info(
+            "[%s] Canceled at its backend %s again",
+            kwargs["worker_id"],
+            strip_auth(kwargs["remote_host"]),
+        )
 
 
 def _gone_timed_out(
@@ -1136,7 +1218,10 @@ def _cancel_timed_out(
     `polling.max_cancel_time` seconds ago, e.g., at a backend that was
     decommissioned, keeps failing, or keeps reporting the task as running: its
     state is set to `SYSTEM_ERROR`, as it may still run at its backend, and no
-    poll claims it any longer (also not a poll delivered again).
+    poll claims it any longer (also not a poll delivered again). Tasks that
+    proTES canceled as their backend held them too long (cf.
+    :py:func:`_stuck_canceling`) get a system log saying so (cf.
+    :py:func:`_end_tracking`).
 
     Args:
         collection: Database collection of the tasks.
@@ -1150,22 +1235,43 @@ def _cancel_timed_out(
     max_cancel_time = get_custom_config(
         CustomConfig
     ).controllers.post_task.polling.max_cancel_time
-    result = collection.update_one(
-        {
-            "worker_id": worker_id,
-            "task.state": TesState.CANCELING.value,
-            CLAIM_FIELD: claim,
-            CANCELED_AT_FIELD: {"$lt": time.time() - max_cancel_time},
-        },
-        {
-            "$set": {
-                "task.state": TesState.SYSTEM_ERROR.value,
-                POLL_FIELD: TRACKING_ENDED,
-                FINISHED_AT_FIELD: time.time(),
-            }
-        },
-    )
-    if not result.modified_count:
+    query: dict[str, Any] = {
+        "worker_id": worker_id,
+        "task.state": TesState.CANCELING.value,
+        CLAIM_FIELD: claim,
+        CANCELED_AT_FIELD: {"$lt": time.time() - max_cancel_time},
+    }
+    document = collection.find_one(query, projection={STUCK_FIELD: True})
+    if document is None:
+        return False
+    setting = (document.get("tracking") or {}).get("stuck")
+    if setting:
+        # canceled by proTES, not by its owner: a system log says why
+        ended = _end_tracking(
+            collection=collection,
+            query={**query, STUCK_FIELD: setting},
+            message=(
+                "proTES: the TES instance held the task too long"
+                f" (`{setting}`), and didn't finish it within"
+                f" {max_cancel_time} seconds of proTES' cancel"
+                " (`max_cancel_time`); proTES no longer tracks it, and it may"
+                " still run there"
+            ),
+        )
+    else:
+        ended = bool(
+            collection.update_one(
+                query,
+                {
+                    "$set": {
+                        "task.state": TesState.SYSTEM_ERROR.value,
+                        POLL_FIELD: TRACKING_ENDED,
+                        FINISHED_AT_FIELD: time.time(),
+                    }
+                },
+            ).modified_count
+        )
+    if not ended:
         return False
     logger.warning(
         "[%s] %s: not canceled within %d seconds (`max_cancel_time`); no longer"
@@ -1375,10 +1481,13 @@ def _poll_unfinished(
         state: Unfinished state that the backend reported.
     """
     worker_id = kwargs["worker_id"]
-    if stored_state == TesState.CANCELING.value and _cancel_timed_out(
-        collection=collection, worker_id=worker_id, claim=claim
-    ):
-        return
+    if stored_state == TesState.CANCELING.value:
+        if _cancel_timed_out(collection=collection, worker_id=worker_id, claim=claim):
+            return
+        if state in States.CANCELABLE:
+            _retry_stuck_cancel(
+                collection=collection, cli=cli, kwargs=kwargs, claim=claim
+            )
     if state != stored_state:
         _store_state(
             collection=collection, worker_id=worker_id, state=state, claim=claim

@@ -180,6 +180,8 @@ check POST /tasks 200 '.id | length > 0' \
 refused="$(jq -r .id "${body}")"
 await_state "${refused}" CANCELING
 await_state "${refused}" SYSTEM_ERROR
+check GET "/tasks/${refused}?view=FULL" 200 \
+  '.logs[-1].system_logs[-1] | contains("max_queued_time") and contains("max_cancel_time")'
 check GET "/tasks/${refused}?view=BASIC" 200 \
   '.tags["gateway.backend"] == "http://fake-tes-10:8080"'
 refused_remote="$(jq -r '.tags["gateway.backend_task_id"]' "${body}")"
