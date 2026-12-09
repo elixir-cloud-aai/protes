@@ -649,8 +649,9 @@ plugins:
   TES instance accepted the cancel, the task is set to `SYSTEM_ERROR`, gets a
   system log naming the state, the setting and the TES instance, its
   tracking ends, and a warning is logged (`no longer tracked`). If the cancel
-  failed (logged as `Task not canceled at its backend`), the task may still
-  run: it is `CANCELING`, and tracked on until the TES instance reports a
+  failed (logged as `Task not canceled at its backend`), and the TES
+  instance doesn't report the task as canceled, the task may still run: it
+  is `CANCELING`, and tracked on until the TES instance reports a
   final state or `max_cancel_time` passes; a task that the TES instance
   reports in another state after the cancel (e.g., `RUNNING`) is tracked on
   as before (see [Task tracking](operations.md#task-tracking)). Tasks being

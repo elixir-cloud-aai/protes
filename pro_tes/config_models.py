@@ -93,9 +93,11 @@ class Polling(ConfigModel):
         max_queued_time: Seconds for which the backend may report a task
             as `QUEUED` in a row (counted from the first poll that reports
             it so), after which the task is canceled there, set to
-            `SYSTEM_ERROR`, and no longer tracked (if the cancel fails, it is
-            `CANCELING` until `max_cancel_time` instead); `0` turns the limit
-            off; at most a year.
+            `SYSTEM_ERROR`, and no longer tracked (if the cancel fails, and the
+            backend doesn't report the task as canceled, it is `CANCELING`
+            instead, until its backend reports a final state or
+            `max_cancel_time` passes); `0` turns the limit off; at most a
+            year.
         max_initializing_time: Seconds for which the backend may report a
             task as `INITIALIZING` in a row, as `max_queued_time`.
 
