@@ -83,6 +83,19 @@ CANCELED_AT_FIELD = "tracking.canceled_at"
 GONE_SINCE_FIELD = "tracking.gone_since"
 # Status codes of backends that no longer have a task
 GONE_STATUSES = frozenset({HTTPStatus.NOT_FOUND, HTTPStatus.GONE})
+# Fields of stored tasks with the unfinished state that their backend reported
+# last, and the time (seconds since the epoch) of the first of the consecutive
+# polls that reported it (fewer than `polling.attempts` failed polls in
+# between don't count, more start it again), after which their tracking gives
+# up in some states (`STUCK_LIMITS`)
+STATE_FIELD = "tracking.state"
+STATE_SINCE_FIELD = "tracking.state_since"
+# Settings of `polling` with the seconds that backends may report tasks in a
+# state in a row, by state
+STUCK_LIMITS = {
+    TesState.QUEUED.value: "max_queued_time",
+    TesState.INITIALIZING.value: "max_initializing_time",
+}
 # Field of stored tasks with the time (seconds since the epoch) at which a
 # final state was stored without a poll (`SYSTEM_ERROR` after recovery), as
 # the retention of finished tasks counts from it (`pro_tes.retention`)
@@ -770,6 +783,202 @@ def _deleted_after_cancel(
     return True
 
 
+def _end_tracking(
+    collection: Collection[dict[str, Any]], query: dict[str, Any], message: str
+) -> bool:
+    """Set a task to `SYSTEM_ERROR` with a system log, and end its tracking.
+
+    The system log is added to the last task log (a new one if the task has
+    none); no poll claims the task any longer (also not a poll delivered
+    again).
+
+    Args:
+        collection: Database collection of the tasks.
+        query: Conditions of the task, e.g., that the run of the poll still
+            holds the tracking, and that its time is up.
+        message: System log saying why.
+
+    Returns:
+        Whether the tracking of the task ended: not if the task doesn't match
+        the query (any more), or if a task log was added meanwhile (then the
+        next poll tries again).
+    """
+    query = dict(query)
+    fields: dict[str, Any] = {
+        "task.state": TesState.SYSTEM_ERROR.value,
+        POLL_FIELD: TRACKING_ENDED,
+        FINISHED_AT_FIELD: time.time(),
+    }
+    # logs whole, as projections of their fields drop elements that aren't
+    # documents; only of tasks whose time is up
+    document = collection.find_one(query, projection={"task.logs": True})
+    if document is None:
+        return False
+    logs = (document.get("task") or {}).get("logs")
+    if isinstance(logs, list) and logs and isinstance(logs[-1], dict):
+        # replaced rather than appended to, as it may be `null`; only if no
+        # task log was added meanwhile (then the next poll tries again)
+        query["task.logs"] = {"$size": len(logs)}
+        fields[f"task.logs.{len(logs) - 1}.system_logs"] = [
+            *(logs[-1].get("system_logs") or []),
+            message,
+        ]
+    elif not logs:
+        # missing, `null` or empty: a task log with the system log only
+        query["task.logs"] = {"$size": 0} if isinstance(logs, list) else None
+        fields["task.logs"] = [{"logs": [], "outputs": [], "system_logs": [message]}]
+    result = collection.update_one(query, {"$set": fields})
+    return bool(result.modified_count)
+
+
+def _track_state(
+    collection: Collection[dict[str, Any]],
+    kwargs: dict[str, Any],
+    claim: str,
+    state: str,
+) -> None:
+    """Store the unfinished state that the backend reports, if it is new.
+
+    With the time of the poll (`STATE_SINCE_FIELD`), from which the time
+    that the backend reports a task in a state counts (cf.
+    :py:func:`_stuck_timed_out`); another state starts it again.
+
+    Args:
+        collection: Database collection of the tasks.
+        kwargs: Arguments of the poll (cf.
+            :py:func:`task__track_task_progress`).
+        claim: Token of the run of the poll, which must still hold the
+            tracking (cf. :py:func:`_claim`).
+        state: Unfinished state that the backend reported.
+    """
+    collection.update_one(
+        {
+            "worker_id": kwargs["worker_id"],
+            POLL_FIELD: kwargs["poll"],
+            CLAIM_FIELD: claim,
+            STATE_FIELD: {"$ne": state},
+        },
+        {"$set": {STATE_FIELD: state, STATE_SINCE_FIELD: time.time()}},
+    )
+
+
+def _finished_meanwhile(cli: Any, kwargs: dict[str, Any]) -> bool:
+    """Check whether a backend finished a task before proTES canceled it.
+
+    E.g., if the backend refused the cancel as the task had finished, or
+    accepted it as a no-op.
+
+    Args:
+        cli: Client of the backend.
+        kwargs: Arguments of the poll (cf.
+            :py:func:`task__track_task_progress`).
+
+    Returns:
+        Whether the backend reports a final state other than `CANCELED` (which
+        the cancel of proTES may have caused); `False` if the state can't be
+        got.
+    """
+    try:
+        task = cli.get_task(task_id=kwargs["remote_task_id"])
+    except Exception:
+        return False
+    return task.state in FINISHED_BY_POLLS
+
+
+def _stuck_timed_out(
+    collection: Collection[dict[str, Any]],
+    cli: Any,
+    kwargs: dict[str, Any],
+    claim: str,
+    state: str,
+) -> bool:
+    """End the tracking of a task that its backend holds in a state too long.
+
+    That is, of a task that its backend has reported in state `QUEUED` or
+    `INITIALIZING` for more than `polling.max_queued_time` or
+    `polling.max_initializing_time` seconds in a row (since
+    `STATE_SINCE_FIELD`; `0` turns a limit off), e.g., as the backend stalled:
+    it is canceled at its backend (best effort: a failed cancel is logged),
+    and then its state is set to `SYSTEM_ERROR`, with a system log naming the
+    limit, the backend and whether the cancel failed (cf.
+    :py:func:`_end_tracking`), and no poll claims it any longer. Not tasks
+    being canceled, which `polling.max_cancel_time` ends.
+
+    Args:
+        collection: Database collection of the tasks.
+        cli: Client of the backend.
+        kwargs: Arguments of the poll (cf.
+            :py:func:`task__track_task_progress`), which must still track the
+            task.
+        claim: Token of the run of the poll, which must still hold the
+            tracking (cf. :py:func:`_claim`).
+        state: Unfinished state that the backend reported.
+
+    Returns:
+        Whether the tracking of the task ended.
+    """
+    setting = STUCK_LIMITS.get(state)
+    if setting is None:
+        return False
+    polling = get_custom_config(CustomConfig).controllers.post_task.polling
+    limit: int = getattr(polling, setting)
+    if not limit:
+        return False
+    worker_id = kwargs["worker_id"]
+    backend = strip_auth(kwargs["remote_host"])
+    query: dict[str, Any] = {
+        "worker_id": worker_id,
+        # not `CANCELING` (cf. :py:func:`_cancel_timed_out`)
+        "task.state": {"$in": States.CANCELABLE + States.UNDEFINED},
+        POLL_FIELD: kwargs["poll"],
+        CLAIM_FIELD: claim,
+        STATE_FIELD: state,
+        STATE_SINCE_FIELD: {"$lt": time.time() - limit},
+    }
+    if collection.find_one(query, projection={"_id": True}) is None:
+        return False
+    # before the tracking ends, so that the task is still tracked if the
+    # worker is lost meanwhile (its backend then reports it as canceled)
+    try:
+        cli.cancel_task(task_id=kwargs["remote_task_id"])
+    except Exception as exc:
+        canceled = "proTES failed to cancel the task there (it may still run)"
+        logger.warning(
+            "[%s] Task not canceled at its backend %s: %s: %s",
+            worker_id,
+            backend,
+            type(exc).__name__,
+            exc,
+        )
+    else:
+        canceled = "proTES canceled the task there"
+    if _finished_meanwhile(cli=cli, kwargs=kwargs):
+        logger.info(
+            "[%s] Finished at its backend %s before the cancel; tracked on",
+            worker_id,
+            backend,
+        )
+        return False
+    message = (
+        f"proTES: the TES instance {backend} reported the task as {state} for"
+        f" more than {limit} seconds (`{setting}`); {canceled}, and no longer"
+        " tracks it"
+    )
+    if not _end_tracking(collection=collection, query=query, message=message):
+        return False
+    logger.warning(
+        "[%s] %s: its backend %s reported it as %s for more than %d seconds"
+        " (`%s`); no longer tracked",
+        worker_id,
+        TesState.SYSTEM_ERROR.value,
+        backend,
+        state,
+        limit,
+        setting,
+    )
+    return True
+
+
 def _gone_timed_out(
     collection: Collection[dict[str, Any]],
     worker_id: str,
@@ -805,11 +1014,6 @@ def _gone_timed_out(
         f" 404 Not Found or 410 Gone for more than {max_gone_time} seconds);"
         " the task is no longer tracked"
     )
-    fields: dict[str, Any] = {
-        "task.state": TesState.SYSTEM_ERROR.value,
-        POLL_FIELD: TRACKING_ENDED,
-        FINISHED_AT_FIELD: time.time(),
-    }
     query: dict[str, Any] = {
         "worker_id": worker_id,
         # not `CANCELING`, e.g., if canceled meanwhile (cf.
@@ -819,26 +1023,7 @@ def _gone_timed_out(
         CLAIM_FIELD: claim,
         GONE_SINCE_FIELD: {"$lt": time.time() - max_gone_time},
     }
-    # logs whole, as projections of their fields drop elements that aren't
-    # documents; only of tasks whose time is up
-    document = collection.find_one(query, projection={"task.logs": True})
-    if document is None:
-        return False
-    logs = (document.get("task") or {}).get("logs")
-    if isinstance(logs, list) and logs and isinstance(logs[-1], dict):
-        # replaced rather than appended to, as it may be `null`; only if no
-        # task log was added meanwhile (then the next poll tries again)
-        query["task.logs"] = {"$size": len(logs)}
-        fields[f"task.logs.{len(logs) - 1}.system_logs"] = [
-            *(logs[-1].get("system_logs") or []),
-            message,
-        ]
-    elif not logs:
-        # missing, `null` or empty: a task log with the system log only
-        query["task.logs"] = {"$size": 0} if isinstance(logs, list) else None
-        fields["task.logs"] = [{"logs": [], "outputs": [], "system_logs": [message]}]
-    result = collection.update_one(query, {"$set": fields})
-    if not result.modified_count:
+    if not _end_tracking(collection=collection, query=query, message=message):
         return False
     logger.warning(
         "[%s] %s: its backend no longer has the task (for more than %d seconds,"
@@ -1023,6 +1208,12 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0) -
                 state=TesState.UNKNOWN.value,
                 claim=claim,
             )
+            # the time in a state starts again once the backend answers, so
+            # that an outage doesn't end the tracking of all its waiting tasks
+            collection.update_one(
+                {"worker_id": worker_id, CLAIM_FIELD: claim},
+                {"$unset": {STATE_FIELD: "", STATE_SINCE_FIELD: ""}},
+            )
         _schedule(
             collection=collection,
             kwargs=kwargs,
@@ -1034,23 +1225,13 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0) -
 
     stored = db_client.get_document(projection={"_id": False, "task.state": True})
     if response.state not in States.FINISHED:
-        if stored.task.state == TesState.CANCELING.value and _cancel_timed_out(
-            collection=collection, worker_id=worker_id, claim=claim
-        ):
-            return
-        if response.state != stored.task.state:
-            _store_state(
-                collection=collection,
-                worker_id=worker_id,
-                state=str(response.state),
-                claim=claim,
-            )
-        _schedule(
+        _poll_unfinished(
             collection=collection,
+            cli=cli,
             kwargs=kwargs,
             claim=claim,
-            failures=0,
-            unfinished=True,
+            stored_state=stored.task.state,
+            state=str(response.state),
         )
         return
     # the worker was lost after storing it, before the message was acknowledged:
@@ -1074,6 +1255,53 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0) -
         claim=claim,
         response=response,
         redelivered=redelivered,
+    )
+
+
+def _poll_unfinished(
+    collection: Collection[dict[str, Any]],
+    cli: Any,
+    kwargs: dict[str, Any],
+    claim: str,
+    stored_state: TesState | None,
+    state: str,
+) -> None:
+    """Store the unfinished state of a poll, and schedule the next poll.
+
+    Unless the tracking of the task ends: of a task still being canceled after
+    `polling.max_cancel_time` (cf. :py:func:`_cancel_timed_out`), or of one
+    that its backend holds in a state too long (cf.
+    :py:func:`_stuck_timed_out`).
+
+    Args:
+        collection: Database collection of the tasks.
+        cli: Client of the backend.
+        kwargs: Arguments of the poll (cf.
+            :py:func:`task__track_task_progress`).
+        claim: Token of the run of the poll (cf. :py:func:`_claim`).
+        stored_state: State of the stored task.
+        state: Unfinished state that the backend reported.
+    """
+    worker_id = kwargs["worker_id"]
+    if stored_state == TesState.CANCELING.value and _cancel_timed_out(
+        collection=collection, worker_id=worker_id, claim=claim
+    ):
+        return
+    if state != stored_state:
+        _store_state(
+            collection=collection, worker_id=worker_id, state=state, claim=claim
+        )
+    _track_state(collection=collection, kwargs=kwargs, claim=claim, state=state)
+    if _stuck_timed_out(
+        collection=collection, cli=cli, kwargs=kwargs, claim=claim, state=state
+    ):
+        return
+    _schedule(
+        collection=collection,
+        kwargs=kwargs,
+        claim=claim,
+        failures=0,
+        unfinished=True,
     )
 
 
@@ -1187,10 +1415,14 @@ def task__track_task_progress(
     too. Other unfinished tasks are `SYSTEM_ERROR`, and tracking ends, once
     their backend has answered for more than `polling.max_gone_time` seconds
     that it no longer has them (`404`, `410`; any other answer resets the
-    time). Polls that fail because MongoDB is unavailable are retried, with the
-    same arguments, after up to `polling.max_wait` seconds, until it is
-    available again; polls that fail because the broker is unavailable go back
-    to it. Each run of a poll claims the tracking with a token of its own, and
+    time), and so are tasks that their backend has reported as `QUEUED` or
+    `INITIALIZING` for more than `polling.max_queued_time` or
+    `polling.max_initializing_time` seconds in a row, which are canceled
+    there too (see :py:func:`_stuck_timed_out`). Polls that fail because
+    MongoDB is unavailable are retried, with the same arguments, after up to
+    `polling.max_wait` seconds, until it is available again; polls that fail
+    because the broker is unavailable go back to it. Each run of a poll claims
+    the tracking with a token of its own, and
     a stale run (e.g., delivered again after `consumer_timeout` while it still
     ran) stores no unfinished state, ends no tracking and schedules no poll
     once a later run has claimed it (see :py:func:`_claim`); it may still store

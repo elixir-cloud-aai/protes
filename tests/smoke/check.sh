@@ -148,6 +148,18 @@ await_state "${held}" RUNNING
 check POST "/tasks/${held}:cancel" 200 '. == {}'
 check GET "/tasks/${held}?view=MINIMAL" 200 '.state == "CANCELING" or .state == "CANCELED"'
 await_state "${held}" CANCELED
+# Tasks that a backend holds in `INITIALIZING` for longer than
+# `max_initializing_time` (`config.yaml`) are canceled there, and fail with a
+# system log saying why
+check POST /tasks 200 '.id | length > 0' \
+  '{"tags": {"fake.hold": "INITIALIZING", "gateway.backends":
+    "{\"type\": \"allow\", \"backends\": [\"http://fake-tes:8080\"]}"},
+    "executors": [{"image": "alpine", "command": ["true"]}]}'
+stuck="$(jq -r .id "${body}")"
+await_state "${stuck}" INITIALIZING
+await_state "${stuck}" SYSTEM_ERROR
+check GET "/tasks/${stuck}?view=FULL" 200 \
+  '.logs[-1].system_logs[-1] | contains("max_initializing_time")'
 # Unknown tasks are forbidden, as tasks of others are
 check GET /tasks/UNKNWN 403 '.status == 403'
 # Access control: no token (but the service info is public), no role, other
