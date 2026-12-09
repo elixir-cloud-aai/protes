@@ -66,18 +66,36 @@ as it accepted them but stalled) are polled on for
 (default 3600 each, `0` turns a limit off; counted from the first poll that
 reports the state; another state starts again, as does the first answer
 after `polling.attempts` consecutive failed polls): then the first poll
-after that time cancels them at the TES instance (best effort; `Task not
-canceled at its backend` if that fails), sets them to `SYSTEM_ERROR`, adds
-a system log to the task naming the state, the limit, the TES instance and
-whether the cancel failed, ends their tracking and logs a warning (`no
-longer tracked`). Raise these limits for TES instances at which tasks may
-wait longer, e.g., in long queues, or while large inputs are downloaded
-(`INITIALIZING` at TESK). If the TES instance reports the task as finished
-after the cancel (other than `CANCELED`, e.g., it refused the cancel as the
-task had just finished), the task is tracked on, and the next poll stores its
-final state. If the worker is lost between the cancel and the
+after that time cancels them at the TES instance and reads their state
+there again. If the TES instance accepted the cancel (or reports the task
+as `CANCELING` or `CANCELED`), the task is set to `SYSTEM_ERROR`, gets a
+system log naming the state, the limit and the TES instance, its tracking
+ends, and a warning is logged (`no longer tracked`). If the cancel failed
+(logged as `Task not canceled at its backend`, e.g., the TES instance was
+unavailable, or refused to cancel a task that doesn't run yet), the task
+may still run there: it is `CANCELING` (logged as `the cancel failed`), and
+tracked on as a task that its owner canceled, until the TES instance
+reports a final state (e.g., the task ran after all), answers that it no
+longer has the task (`CANCELED`), or `polling.max_cancel_time` passes
+(`SYSTEM_ERROR`, without a system log; the task may still run at the TES
+instance: check there). proTES doesn't send the cancel again, and the owner
+can't cancel the task meanwhile, as it is being canceled; it still counts
+against the owner's [task limits](configuration.md#task-limits), and it is
+recorded by accounting if it finishes at the TES instance. If the TES
+instance reports the task as finished after the cancel (other than
+`CANCELED`, e.g., it refused the cancel as the task had just finished), or
+in another unfinished state (e.g., `RUNNING`: the task moved on meanwhile),
+the task is tracked on as before, and the next poll stores what the TES
+instance reports then. If the worker is lost between the cancel and the
 end of the tracking, the task is still tracked, and ends `CANCELED` as its
 TES instance reports (without that system log, and recorded by accounting).
+Raise these limits for TES instances at which tasks may wait longer, e.g.,
+in long queues, or while large inputs are downloaded (`INITIALIZING` at
+TESK). TESK also reports a task as `QUEUED` again after `RUNNING` while the
+pod of a later executor waits for resources (e.g., within a namespace
+quota): each change of state starts the time again, but a task with several
+executors that waits that long between two of them is canceled, and the work
+of its earlier executors is lost.
 After `polling.attempts` consecutive failed polls (e.g., while the TES
 instance or the identity provider is down), the state of the task is
 `UNKNOWN` until the TES instance answers again, and polls back off to every
