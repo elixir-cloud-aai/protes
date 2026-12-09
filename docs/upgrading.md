@@ -2,7 +2,8 @@
 
 The [release notes](changelog.md) list the breaking changes of each release.
 This page describes how existing setups and data are affected, and what to
-change: first for upgrades from 0.8.0 ([To version
+change: first for upgrades from 0.9.0 ([To version
+0.10.0](#to-version-0100)), then from 0.8.0 ([To version
 0.9.0](#to-version-090)), then from 0.7.0 ([To version
 0.8.0](#to-version-080)), then from 0.6.0 ([To version
 0.7.0](#to-version-070)), then from 0.5.0 ([To version
@@ -11,10 +12,8 @@ change: first for upgrades from 0.8.0 ([To version
 0.4.0](#to-version-040)), then for deployments from before 0.3.0, i.e.,
 images tagged by date, on FOCA 0.12 ([From versions before
 0.3.0](#from-versions-before-030)), which apply the steps of both parts.
-Changes on `dev` since the latest release come first ([Unreleased
-changes](#unreleased-changes)).
 
-## Unreleased changes
+## To version 0.10.0
 
 **`503` from a TES instance sends the task to the next one (behaviour
 change, new setting):** a TES instance that answers a request to create a
@@ -65,6 +64,13 @@ custom:
         max_queued_time: 86400
         max_initializing_time: 0
 ```
+
+**Tested TES implementations:** CI tested this release against Funnel
+0.12.3 (TES 1.1, by the label `tes.version` and from its service info),
+TESP-API 0.2.0 with Pulsar 0.14.16 (TES 1.0) and tesk-api 1.1.0 with the
+taskmaster and filer v0.10.6 (TES 1.0), as in [Notes on TES
+implementations](configuration.md#notes-on-tes-implementations). Not tested
+in CI: tesk-api 2.x (TES 1.1) and Poiesis.
 
 ## To version 0.9.0
 
