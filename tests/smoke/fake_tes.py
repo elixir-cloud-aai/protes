@@ -27,7 +27,9 @@ identity provider of another instance can't be checked. It is stricter than
 TESK in one way, so that the smoke test sees whether proTES adapts tasks:
 TESK accepts `backend_parameters` and files without `type`, and ignores the
 former. Tasks with the tag `fake.hold` run until they are canceled, or stay
-`INITIALIZING` until then if its value is `INITIALIZING` (a stalled backend).
+`QUEUED` or `INITIALIZING` until then if its value is that state (a stalled
+backend). Tasks with the tag `fake.cancel` set to `refuse` can't be canceled
+(`400`), as at a backend that refuses to cancel tasks that don't run yet.
 Otherwise, it serves tasks with a field that the TES specification doesn't have
 (`author`, as TESP does): TES instances may add such fields.
 
@@ -57,7 +59,7 @@ import jwt
 
 # States of held tasks (tag `fake.hold`) by the value of the tag; `RUNNING` for
 # other values (e.g., `true`)
-HELD = {"INITIALIZING": "INITIALIZING"}
+HELD = {"QUEUED": "QUEUED", "INITIALIZING": "INITIALIZING"}
 BASE_PATH = os.environ.get("FAKE_TES_BASE_PATH", "/ga4gh/tes/v1")
 # Issuer of the fake identity provider, as proTES reaches it (`config.yaml` of
 # this directory)
@@ -364,9 +366,19 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 task = TASKS.get(task_id)
                 state = task["state"] if task is not None else None
-                if task is not None and state in ("RUNNING", *HELD.values()):
+                refused = (
+                    task is not None
+                    and (task.get("tags") or {}).get("fake.cancel") == "refuse"
+                )
+                if (
+                    task is not None
+                    and not refused
+                    and state in ("RUNNING", *HELD.values())
+                ):
                     task["state"] = "CANCELED"
-            if TES_10 and state is None:
+            if refused:
+                self._send(HTTPStatus.BAD_REQUEST, {"message": "cancel refused"})
+            elif TES_10 and state is None:
                 self._send(HTTPStatus.NOT_FOUND, {"message": "not found"})
             elif TES_10 and state not in ("RUNNING", *HELD.values()):
                 self._send(HTTPStatus.BAD_REQUEST, {"message": "no running pods"})

@@ -2,16 +2,18 @@
 # `.github/workflows/ci.yml`), on top of `../compose.yaml`, of which only the
 # identity provider `fake-tes` is used: proTES relays tasks to TESK, in a
 # throwaway k3s cluster in a container of its own. See `install.sh`.
+# `TESK_OVERLAY` names a further config overlay of proTES in this directory,
+# merged on top of `config.yaml` (e.g., `config-stuck.yaml` for `stuck.sh`)
 
 services:
 
     protes:
         environment:
-            FOCA_CONFIG_OVERLAY: /integration/tesk/config.yaml
+            FOCA_CONFIG_OVERLAY: /integration/tesk/config.yaml${TESK_OVERLAY:+:/integration/tesk/${TESK_OVERLAY}}
 
     protes-worker:
         environment:
-            FOCA_CONFIG_OVERLAY: /integration/tesk/config.yaml
+            FOCA_CONFIG_OVERLAY: /integration/tesk/config.yaml${TESK_OVERLAY:+:/integration/tesk/${TESK_OVERLAY}}
 
     # Privileged, as it runs containers, with `/run` as k3s expects it. The
     # cluster's state is in the anonymous volume of the image: `docker compose

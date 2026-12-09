@@ -17,6 +17,8 @@ from packaging.version import Version
 import pytest
 import yaml
 
+from pro_tes.config_models import Polling
+
 ROOT = Path(__file__).parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 GATE = "passed"
@@ -154,6 +156,33 @@ def test_tesk_job() -> None:
     config = yaml.safe_load((tesk / "config.yaml").read_text())
     assert [item["url"] for item in config["custom"]["tes"]["backends"]] == [backend]
     assert any(backend in run for run in runs if "check.sh" in run)
+
+
+def test_tesk_stuck_step() -> None:
+    """The check of tasks stuck at TESK runs last, with a short limit.
+
+    It restarts proTES and its worker with the overlay that `TESK_OVERLAY`
+    names, on top of the TESK job's config, so the other checks run with the
+    default limits.
+    """
+    job = _load(WORKFLOWS / "ci.yml")["jobs"]["integration-tesk"]
+    tesk = ROOT / "tests" / "integration" / "tesk"
+    steps = [step for step in job["steps"] if "run" in step]
+    stuck = next(i for i, step in enumerate(steps) if "tesk/stuck.sh" in step["run"])
+    assert "protes-worker" in steps[stuck]["run"]
+    assert not any(
+        script in step["run"]
+        for step in steps[stuck + 1 :]
+        for script in ("check.sh", "versions.sh", "stopped.sh")
+    )
+    overlay = yaml.safe_load((tesk / steps[stuck]["env"]["TESK_OVERLAY"]).read_text())
+    polling = Polling(**overlay["custom"]["controllers"]["post_task"]["polling"])
+    assert 0 < polling.max_queued_time <= 60
+    compose = yaml.safe_load((tesk / "compose.yaml").read_text())
+    for service in ("protes", "protes-worker"):
+        value = compose["services"][service]["environment"]["FOCA_CONFIG_OVERLAY"]
+        assert value.startswith("/integration/tesk/config.yaml")
+        assert "${TESK_OVERLAY" in value
 
 
 def _integration_configs() -> list[Path]:

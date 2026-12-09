@@ -305,9 +305,12 @@ custom:
         # `SYSTEM_ERROR` and no longer tracked, with a warning
         max_gone_time: 3600
         # Seconds for which a backend may report a task as `QUEUED` or
-        # `INITIALIZING` in a row; then the task is set to `SYSTEM_ERROR`, no
-        # longer tracked, and canceled at its backend, with a warning. 0 turns
-        # a limit off (see `docs/configuration.md`)
+        # `INITIALIZING` in a row; then the task is canceled at its backend,
+        # set to `SYSTEM_ERROR` and no longer tracked, with a warning (if the
+        # cancel fails while the backend still reports the task as stuck, or
+        # the backend accepts it but reports the task as moved on, it is
+        # `CANCELING`, as above; see `docs/operations.md`). 0 turns a limit off (see
+        # `docs/configuration.md`)
         max_queued_time: 3600
         max_initializing_time: 3600
       # Tasks with credentials in the URLs of inputs or outputs
