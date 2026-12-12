@@ -181,6 +181,14 @@ plugins:
         - plugin: generic.routing.random
 ```
 
+Versions of the plugin with the setting `measure_input_bytes` (off by
+default) can also measure the sizes of the inputs of the tasks they route,
+with `HEAD` requests to the servers of the inputs; with [accounting of
+resource usage](configuration.md#accounting-of-resource-usage), proTES then
+records an estimate of the input data that each task moved between sites
+(see [Estimated input data
+transfers](configuration.md#estimated-input-data-transfers)).
+
 ### Routing by order
 
 To route by the order of `custom.tes.backends` instead, with FOCA's ordered

@@ -911,7 +911,9 @@ owners](operations.md#task-owners)), the user that a service client ran the
 task for (`acting_for`, as in the task document, see [Acting for
 users](access-control.md#acting-for-users); `null` for other tasks), the
 task identifier, the URL of the TES instance, the final state, the times,
-the requested resources and the products above, and, for [execution reports](#execution-reports), the tool
+the requested resources and the products above, the estimate of the input
+data that the task moved between sites, if measured (see [Estimated input
+data transfers](#estimated-input-data-transfers)), and, for [execution reports](#execution-reports), the tool
 (name, version and identifiers, from the image of the first executor, with
 no version if it is given with a digest, and the tags `biotools_id` and
 `rrid` of the task), the start, end and total size of
@@ -941,6 +943,66 @@ custom:
     enabled: true
     min_aggregate_tasks: 20
 ```
+
+### Estimated input data transfers
+
+Records also hold an **estimate** of the input data that each task moved
+between sites (`input_transfer_estimate`), if the [distance routing
+plugin](plugins.md#routing-by-distance-to-the-data-opt-in) measured the
+sizes of its inputs when it routed the task. That needs a version of
+`tes.routing.distance` with the setting `measure_input_bytes` (unreleased
+after `foca-plugin-tes-routing-distance` 0.2.0; the image has 0.2.0), with
+the setting on, in the pipeline that routed the task (the default pipeline
+or a preset):
+
+```yaml
+plugins:
+  available:
+    tes.routing.distance:
+      distribution: foca-plugin-tes-routing-distance
+      config:
+        database: /opt/geoip/dbip-city-lite.mmdb
+        measure_input_bytes: true
+```
+
+The plugin then asks the servers of the task's `http(s)` inputs for their
+sizes, and records, in the provenance of the task, the bytes of the inputs
+in total, of those whose host it located, and of the located ones near
+each TES instance it ranked (within its `local_distance_km`, by default
+50 km; see the [plugin's
+README](https://github.com/elixir-cloud-aai/foca-plugins/tree/dev/plugins/tes/routing/distance#input-bytes-per-location-opt-in)).
+When the task finishes, proTES takes the TES instance that accepted it
+from the provenance and records:
+
+- `cross_site_input_bytes`: the bytes of the located inputs that are not
+  near that TES instance, which had to move between sites;
+- `local_input_bytes`: the bytes of the located inputs near it;
+- `unlocated_input_bytes`: the bytes of inputs with a size whose host
+  wasn't located (it is unknown whether they moved);
+- `input_bytes`, `located_input_bytes`, `sized_inputs` and
+  `unsized_inputs`: the bytes of the inputs with a size, of the located
+  ones, and the numbers of input URLs with and without a size.
+
+These are estimates, not measurements of transfers: sizes are what the
+servers of the inputs say, locations come from a GeoIP database (to a
+city, at best), inputs without a size (e.g., `s3://` URLs, servers that
+don't give one) are only counted, and the TES instance may fetch inputs
+from elsewhere (e.g., a cache). `local_input_bytes` and
+`cross_site_input_bytes` are `null` if the bytes near the TES instance
+that ran the task are unknown: it is no TES instance the plugin listed
+(only the first 16 candidates are), has no location, a later step of the
+`route` phase may have changed the order, or the client chose TES
+instances (`gateway.backends`, which may change the order after routing).
+Tasks that the plugin didn't measure (other pipelines, the measurement
+off, or the plugin didn't apply, e.g., no input could be located) have no
+estimate (`null`), not zeros; so do tasks whose provenance is missing or
+too large to keep the annotations. The estimate holds counts and bytes
+only: no hosts, URLs, locations of inputs or TES instances.
+
+Callers get the sums of the estimates of their own tasks with their
+totals, and admins the anonymous sums over all tasks, which are withheld
+below `min_aggregate_tasks` tasks with an estimate (see
+[Usage](api.md#usage)).
 
 ### Execution reports
 

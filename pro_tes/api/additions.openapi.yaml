@@ -317,6 +317,8 @@ components:
         disk_gb_seconds:
           type: number
           description: Requested disk (GB) times run time.
+        input_transfer_estimate:
+          $ref: '#/components/schemas/InputTransferEstimate'
     UserUsage:
       description: >-
         The resources that the tasks of a user used: allocations (the
@@ -366,6 +368,64 @@ components:
         disk_gb_seconds:
           type: number
           description: Requested disk (GB) times run time.
+        input_transfer_estimate:
+          $ref: '#/components/schemas/InputTransferEstimate'
+    InputTransferEstimate:
+      description: >-
+        Sums of the estimates of the input data that the tasks moved between
+        sites, from the sizes of their inputs that the distance routing
+        plugin measured (`measure_input_bytes`): estimates, not
+        measurements. Left out if none of the tasks has an estimate (e.g.,
+        routed without the measurement). Counts and bytes only.
+      type: object
+      properties:
+        withheld:
+          type: boolean
+          description: >-
+            Anonymous totals only: whether the sums are withheld, as fewer
+            tasks than `custom.accounting.min_aggregate_tasks` have an
+            estimate; the other fields are then left out.
+        tasks:
+          type: integer
+          description: Number of the tasks with an estimate.
+        unknown_site_tasks:
+          type: integer
+          description: >-
+            Number of those whose bytes near the TES instance that ran them
+            are unknown (e.g., it has no location, or the client chose TES
+            instances); they count in no sum of `local_input_bytes` and
+            `cross_site_input_bytes`.
+        sized_inputs:
+          type: integer
+          description: Number of input URLs with a size.
+        unsized_inputs:
+          type: integer
+          description: >-
+            Number of input URLs without a size (e.g., `s3://` URLs, or
+            servers that didn't give one); their bytes count in no sum.
+        input_bytes:
+          type: number
+          description: Bytes of the inputs with a size.
+        located_input_bytes:
+          type: number
+          description: Bytes of the inputs with a size whose host was located.
+        unlocated_input_bytes:
+          type: number
+          description: >-
+            Bytes of the inputs with a size whose host was not located (it is
+            unknown whether they moved).
+        local_input_bytes:
+          type: number
+          description: >-
+            Bytes of the located inputs near the TES instance that ran the
+            task (within the plugin's `local_distance_km`), over the tasks
+            where these are known.
+        cross_site_input_bytes:
+          type: number
+          description: >-
+            Estimated bytes moved between sites: of the located inputs not
+            near the TES instance that ran the task, over the tasks where
+            these are known.
     ExecutionReport:
       description: >-
         Report of an attempt of a task, in the Tool Execution Report format of

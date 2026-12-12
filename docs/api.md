@@ -292,6 +292,40 @@ single users did: `aggregate` then holds only `"withheld": true`.
 }
 ```
 
+Totals also hold `input_transfer_estimate`, the sums of the **estimates**
+of the input data that the tasks moved between sites, if at least one of
+them has one (see [Estimated input data
+transfers](configuration.md#estimated-input-data-transfers)); totals
+without such tasks leave it out (no zeros):
+
+```json
+{"user_id": "alice", "tasks": 12, ...,
+ "input_transfer_estimate": {
+   "tasks": 10, "unknown_site_tasks": 1,
+   "sized_inputs": 25, "unsized_inputs": 3,
+   "input_bytes": 52000000000, "located_input_bytes": 50000000000,
+   "unlocated_input_bytes": 2000000000,
+   "local_input_bytes": 41000000000, "cross_site_input_bytes": 4000000000}}
+```
+
+- `tasks`: the number of tasks with an estimate (of `tasks` of the total);
+- `unknown_site_tasks`: those of them whose bytes near the TES instance that
+  ran them are unknown;
+- `sized_inputs`, `unsized_inputs`: the numbers of input URLs with and
+  without a size, summed over the tasks;
+- `input_bytes`, `located_input_bytes`, `unlocated_input_bytes`: the bytes
+  of the inputs with a size, of those whose host was located, and of those
+  whose host wasn't;
+- `local_input_bytes`, `cross_site_input_bytes`: the bytes of the located
+  inputs near the TES instance that ran the task, and not near it (moved
+  between sites), summed over the tasks where these are known (`tasks`
+  minus `unknown_site_tasks`).
+
+In `aggregate`, the sums of estimates are withheld in turn if fewer tasks
+than `min_aggregate_tasks` have an estimate, also when the other totals
+are given: `input_transfer_estimate` then holds only `"withheld": true`,
+and otherwise `"withheld": false` besides the sums.
+
 The minimum is no privacy guarantee: it counts tasks, not users (one
 user's five tasks in a time range are given), and an admin can compare the
 totals of overlapping time ranges (differencing), e.g., two ranges that
