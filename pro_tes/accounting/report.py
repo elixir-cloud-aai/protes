@@ -9,8 +9,15 @@ from pymongo.collection import Collection
 
 from pro_tes.accounting.record import RESOURCES
 
-# Fields of the records that are summed up in totals
-SUMMED = ("wall_seconds", *RESOURCES.values())
+# Fields of the records that are summed up in totals: run times,
+# resource-seconds, and the estimates of energy and emissions (cf.
+# :py:mod:`pro_tes.accounting.footprint`; `None` and missing in records
+# without estimates, which count 0)
+SUMMED = ("wall_seconds", *RESOURCES.values(), "energy_kwh", "g_co2e")
+
+# Fields of the records whose numbers of tasks with an estimate are counted
+# in totals, by the field of the count
+ESTIMATED = {"energy_kwh": "energy_tasks", "g_co2e": "g_co2e_tasks"}
 
 # Groupings of the totals (`group_by` of :py:func:`usage_totals`), by the
 # fields of the records that they group by: per owner, or per owner and the
@@ -41,13 +48,16 @@ def _sums() -> dict[str, Any]:
 
     Returns:
         The number of tasks (`tasks`), of those whose run time is unknown
-        (`untimed_tasks`), and the sums of the fields of
+        (`untimed_tasks`), of those with estimates of energy and emissions
+        (cf. :py:data:`ESTIMATED`), and the sums of the fields of
         :py:data:`SUMMED`.
     """
     sums: dict[str, Any] = {
         "tasks": {"$sum": 1},
         "untimed_tasks": {"$sum": {"$cond": ["$timed", 0, 1]}},
     }
+    for field, count in ESTIMATED.items():
+        sums[count] = {"$sum": {"$cond": [{"$isNumber": f"${field}"}, 1, 0]}}
     for field in SUMMED:
         sums[field] = {"$sum": f"${field}"}
     return sums
@@ -102,8 +112,10 @@ def usage_totals(
         one, also those recorded by earlier versions), in that order: the
         number of tasks (`tasks`), of those whose run time is unknown
         (`untimed_tasks`), and the sums of their run times (`wall_seconds`)
-        and resource-seconds; sums too large for a float are the largest
-        float.
+        and resource-seconds, and of the estimates of their energy
+        (`energy_kwh`) and emissions (`g_co2e`), with the numbers of tasks
+        with such estimates (`energy_tasks`, `g_co2e_tasks`); sums too
+        large for a float are the largest float.
 
     Raises:
         ValueError: `group_by` is no grouping of :py:data:`GROUPINGS`.

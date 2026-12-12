@@ -21,6 +21,13 @@ and the numbers; nothing else of the task. Records are kept apart from the
 tasks, so that the retention of finished tasks (:py:mod:`pro_tes.retention`)
 doesn't remove them; operators delete them (see `docs/operations.md`).
 
+With `custom.accounting.footprint.enabled`, each record also holds an
+estimate of the energy and the emissions of the task, from the requested
+CPU cores and RAM times the run time and parameters of its TES instance
+(cf. :py:mod:`pro_tes.accounting.footprint`): an allocation-based estimate,
+not a measurement. Callers get the sums with their totals; the owner of a
+task gets its record with the provenance of the task.
+
 Admins also get the records as execution reports of the Tool Execution
 Report format of ELIXIR Compute (`GET /usage/reports`, cf.
 :py:mod:`pro_tes.accounting.reports`): one per attempt of a task, with the
@@ -42,6 +49,12 @@ other part of proTES than the fields of stored tasks (`user_id`,
 """
 
 from pro_tes.accounting.config import Accounting, ExecutionReports
+from pro_tes.accounting.footprint import (
+    Footprint,
+    FootprintParameters,
+    backend_parameters,
+    label_parameters,
+)
 from pro_tes.accounting.record import record_usage, usage_record
 from pro_tes.accounting.report import (
     aggregate_totals,
@@ -53,9 +66,13 @@ from pro_tes.accounting.reports import TooManyRecords, execution_reports
 __all__ = [
     "Accounting",
     "ExecutionReports",
+    "Footprint",
+    "FootprintParameters",
     "TooManyRecords",
     "aggregate_totals",
+    "backend_parameters",
     "execution_reports",
+    "label_parameters",
     "own_usage_totals",
     "record_usage",
     "usage_record",

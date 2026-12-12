@@ -43,7 +43,7 @@ from pymongo.collection import Collection, ReturnDocument
 from pymongo.errors import ConnectionFailure, OperationFailure, PyMongoError
 import requests
 
-from pro_tes.accounting import record_usage
+from pro_tes.accounting import FootprintParameters, backend_parameters, record_usage
 from pro_tes.celery_worker import celery
 from pro_tes.config_models import CustomConfig
 from pro_tes.ga4gh.tes.backends import create_client
@@ -1340,8 +1340,37 @@ def _cancel_timed_out(
     return True
 
 
+def _footprint_parameters(worker_id: str, cli: Any) -> FootprintParameters | None:
+    """Get the parameters of the estimates of energy and emissions of a task.
+
+    Args:
+        worker_id: Worker identifier of the task.
+        cli: Client of the backend of the task, with its labels
+            (`backend.labels`).
+
+    Returns:
+        The parameters of the backend: its labels `footprint.*`, else the
+        defaults (cf. :py:func:`pro_tes.accounting.backend_parameters`);
+        `None` if estimates are off (`custom.accounting.footprint.enabled`),
+        or the labels are invalid (checked at startup, but discovered
+        backends may get labels of their registry entry only).
+    """
+    footprint = get_custom_config(CustomConfig).accounting.footprint
+    if not footprint.enabled:
+        return None
+    labels = getattr(getattr(cli, "backend", None), "labels", None) or {}
+    try:
+        return backend_parameters(labels, footprint.defaults)
+    except ValueError as exc:
+        logger.warning("[%s] Footprint of the task not estimated: %s", worker_id, exc)
+        return None
+
+
 def _record_usage(
-    collection: Collection[dict[str, Any]], kwargs: dict[str, Any], response: Any
+    collection: Collection[dict[str, Any]],
+    kwargs: dict[str, Any],
+    response: Any,
+    cli: Any = None,
 ) -> None:
     """Record the resources that a finished task used (`custom.accounting`).
 
@@ -1356,6 +1385,9 @@ def _record_usage(
         kwargs: Arguments of the poll (cf.
             :py:func:`task__track_task_progress`).
         response: The finished task, as served by its backend.
+        cli: Client of the backend, whose labels may set the parameters of
+            the estimates of energy and emissions (cf.
+            :py:func:`_footprint_parameters`).
     """
     worker_id = kwargs["worker_id"]
     try:
@@ -1365,6 +1397,7 @@ def _record_usage(
             worker_id=worker_id,
             response=response,
             backend=kwargs["remote_host"],
+            footprint=_footprint_parameters(worker_id, cli),
         )
     except ConnectionFailure:
         raise
@@ -1617,7 +1650,9 @@ def _finish(
         {"$unset": {FINISHED_AT_FIELD: ""}},
     )
     if get_custom_config(CustomConfig).accounting.enabled:
-        _record_usage(collection=collection, kwargs=kwargs, response=response)
+        _record_usage(
+            collection=collection, kwargs=kwargs, response=response, cli=cli
+        )
     try:
         # also by a stale run of the poll (cf. :py:func:`_claim`): final
         # states don't change at the backend, and its logs may be fuller
