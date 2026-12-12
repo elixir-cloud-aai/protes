@@ -12,6 +12,7 @@ import pytest
 import tes
 
 from pro_tes.accounting import Accounting, record_usage, usage_record
+from tests.accounting.test_transfer import estimate, provenance
 
 NOW = datetime(2026, 11, 13, 12, 0, tzinfo=UTC)
 START = datetime(2026, 11, 13, 10, 0, tzinfo=UTC)
@@ -78,6 +79,8 @@ def test_record_from_task_log() -> None:
         "ram_gb_seconds": 14400.0,
         "disk_gb": 10.0,
         "disk_gb_seconds": 36000.0,
+        # the task has no provenance with sizes of its inputs
+        "input_transfer_estimate": None,
         "tool": None,
         "attempts": [
             {
@@ -471,3 +474,30 @@ def test_record_usage_untimed_keeps_timed(
     (stored,) = usage.find()
     assert stored["timed"]
     assert stored["wall_seconds"] == 3600.0
+
+
+def test_record_input_transfer_estimate() -> None:
+    """Records hold the estimate of moved input data from the provenance."""
+    document = {**DOCUMENT, "provenance": provenance(accepted="tes-b")}
+    usage = record([], document=document)
+    assert usage["input_transfer_estimate"] == estimate(200, 600)
+
+
+def test_record_usage_input_transfer_estimate(
+    collections: tuple[Collection[dict[str, Any]], Collection[dict[str, Any]]],
+) -> None:
+    """The stored record has the estimate from the stored provenance.
+
+    Only the parts of the provenance that the estimate needs are read.
+    """
+    tasks, usage = collections
+    tasks.update_one({"worker_id": "worker-1"}, {"$set": {"provenance": provenance()}})
+    record_usage(
+        tasks=tasks,
+        usage=usage,
+        worker_id="worker-1",
+        response=tes.Task(state="COMPLETE", logs=[]),
+        backend="https://tes.example.org",
+    )
+    (stored,) = usage.find()
+    assert stored["input_transfer_estimate"] == estimate(600, 200)

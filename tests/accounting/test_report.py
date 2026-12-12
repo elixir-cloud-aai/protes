@@ -16,6 +16,8 @@ from pro_tes.accounting import (
     usage_totals,
 )
 from pro_tes.accounting.report import SUMMED
+from pro_tes.accounting.transfer import input_transfer_estimate
+from tests.accounting.test_transfer import provenance
 from tests.conftest import DB
 
 START = datetime(2026, 11, 1, tzinfo=UTC)
@@ -344,3 +346,97 @@ def test_aggregate_totals_overflow(
         )
     aggregate = aggregate_totals(usage, min_tasks=1)
     assert aggregate[field] == sys.float_info.max
+
+
+def measure(usage: Collection[dict[str, Any]], task_id: str, accepted: str) -> None:
+    """Add the estimate of moved input data to the record of a task.
+
+    The task's 1000 input bytes, 800 of them located, ran at `accepted`
+    (cf. `tests.accounting.test_transfer.ANNOTATIONS`: 600 bytes near
+    `tes-a`, 200 near `tes-b`, `tes-c` without location).
+
+    Args:
+        usage: Collection of the records.
+        task_id: Identifier of the task.
+        accepted: The backend that ran the task.
+    """
+    estimate = input_transfer_estimate(provenance(accepted=accepted))
+    usage.update_one({"_id": task_id}, {"$set": {"input_transfer_estimate": estimate}})
+
+
+def test_totals_input_transfer(usage: Collection[dict[str, Any]]) -> None:
+    """Totals sum up the estimates of moved input data, where measured.
+
+    Local and cross-site bytes over the tasks whose backend's local bytes
+    are known; tasks without estimate (e.g., routed without the distance
+    plugin) count in no sum; totals without such tasks have no sums.
+    """
+    measure(usage, "A1", "tes-a")
+    measure(usage, "A2", "tes-b")
+    measure(usage, "A3", "tes-c")
+    totals = usage_totals(usage)
+    alice = totals[1]
+    assert alice["tasks"] == 3
+    assert alice["input_transfer_estimate"] == {
+        "tasks": 3,
+        "unknown_site_tasks": 1,
+        "sized_inputs": 9,
+        "unsized_inputs": 3,
+        "input_bytes": 3000,
+        "located_input_bytes": 2400,
+        "unlocated_input_bytes": 600,
+        "local_input_bytes": 800,
+        "cross_site_input_bytes": 800,
+    }
+    assert "input_transfer_estimate" not in totals[0]
+    assert "input_transfer_estimate" not in totals[2]
+
+
+def test_own_totals_input_transfer(client_usage: Collection[dict[str, Any]]) -> None:
+    """Callers get the sums of the estimates of their own tasks.
+
+    And of those that service clients ran for them.
+    """
+    measure(client_usage, "A1", "tes-a")
+    measure(client_usage, "C1", "tes-b")
+    measure(client_usage, "C3", "tes-b")
+    totals = own_usage_totals(client_usage, owner="alice")
+    assert [total["input_transfer_estimate"]["tasks"] for total in totals] == [1, 1]
+    assert totals[1]["input_transfer_estimate"]["cross_site_input_bytes"] == 600
+
+
+@pytest.mark.parametrize(("minimum", "withheld"), [(3, False), (4, True)])
+def test_aggregate_totals_input_transfer(
+    usage: Collection[dict[str, Any]], minimum: int, withheld: bool
+) -> None:
+    """Anonymous sums of estimates over fewer tasks than the minimum are withheld.
+
+    Also when the totals themselves cover enough tasks.
+    """
+    for task_id in ("A1", "B1", "X1"):
+        measure(usage, task_id, "tes-a")
+    aggregate = aggregate_totals(usage, min_tasks=minimum)
+    assert aggregate["withheld"] is False
+    assert aggregate["tasks"] == 5
+    if withheld:
+        assert aggregate["input_transfer_estimate"] == {"withheld": True}
+    else:
+        assert aggregate["input_transfer_estimate"] == {
+            "withheld": False,
+            "tasks": 3,
+            "unknown_site_tasks": 0,
+            "sized_inputs": 9,
+            "unsized_inputs": 3,
+            "input_bytes": 3000,
+            "located_input_bytes": 2400,
+            "unlocated_input_bytes": 600,
+            "local_input_bytes": 1800,
+            "cross_site_input_bytes": 600,
+        }
+
+
+def test_aggregate_totals_without_input_transfer(
+    usage: Collection[dict[str, Any]],
+) -> None:
+    """Anonymous totals without measured tasks have no sums of estimates."""
+    assert "input_transfer_estimate" not in aggregate_totals(usage, min_tasks=1)

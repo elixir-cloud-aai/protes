@@ -20,8 +20,10 @@ import yaml
 
 from pro_tes.accounting import Accounting, usage_record
 from pro_tes.accounting.report import GROUPINGS
+from pro_tes.accounting.transfer import input_transfer_estimate
 from pro_tes.app import init_app
 from pro_tes.config_models import CustomConfig
+from tests.accounting.test_transfer import provenance
 from tests.conftest import (
     ADMIN,
     ADMIN_USER,
@@ -87,6 +89,22 @@ def record(
             state="COMPLETE",
             now=start + timedelta(hours=2),
         )
+    )
+
+
+def measure(mongo_client: MongoClient[dict[str, Any]], task_id: str) -> None:
+    """Add an estimate of moved input data to the record of a task.
+
+    1000 input bytes, 800 located, 600 of them near the backend that ran it
+    (cf. `tests.accounting.test_transfer.ANNOTATIONS`).
+
+    Args:
+        mongo_client: The MongoDB client.
+        task_id: Identifier of the task.
+    """
+    mongo_client[DB]["usage"].update_one(
+        {"_id": task_id},
+        {"$set": {"input_transfer_estimate": input_transfer_estimate(provenance())}},
     )
 
 
@@ -477,3 +495,61 @@ def test_usage_indexes(
     assert [("finished_at", 1)] in keys
     assert [("user_id", 1), ("finished_at", 1)] in keys
     assert [("acting_for", 1), ("finished_at", 1)] in keys
+
+
+# Sums of the estimate of one task of `measure()`
+ONE_ESTIMATE = {
+    "tasks": 1,
+    "unknown_site_tasks": 0,
+    "sized_inputs": 3,
+    "unsized_inputs": 1,
+    "input_bytes": 1000,
+    "located_input_bytes": 800,
+    "unlocated_input_bytes": 200,
+    "local_input_bytes": 600,
+    "cross_site_input_bytes": 200,
+}
+
+
+def test_get_own_usage_input_transfer(
+    client: FlaskClient, records: None, mongo_client: MongoClient[dict[str, Any]]
+) -> None:
+    """Users get the sums of the estimates of moved input data of their tasks.
+
+    Not those of others' tasks; without measured tasks, no sums.
+    """
+    measure(mongo_client, "T2")
+    assert "input_transfer_estimate" not in client.get(PATH).get_json()["users"][0]
+    measure(mongo_client, "T1")
+    response = client.get(PATH)
+    assert response.get_json()["users"] == [
+        {
+            "user_id": subject(USER),
+            **ONE_TASK,
+            "input_transfer_estimate": ONE_ESTIMATE,
+        }
+    ]
+
+
+@pytest.mark.parametrize(("measured", "withheld"), [(2, True), (3, False)])
+def test_get_usage_aggregate_input_transfer(
+    app: FlaskApp,
+    client: FlaskClient,
+    records: None,
+    mongo_client: MongoClient[dict[str, Any]],
+    measured: int,
+    withheld: bool,
+) -> None:
+    """Admins get anonymous sums of the estimates, withheld below the minimum."""
+    set_minimum(app, 3)
+    for task_id in ("T1", "T2", "T3")[:measured]:
+        measure(mongo_client, task_id)
+    aggregate = client.get(PATH, headers=make_headers(ADMIN)).get_json()["aggregate"]
+    assert aggregate["withheld"] is False
+    if withheld:
+        assert aggregate["input_transfer_estimate"] == {"withheld": True}
+    else:
+        assert aggregate["input_transfer_estimate"] == {
+            "withheld": False,
+            **{key: value * 3 for key, value in ONE_ESTIMATE.items()},
+        }

@@ -8,6 +8,7 @@ from typing import Any
 from pymongo.collection import Collection
 
 from pro_tes.accounting.record import RESOURCES
+from pro_tes.accounting.transfer import nest_transfer_sums, transfer_sums
 
 # Fields of the records that are summed up in totals
 SUMMED = ("wall_seconds", *RESOURCES.values())
@@ -41,8 +42,9 @@ def _sums() -> dict[str, Any]:
 
     Returns:
         The number of tasks (`tasks`), of those whose run time is unknown
-        (`untimed_tasks`), and the sums of the fields of
-        :py:data:`SUMMED`.
+        (`untimed_tasks`), the sums of the fields of :py:data:`SUMMED`, and
+        those of the estimates of input data moved between sites (cf.
+        :py:func:`pro_tes.accounting.transfer.transfer_sums`).
     """
     sums: dict[str, Any] = {
         "tasks": {"$sum": 1},
@@ -50,6 +52,7 @@ def _sums() -> dict[str, Any]:
     }
     for field in SUMMED:
         sums[field] = {"$sum": f"${field}"}
+    sums.update(transfer_sums())
     return sums
 
 
@@ -103,7 +106,10 @@ def usage_totals(
         number of tasks (`tasks`), of those whose run time is unknown
         (`untimed_tasks`), and the sums of their run times (`wall_seconds`)
         and resource-seconds; sums too large for a float are the largest
-        float.
+        float. With the sums of the estimates of input data moved between
+        sites (`input_transfer_estimate`, cf.
+        :py:func:`pro_tes.accounting.transfer.nest_transfer_sums`), if any
+        of the tasks has one.
 
     Raises:
         ValueError: `group_by` is no grouping of :py:data:`GROUPINGS`.
@@ -128,7 +134,9 @@ def usage_totals(
     for total in totals:
         key = total.pop("_id")
         # sums of finite records may still overflow
-        report.append({**key, **{k: _cap(v) for k, v in total.items()}})
+        report.append(
+            nest_transfer_sums({**key, **{k: _cap(v) for k, v in total.items()}})
+        )
     return report
 
 
@@ -221,7 +229,10 @@ def aggregate_totals(
         tasks than `min_tasks`; if not, the number of tasks (`tasks`), of
         those whose run time is unknown (`untimed_tasks`), and the sums of
         their run times (`wall_seconds`) and resource-seconds, as in
-        :py:func:`usage_totals`, without user identifiers.
+        :py:func:`usage_totals`, without user identifiers; the sums of the
+        estimates of input data moved between sites
+        (`input_transfer_estimate`) are withheld in turn if fewer than
+        `min_tasks` tasks have an estimate.
     """
     group: dict[str, Any] = {"_id": None, **_sums()}
     totals = list(
@@ -231,4 +242,7 @@ def aggregate_totals(
         return {"withheld": True}
     total = totals[0]
     total.pop("_id")
-    return {"withheld": False, **{k: _cap(v) for k, v in total.items()}}
+    return nest_transfer_sums(
+        {"withheld": False, **{k: _cap(v) for k, v in total.items()}},
+        min_tasks=min_tasks,
+    )
