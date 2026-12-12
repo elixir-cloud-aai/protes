@@ -2,7 +2,8 @@
 
 The [release notes](changelog.md) list the breaking changes of each release.
 This page describes how existing setups and data are affected, and what to
-change: first for upgrades from 0.9.0 ([To version
+change: first for upgrades from 0.10.0 ([To version
+0.11.0](#to-version-0110)), then from 0.9.0 ([To version
 0.10.0](#to-version-0100)), then from 0.8.0 ([To version
 0.9.0](#to-version-090)), then from 0.7.0 ([To version
 0.8.0](#to-version-080)), then from 0.6.0 ([To version
@@ -12,6 +13,31 @@ change: first for upgrades from 0.9.0 ([To version
 0.4.0](#to-version-040)), then for deployments from before 0.3.0, i.e.,
 images tagged by date, on FOCA 0.12 ([From versions before
 0.3.0](#from-versions-before-030)), which apply the steps of both parts.
+
+## To version 0.11.0
+
+**Estimates of energy and emissions (new settings, opt-in):** with
+`custom.accounting.footprint.enabled`, usage records of finishing tasks
+hold an allocation-based estimate of their energy and emissions, from the
+labels `carbon.zone`, `carbon.intensity`, `energy.pue`,
+`energy.power_per_core` and `energy.power_per_gb` of their TES instances
+(see [Energy and emissions](configuration.md#energy-and-emissions)). It is
+off by default; earlier records get no estimate. proTES now refuses to
+start if a configured entry of `custom.tes.backends` has one of these
+labels with an invalid value (e.g., `energy.pue: "0.9"`), also with
+estimates off, as the carbon routing plugins read them too: fix or remove
+such labels before upgrading.
+
+**New fields of `GET /usage`:** every total also holds `energy_kwh`,
+`g_co2e`, `energy_tasks` and `g_co2e_tasks` (0 without estimates). Clients
+that refuse unknown fields need an update.
+
+**New endpoint and rule:** `GET /tasks/{id}/usage` serves the record of a
+task to its owner (rule `owners-get-task-usage`). The rules of the base
+config have revision 2 (`security.access_control.policies_revision`):
+remove a `policies_revision: 2` that you kept from the upgrade to 0.9.0.
+Instances of 0.10.0 that restart during a rolling update don't replace the
+new rules.
 
 ## To version 0.10.0
 
