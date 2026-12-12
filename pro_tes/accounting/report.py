@@ -1,6 +1,9 @@
-"""Totals of the resources that tasks used: per owner, or anonymous."""
+"""Totals of the resources that tasks used: per owner, or anonymous.
 
-from datetime import datetime
+And the record of a single task, for its owner.
+"""
+
+from datetime import UTC, datetime
 import math
 import sys
 from typing import Any
@@ -9,8 +12,35 @@ from pymongo.collection import Collection
 
 from pro_tes.accounting.record import RESOURCES
 
-# Fields of the records that are summed up in totals
-SUMMED = ("wall_seconds", *RESOURCES.values())
+# Fields of the records that are summed up in totals: run times,
+# resource-seconds, and the estimates of energy and emissions (cf.
+# :py:mod:`pro_tes.accounting.footprint`; `None` and missing in records
+# without estimates, which count 0)
+SUMMED = ("wall_seconds", *RESOURCES.values(), "energy_kwh", "g_co2e")
+
+# Fields of the records whose numbers of tasks with an estimate are counted
+# in totals, by the field of the count
+ESTIMATED = {"energy_kwh": "energy_tasks", "g_co2e": "g_co2e_tasks"}
+
+# Fields of the record of a task that its owner gets (cf.
+# :py:func:`task_usage`); times as date-time of RFC 3339
+TASK_FIELDS = (
+    "task_id",
+    "user_id",
+    "acting_for",
+    "backend",
+    "state",
+    "start_time",
+    "end_time",
+    "finished_at",
+    "timed",
+    "wall_seconds",
+    "preemptible",
+    *RESOURCES,
+    *RESOURCES.values(),
+    "footprint",
+)
+TIME_FIELDS = ("start_time", "end_time", "finished_at")
 
 # Groupings of the totals (`group_by` of :py:func:`usage_totals`), by the
 # fields of the records that they group by: per owner, or per owner and the
@@ -41,13 +71,16 @@ def _sums() -> dict[str, Any]:
 
     Returns:
         The number of tasks (`tasks`), of those whose run time is unknown
-        (`untimed_tasks`), and the sums of the fields of
+        (`untimed_tasks`), of those with estimates of energy and emissions
+        (cf. :py:data:`ESTIMATED`), and the sums of the fields of
         :py:data:`SUMMED`.
     """
     sums: dict[str, Any] = {
         "tasks": {"$sum": 1},
         "untimed_tasks": {"$sum": {"$cond": ["$timed", 0, 1]}},
     }
+    for field, count in ESTIMATED.items():
+        sums[count] = {"$sum": {"$cond": [{"$isNumber": f"${field}"}, 1, 0]}}
     for field in SUMMED:
         sums[field] = {"$sum": f"${field}"}
     return sums
@@ -102,8 +135,10 @@ def usage_totals(
         one, also those recorded by earlier versions), in that order: the
         number of tasks (`tasks`), of those whose run time is unknown
         (`untimed_tasks`), and the sums of their run times (`wall_seconds`)
-        and resource-seconds; sums too large for a float are the largest
-        float.
+        and resource-seconds, and of the estimates of their energy
+        (`energy_kwh`) and emissions (`g_co2e`), with the numbers of tasks
+        with such estimates (`energy_tasks`, `g_co2e_tasks`); sums too
+        large for a float are the largest float.
 
     Raises:
         ValueError: `group_by` is no grouping of :py:data:`GROUPINGS`.
@@ -220,8 +255,10 @@ def aggregate_totals(
         Whether the totals are withheld (`withheld`), as they cover fewer
         tasks than `min_tasks`; if not, the number of tasks (`tasks`), of
         those whose run time is unknown (`untimed_tasks`), and the sums of
-        their run times (`wall_seconds`) and resource-seconds, as in
-        :py:func:`usage_totals`, without user identifiers.
+        their run times (`wall_seconds`) and resource-seconds and estimates,
+        as in :py:func:`usage_totals`, without user identifiers; the sums of
+        estimates of energy and emissions are `None` if fewer than
+        `min_tasks` tasks have such estimates.
     """
     group: dict[str, Any] = {"_id": None, **_sums()}
     totals = list(
@@ -231,4 +268,54 @@ def aggregate_totals(
         return {"withheld": True}
     total = totals[0]
     total.pop("_id")
+    # sums of estimates over fewer tasks would tell what single tasks
+    # emitted, also when the totals cover enough tasks
+    for field, count in ESTIMATED.items():
+        if total[count] < min_tasks:
+            total[field] = None
     return {"withheld": False, **{k: _cap(v) for k, v in total.items()}}
+
+
+def _time(value: Any) -> str | None:
+    """Get a time of a record as date-time of RFC 3339, in UTC.
+
+    Args:
+        value: The time, as stored (in UTC, without time zone as PyMongo
+            reads it by default).
+
+    Returns:
+        The date-time, to the microsecond if it has any (e.g.,
+        `2026-11-01T10:00:00Z`); `None` if it is no time.
+    """
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is not None:
+        value = value.astimezone(UTC)
+    return value.replace(tzinfo=None).isoformat() + "Z"
+
+
+def task_usage(
+    usage: Collection[dict[str, Any]], task_id: str
+) -> dict[str, Any] | None:
+    """Get the record of the resources that a task used, for its owner.
+
+    Only the owner of the task may get it (enforced by the policies, as for
+    the provenance of the task).
+
+    Args:
+        usage: Database collection of the records (cf.
+            :py:func:`pro_tes.accounting.record_usage`).
+        task_id: Identifier of the task.
+
+    Returns:
+        The fields of :py:data:`TASK_FIELDS` of the record (missing ones,
+        e.g., `footprint` of records of earlier versions, as `None`), with
+        times as date-time of RFC 3339; `None` if the task has no record.
+    """
+    record = usage.find_one({"_id": task_id})
+    if record is None:
+        return None
+    served = {field: record.get(field) for field in TASK_FIELDS}
+    for field in TIME_FIELDS:
+        served[field] = _time(served[field])
+    return served

@@ -10,6 +10,7 @@ from typing import Any
 from pymongo.collection import Collection
 from pymongo.errors import DuplicateKeyError
 
+from pro_tes.accounting.footprint import FootprintParameters, estimate
 from pro_tes.accounting.tool import TAG_KEYS, task_tool
 
 logger = logging.getLogger(__name__)
@@ -168,6 +169,7 @@ def usage_record(
     backend: str,
     state: str,
     now: datetime,
+    footprint: FootprintParameters | None = None,
 ) -> dict[str, Any]:
     """Get the record of the resources that a finished task used.
 
@@ -186,6 +188,14 @@ def usage_record(
     logs), and the version of proTES (`protes_version`); nothing else of the
     task.
 
+    With the values of the TES instance (`footprint`), the record also holds
+    the allocation-based estimate of the energy and the emissions of the
+    task (`footprint`, cf. :py:func:`pro_tes.accounting.footprint.estimate`),
+    and its energy (`energy_kwh`) and emissions (`g_co2e`) for totals; all
+    are `None` without values, without run time, without valid requested
+    CPU cores or with invalid requested RAM (unrequested RAM counts 0), the
+    emissions also without carbon intensity.
+
     Args:
         document: Stored task, with its owner (`user_id`), the user that the
             service client owning it ran it for (`acting_for`, if any),
@@ -196,6 +206,8 @@ def usage_record(
         backend: URL of the TES instance.
         state: Final state of the task at its TES instance.
         now: Current time, in UTC.
+        footprint: Values of the TES instance for the estimate of energy and
+            emissions, if estimated (cf. `custom.accounting.footprint`).
 
     Returns:
         The record, by task identifier (`_id`).
@@ -230,6 +242,19 @@ def usage_record(
             amount, product = None, 0.0
         record[name] = amount
         record[field] = product
+    # no estimate without run time or cores, or with invalid RAM: it would
+    # be 0 or too low, not unknown (unrequested RAM counts 0)
+    invalid_ram = resources.get("ram_gb") is not None and record["ram_gb"] is None
+    estimated = (
+        {}
+        if footprint is None or not spans or record["cpu_cores"] is None or invalid_ram
+        else estimate(record["cpu_core_seconds"], record["ram_gb_seconds"], footprint)
+    )
+    record["footprint"] = estimated or None
+    # copies of the estimate, for totals (cf.
+    # :py:func:`pro_tes.accounting.report.usage_totals`)
+    record["energy_kwh"] = estimated.get("energy_kwh")
+    record["g_co2e"] = estimated.get("g_co2e")
     # for execution reports (cf. :py:mod:`pro_tes.accounting.reports`)
     record["tool"] = task_tool(task)
     record["attempts"] = [_attempt(log) for log in logs]
@@ -243,6 +268,7 @@ def record_usage(
     worker_id: str,
     response: Any,
     backend: str,
+    footprint: FootprintParameters | None = None,
 ) -> None:
     """Record the resources that a task used, once it finished.
 
@@ -258,6 +284,8 @@ def record_usage(
         response: The finished task, as served by its TES instance
             (`tes.Task`).
         backend: URL of the TES instance.
+        footprint: Values of the TES instance for the estimate of energy and
+            emissions, if estimated (cf. :py:func:`usage_record`).
     """
     document = tasks.find_one(
         {"worker_id": worker_id},
@@ -281,6 +309,7 @@ def record_usage(
         backend=backend,
         state=str(response.state),
         now=datetime.now(UTC),
+        footprint=footprint,
     )
     if record["timed"]:
         usage.replace_one({"_id": record["_id"]}, record, upsert=True)

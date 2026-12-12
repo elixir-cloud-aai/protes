@@ -59,8 +59,8 @@ The roles and their permissions are the policies of
 [FOCA's access control](https://foca.readthedocs.io/en/latest/access-control/)),
 named rules (`users-create-tasks`, `authenticated-list-tasks`,
 `owners-get-cancel-tasks`, `owners-get-provenance`,
-`authenticated-get-usage`, `admins-get-usage-reports`, `users-list-plugins`
-and `users-get-plugins`):
+`owners-get-task-usage`, `authenticated-get-usage`,
+`admins-get-usage-reports`, `users-list-plugins` and `users-get-plugins`):
 a config overlay adds, changes or removes (`null`) single rules by name,
 e.g., rules that let only users list their tasks, and owners only read
 them:
@@ -134,6 +134,12 @@ claim set in `security.access_control.claim_identity`) becomes its owner:
   inputs or logs of the task, but tells which plugins and TES instances
   processed it and when, i.e., details of someone's task (see
   [Provenance](api.md#provenance)).
+
+- `GET /tasks/{id}/usage` is allowed for the owner only (rule
+  `owners-get-task-usage`), as the provenance; besides, the record is
+  served only if its owner is the caller, so a rule of your own that gives
+  others the path gives them `404 Not Found` (see [Usage of a
+  task](api.md#usage-of-a-task)).
 
 - `GET /plugins` and `GET /plugins/{plugin_id}` (what users may choose per
   task, see [Choices of clients](plugins.md#choices-of-clients)) are allowed

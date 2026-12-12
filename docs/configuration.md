@@ -941,6 +941,131 @@ custom:
     min_aggregate_tasks: 20
 ```
 
+### Energy and emissions
+
+With accounting, proTES can also estimate the energy and the greenhouse gas
+emissions of each task (off by default). These are **allocation-based
+estimates**, not measurements: TES instances don't report what tasks
+consumed, so the CPU cores and RAM that a task requested count as fully
+used for its whole run time. Each caller gets the sums with their totals,
+admins with the anonymous totals, under the same rules (see
+[Usage](api.md#usage)); the owner of a task gets its estimate (see [Usage
+of a task](api.md#usage-of-a-task)).
+
+```yaml
+custom:
+  accounting:
+    enabled: true
+    footprint:
+      enabled: true
+      # gCO2e/kWh, life-cycle, yearly averages of 2024: Electricity Maps
+      # (2025), via Green Algorithms' data (ODbL); see "Data" below
+      intensities:
+        SE: 22.6
+        FI: 75.71
+        DE: 333.77
+  tes:
+    backends:
+      - type: ga4gh-tes
+        url: https://tes.example.org
+        auth: none
+        labels: {carbon.zone: SE, energy.pue: "1.2"}
+      - type: ga4gh-tes
+        url: https://tes.example.com
+        auth: none
+        labels: {carbon.zone: DE}
+      - type: ga4gh-tes
+        url: https://tes.example.net  # location unknown: energy only
+        auth: none
+```
+
+The method (`CFP = E x PUE x C`) is that of Green Algorithms (Lannelongue,
+Grealey and Inouye 2021, [doi:10.1002/advs.202100707](https://doi.org/10.1002/advs.202100707)),
+as in the carbon footprint model of CSC (Tiainen, Lehtonen, Kylander and
+Helin, iPRES 2025, [doi:10.5281/zenodo.19562029](https://doi.org/10.5281/zenodo.19562029)):
+
+- energy (kWh) = (CPU cores x power per core + RAM (GB) x power per GB) x
+  PUE x run time (h) / 1000;
+- emissions (gCO2e) = energy x carbon intensity of the grid (gCO2e/kWh).
+
+Embodied emissions of the hardware (manufacturing, transport, disposal) are
+not included. Tasks whose TES instance has no known carbon intensity get the
+energy only. Tasks of unknown run time, without valid requested CPU
+cores, or with an invalid amount of requested RAM, get no estimate (it
+would be 0 or too low, not unknown); RAM that a task doesn't request
+counts 0.
+
+The values of each TES instance are labels of its entry in
+`custom.tes.backends` (for TES instances discovered in a service registry,
+of the registry's entry), the same that the carbon routing plugins of FOCA
+read (`tes.routing.carbon` of foca-plugins), so that routing and footprints
+agree. Labels are strings (numbers written as such, e.g., `"1.2"`) and
+public in the service info (unless `service_info.list_backends` is off).
+With estimates on, proTES refuses to start if a configured entry has an
+invalid value; a discovered TES instance with an invalid value gets no
+estimate (logged as `Footprint of the task not estimated`). A zone that
+`intensities` doesn't list is not invalid: the TES instance then has no
+known carbon intensity, as for the carbon routing plugins.
+
+| Label | Unit | Description |
+| --- | --- | --- |
+| `carbon.zone` | | grid zone of the TES instance, a key of `intensities` (e.g., a country code), compared without regard to case and surrounding spaces |
+| `carbon.intensity` | gCO2e/kWh, 0 to 5000 | carbon intensity of its electricity; takes precedence over `carbon.zone`, e.g., for a data centre with its own supply |
+| `energy.pue` | 1 to 10 | power usage effectiveness of its data centre; default `pue` |
+| `energy.power_per_core` | W, above 0 to 1000 | power draw per CPU core, e.g., the CPU's TDP divided by its cores; default `power_per_core` |
+| `energy.power_per_gb` | W/GB, 0 to 100 | power draw per GB of memory; default `power_per_gb` |
+
+| Setting (`custom.accounting.footprint.`) | Default | Description |
+| --- | --- | --- |
+| `enabled` | `false` | whether records of finishing tasks get estimates (with `custom.accounting.enabled`) |
+| `intensities` | `{}` | carbon intensity of each grid zone, in gCO2e/kWh (0 to 5000); zones are 1 to 32 letters, digits, `_` and `-`, starting with a letter or digit (e.g., `FI`, `SE-SE3`) |
+| `pue` | `1.56` | PUE of TES instances without `energy.pue` |
+| `power_per_core` | `12.0` | power draw per core, in W, of TES instances without `energy.power_per_core` |
+| `power_per_gb` | `0.3725` | power draw per GB of memory, in W/GB, of TES instances without `energy.power_per_gb` |
+
+The defaults are those of Green Algorithms, as in the carbon routing
+plugins: PUE 1.56, the global average of the [Uptime Institute's 2024
+survey](https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2024.GlobalDataCenterSurvey.Report.pdf)
+([`v3.1/data-centres/default-PUE_2024.csv`](https://github.com/Cambridge-Sustainable-Computing-Lab/Green-Algorithms-data/blob/0a1d169b22af38e020fadc5c61409030a8d086ca/v3.1/data-centres/default-PUE_2024.csv)),
+12 W per core for an unknown CPU
+([`v2.2/CPUs.csv`](https://github.com/Cambridge-Sustainable-Computing-Lab/Green-Algorithms-data/blob/0a1d169b22af38e020fadc5c61409030a8d086ca/v2.2/CPUs.csv), model `Any`) and 0.3725 W per GB
+of memory ([`v3.1/hardware-impacts.csv`](https://github.com/Cambridge-Sustainable-Computing-Lab/Green-Algorithms-data/blob/0a1d169b22af38e020fadc5c61409030a8d086ca/v3.1/hardware-impacts.csv),
+`memoryPower`). Replace them with the values of your TES instances where you
+know them (e.g., the PUE that the data centre publishes, and the TDP of its
+CPUs). There are no default carbon intensities, and proTES contains no
+carbon data: leave out the labels of a TES instance whose location or
+electricity you don't know, rather than guess.
+
+**Data:** use static values that you may publish (labels are public) and
+cite their source, one basis (direct or life-cycle, one year) for all
+zones, and the same values in the carbon routing plugins. For example, the
+yearly averages per zone of [Electricity
+Maps](https://www.electricitymaps.com/), direct and life-cycle, for 2024
+under the [Open Database
+License](https://opendatacommons.org/licenses/odbl/1-0/), as redistributed
+by Green Algorithms
+([`v3.1/carbon-intensity/electricitymap/CI-electricitymap-yearly_2024.csv`](https://github.com/Cambridge-Sustainable-Computing-Lab/Green-Algorithms-data/blob/0a1d169b22af38e020fadc5c61409030a8d086ca/v3.1/carbon-intensity/electricitymap/CI-electricitymap-yearly_2024.csv);
+attribution: "Electricity Maps (2025). 2024 Yearly Carbon Intensity Data
+(Version January 27, 2025)"). Its life-cycle values (gCO2e/kWh) of some
+European countries:
+
+| Zone | Life-cycle | Direct |
+| --- | --- | --- |
+| `CH` | 40.76 | 18.63 |
+| `CZ` | 480.57 | 439.39 |
+| `DE` | 333.77 | 276.61 |
+| `FI` | 75.71 | 43.35 |
+| `FR` | 33.44 | 18.4 |
+| `GR` | 325.55 | 261.85 |
+| `NL` | 262.93 | 199.15 |
+| `SE` | 22.6 | 4.09 |
+
+Each record holds the estimate with the values it used (`footprint`, see
+[Usage of a task](api.md#usage-of-a-task)), so later changes of the values
+don't change earlier estimates. Records of tasks that finished while
+estimates were off, or before proTES 0.11.0, have none, and count 0 in the
+sums (`energy_tasks` and `g_co2e_tasks` count the tasks with estimates).
+
 ### Execution reports
 
 Admins get the records as execution reports of the Tool Execution Report
