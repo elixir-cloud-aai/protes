@@ -215,7 +215,9 @@ the run time in seconds, and the requested resources times the run time:
   "users": [
     {"user_id": "alice", "tasks": 12, "untimed_tasks": 0,
      "wall_seconds": 5400.0, "cpu_core_seconds": 10800.0,
-     "ram_gb_seconds": 21600.0, "disk_gb_seconds": 54000.0},
+     "ram_gb_seconds": 21600.0, "disk_gb_seconds": 54000.0,
+     "energy_kwh": 0.35, "g_co2e": 26.5, "energy_tasks": 12,
+     "g_co2e_tasks": 12},
     {"user_id": "client:engine", "acting_for": "alice", "tasks": 3, ...}
   ]
 }
@@ -223,11 +225,10 @@ the run time in seconds, and the requested resources times the run time:
 
 Each total also holds the sums of the allocation-based estimates of energy
 (`energy_kwh`, kWh) and emissions (`g_co2e`, gCO2e) of the tasks, and the
-numbers of tasks with such estimates (`energy_tasks`, `g_co2e_tasks`), if
-[estimates of energy and
-emissions](configuration.md#energy-and-emissions) are on; tasks without an
-estimate count 0. These are estimates from the requested resources, not
-measurements.
+numbers of tasks with such estimates (`energy_tasks`, `g_co2e_tasks`; see
+[Energy and emissions](configuration.md#energy-and-emissions)); tasks
+without an estimate count 0, so the sums are 0 without estimates. These
+are estimates from the requested resources, not measurements.
 
 `recording` tells whether finishing tasks are recorded
 (`custom.accounting.enabled`); stored records are served either way. A total
@@ -288,7 +289,10 @@ identifiers. Totals over fewer tasks than
 `custom.accounting.min_aggregate_tasks` (default `5`, see [Accounting of
 resource usage](configuration.md#accounting-of-resource-usage)) are
 withheld, so that a narrow time range with few tasks doesn't tell what
-single users did: `aggregate` then holds only `"withheld": true`.
+single users did: `aggregate` then holds only `"withheld": true`. Likewise,
+the sums of estimates (`energy_kwh`, `g_co2e`) are `null` if fewer tasks
+than the minimum have such estimates, also when the totals cover enough
+tasks.
 
 ```json
 {

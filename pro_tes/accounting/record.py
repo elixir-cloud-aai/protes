@@ -191,8 +191,10 @@ def usage_record(
     With the values of the TES instance (`footprint`), the record also holds
     the allocation-based estimate of the energy and the emissions of the
     task (`footprint`, cf. :py:func:`pro_tes.accounting.footprint.estimate`),
-    and its energy (`energy_kwh`) and emissions (`g_co2e`) for totals; both
-    are `None` without values, the emissions also without carbon intensity.
+    and its energy (`energy_kwh`) and emissions (`g_co2e`) for totals; all
+    are `None` without values, without run time or without valid requested
+    CPU cores (unrequested RAM counts 0), the emissions also without carbon
+    intensity.
 
     Args:
         document: Stored task, with its owner (`user_id`), the user that the
@@ -240,14 +242,17 @@ def usage_record(
             amount, product = None, 0.0
         record[name] = amount
         record[field] = product
-    record["footprint"] = (
-        None
-        if footprint is None
+    # no estimate without run time or cores: it would be 0, not unknown
+    estimated = (
+        {}
+        if footprint is None or not spans or record["cpu_cores"] is None
         else estimate(record["cpu_core_seconds"], record["ram_gb_seconds"], footprint)
     )
-    # for totals (cf. :py:func:`pro_tes.accounting.report.usage_totals`)
-    record["energy_kwh"] = (record["footprint"] or {}).get("energy_kwh")
-    record["g_co2e"] = (record["footprint"] or {}).get("g_co2e")
+    record["footprint"] = estimated or None
+    # copies of the estimate, for totals (cf.
+    # :py:func:`pro_tes.accounting.report.usage_totals`)
+    record["energy_kwh"] = estimated.get("energy_kwh")
+    record["g_co2e"] = estimated.get("g_co2e")
     # for execution reports (cf. :py:mod:`pro_tes.accounting.reports`)
     record["tool"] = task_tool(task)
     record["attempts"] = [_attempt(log) for log in logs]

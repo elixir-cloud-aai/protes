@@ -1,8 +1,9 @@
 """Tests of the totals of the resources that tasks used: own, or anonymous."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 import sys
 from typing import Any
+from unittest.mock import Mock
 
 from pymongo import MongoClient
 from pymongo.collection import Collection
@@ -15,7 +16,7 @@ from pro_tes.accounting import (
     usage_record,
     usage_totals,
 )
-from pro_tes.accounting.report import SUMMED
+from pro_tes.accounting.report import SUMMED, task_usage
 from tests.conftest import DB
 
 START = datetime(2026, 11, 1, tzinfo=UTC)
@@ -336,7 +337,30 @@ def test_aggregate_totals(
             "ram_gb_seconds": 9 * 3600.0,
             "disk_gb_seconds": 13.5 * 3600.0,
             **NO_ESTIMATES,
+            # withheld: no task has estimates
+            "energy_kwh": None,
+            "g_co2e": None,
         }
+
+
+def test_aggregate_totals_estimates_withheld(
+    usage: Collection[dict[str, Any]],
+) -> None:
+    """Sums of estimates over fewer tasks than the minimum are withheld (#593).
+
+    Also if the totals cover enough tasks: they would tell what single
+    tasks emitted.
+    """
+    usage.update_one({"_id": "A1"}, {"$set": {"energy_kwh": 0.5, "g_co2e": 2.0}})
+    for task_id in ("A2", "B1"):
+        usage.update_one({"_id": task_id}, {"$set": {"energy_kwh": 0.25}})
+    aggregate = aggregate_totals(usage, min_tasks=3)
+    assert aggregate["withheld"] is False
+    assert aggregate["tasks"] == 5
+    assert aggregate["energy_kwh"] == 1.0
+    assert aggregate["energy_tasks"] == 3
+    assert aggregate["g_co2e"] is None
+    assert aggregate["g_co2e_tasks"] == 1
 
 
 def test_aggregate_totals_time_range(usage: Collection[dict[str, Any]]) -> None:
@@ -372,3 +396,23 @@ def test_aggregate_totals_overflow(
         )
     aggregate = aggregate_totals(usage, min_tasks=1)
     assert aggregate[field] == sys.float_info.max
+
+
+def test_task_usage_times(usage: Collection[dict[str, Any]]) -> None:
+    """Times of a record are date-times of RFC 3339, in UTC (#593).
+
+    Naive times as PyMongo reads them, times with a time zone (e.g., read by
+    a client with `tz_aware`) and invalid ones.
+    """
+    usage.update_one({"_id": "A1"}, {"$set": {"end_time": "unknown"}})
+    served = task_usage(usage, "A1")
+    assert served is not None
+    assert served["start_time"] == "2026-11-01T00:00:00Z"
+    assert served["end_time"] is None
+    assert task_usage(usage, "NONE") is None
+    zone = timezone(timedelta(hours=2))
+    aware = Mock()
+    aware.find_one.return_value = {"start_time": datetime(2026, 11, 1, 2, tzinfo=zone)}
+    served = task_usage(aware, "A1")
+    assert served is not None
+    assert served["start_time"] == "2026-11-01T00:00:00Z"

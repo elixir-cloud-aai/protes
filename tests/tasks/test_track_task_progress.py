@@ -1,6 +1,7 @@
 """Tests of the Celery tasks tracking tasks at TES backends."""
 
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import time
 from types import SimpleNamespace
@@ -4124,13 +4125,49 @@ def test_usage_recorded_with_footprint(
     assert record["g_co2e"] is None
 
 
+def test_usage_recorded_with_backend_labels(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    accounting: Accounting,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The labels of the client's backend set the values of the estimate."""
+    accounting.footprint = Footprint(enabled=True, intensities={"SE": 22.6})
+    init = client_class.__init__
+
+    def labelled(
+        self: FakeClient,
+        url: str,
+        backend: Backend,
+        entry: ServiceEntry | RegistryEntry,
+    ) -> None:
+        """Create the client, with a backend that has a grid zone."""
+        init(self, url, replace(backend, labels={"carbon.zone": "se"}), entry)
+
+    monkeypatch.setattr(client_class, "__init__", labelled)
+    tasks.update_one(
+        {"worker_id": ARGS["worker_id"]},
+        {"$set": {"task.resources": {"cpu_cores": 4}}},
+    )
+    client_class.full_logs = {
+        "start_time": START,
+        "end_time": START + timedelta(minutes=30),
+    }
+    run()
+    (record,) = get_collection(DB, "usage").find()
+    assert record["footprint"]["parameters"]["zone"] == "SE"
+    assert record["g_co2e"] == pytest.approx(4 * 12 * 1.56 / 2 / 1000 * 22.6)
+
+
 def test_footprint_parameters_from_labels(app: FlaskApp) -> None:
     """The values of a backend come from its labels and the settings."""
     config = get_custom_config(CustomConfig)
     config.accounting = Accounting(
         enabled=True, footprint=Footprint(enabled=True, intensities={"SE": 22.6})
     )
-    cli = SimpleNamespace(backend=SimpleNamespace(labels={"carbon.zone": "se"}))
+    cli = SimpleNamespace(
+        backend=Backend(id="b", url="https://b", labels={"carbon.zone": "se"})
+    )
     parameters = track_task_progress._footprint_parameters("w", cli)
     assert parameters is not None
     assert parameters.carbon_intensity == 22.6
@@ -4139,7 +4176,9 @@ def test_footprint_parameters_from_labels(app: FlaskApp) -> None:
 
 def test_footprint_parameters_off(app: FlaskApp) -> None:
     """Without estimates (the default), there are no values."""
-    cli = SimpleNamespace(backend=SimpleNamespace(labels={"carbon.zone": "SE"}))
+    cli = SimpleNamespace(
+        backend=Backend(id="b", url="https://b", labels={"carbon.zone": "SE"})
+    )
     assert track_task_progress._footprint_parameters("w", cli) is None
 
 
@@ -4149,6 +4188,8 @@ def test_footprint_parameters_invalid_labels(
     """Invalid labels of discovered backends skip the estimate, with a warning."""
     config = get_custom_config(CustomConfig)
     config.accounting = Accounting(enabled=True, footprint=Footprint(enabled=True))
-    cli = SimpleNamespace(backend=SimpleNamespace(labels={"energy.pue": "0"}))
+    cli = SimpleNamespace(
+        backend=Backend(id="b", url="https://b", labels={"energy.pue": "0"})
+    )
     assert track_task_progress._footprint_parameters("w", cli) is None
     assert "Footprint of the task not estimated" in caplog.text

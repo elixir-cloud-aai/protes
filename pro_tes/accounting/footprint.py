@@ -77,7 +77,8 @@ MAX_POWER_PER_CORE = 1000.0
 MAX_POWER_PER_GB = 100.0
 
 ZONE_PATTERN = re.compile(r"^[A-Z0-9][A-Z0-9_-]{0,31}$")
-"""Pattern of grid zones (after upper-casing), e.g., `FI` or `SE-SE3`."""
+"""Pattern of the grid zones of `intensities` (after upper-casing), e.g.,
+`FI` or `SE-SE3`."""
 
 # Watt-seconds (joules) per kilowatt-hour
 JOULES_PER_KWH = 3.6e6
@@ -217,24 +218,18 @@ def _label(
 
 
 def _zone(labels: Mapping[str, str]) -> str | None:
-    """Read the grid zone label.
+    """Read the grid zone label, as the carbon routing plugins do.
 
     Args:
         labels: Labels of a TES instance.
 
     Returns:
-        The zone, stripped and upper-cased; `None` if the label is not set.
-
-    Raises:
-        InvalidLabel: The zone is no valid zone (cf. :py:data:`ZONE_PATTERN`).
+        The zone, stripped and upper-cased; `None` if the label is not set
+        or no string. Zones that `intensities` doesn't list have no known
+        carbon intensity; they are not invalid.
     """
     text = labels.get(LABEL_ZONE)
-    if text is None:
-        return None
-    zone = text.strip().upper() if isinstance(text, str) else ""
-    if not ZONE_PATTERN.match(zone):
-        raise InvalidLabel(f"label {LABEL_ZONE!r} is no valid zone")
-    return zone
+    return text.strip().upper() if isinstance(text, str) else None
 
 
 def backend_parameters(

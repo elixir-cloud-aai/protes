@@ -968,12 +968,15 @@ custom:
     backends:
       - type: ga4gh-tes
         url: https://tes.example.org
+        auth: none
         labels: {carbon.zone: SE, energy.pue: "1.2"}
       - type: ga4gh-tes
         url: https://tes.example.com
+        auth: none
         labels: {carbon.zone: DE}
       - type: ga4gh-tes
         url: https://tes.example.net  # location unknown: energy only
+        auth: none
 ```
 
 The method (`CFP = E x PUE x C`) is that of Green Algorithms (Lannelongue,
@@ -987,7 +990,9 @@ Helin, iPRES 2025, [doi:10.5281/zenodo.19562029](https://doi.org/10.5281/zenodo.
 
 Embodied emissions of the hardware (manufacturing, transport, disposal) are
 not included. Tasks whose TES instance has no known carbon intensity get the
-energy only; tasks of unknown run time count 0.
+energy only. Tasks of unknown run time, or without valid requested CPU
+cores, get no estimate (it would be 0, not unknown); RAM that a task
+doesn't request counts 0.
 
 The values of each TES instance are labels of its entry in
 `custom.tes.backends` (for TES instances discovered in a service registry,
@@ -995,13 +1000,15 @@ of the registry's entry), the same that the carbon routing plugins of FOCA
 read (`tes.routing.carbon` of foca-plugins), so that routing and footprints
 agree. Labels are strings (numbers written as such, e.g., `"1.2"`) and
 public in the service info (unless `service_info.list_backends` is off).
-proTES refuses to start if a configured entry has an invalid value; a
-discovered TES instance with an invalid value gets no estimate (logged as
-`Footprint of the task not estimated`).
+With estimates on, proTES refuses to start if a configured entry has an
+invalid value; a discovered TES instance with an invalid value gets no
+estimate (logged as `Footprint of the task not estimated`). A zone that
+`intensities` doesn't list is not invalid: the TES instance then has no
+known carbon intensity, as for the carbon routing plugins.
 
 | Label | Unit | Description |
 | --- | --- | --- |
-| `carbon.zone` | | grid zone of the TES instance, a key of `intensities` (e.g., a country code; 1 to 32 letters, digits, `_` and `-`), compared without regard to case |
+| `carbon.zone` | | grid zone of the TES instance, a key of `intensities` (e.g., a country code), compared without regard to case and surrounding spaces |
 | `carbon.intensity` | gCO2e/kWh, 0 to 5000 | carbon intensity of its electricity; takes precedence over `carbon.zone`, e.g., for a data centre with its own supply |
 | `energy.pue` | 1 to 10 | power usage effectiveness of its data centre; default `pue` |
 | `energy.power_per_core` | W, above 0 to 1000 | power draw per CPU core, e.g., the CPU's TDP divided by its cores; default `power_per_core` |
@@ -1010,7 +1017,7 @@ discovered TES instance with an invalid value gets no estimate (logged as
 | Setting (`custom.accounting.footprint.`) | Default | Description |
 | --- | --- | --- |
 | `enabled` | `false` | whether records of finishing tasks get estimates (with `custom.accounting.enabled`) |
-| `intensities` | `{}` | carbon intensity of each grid zone, in gCO2e/kWh (0 to 5000) |
+| `intensities` | `{}` | carbon intensity of each grid zone, in gCO2e/kWh (0 to 5000); zones are 1 to 32 letters, digits, `_` and `-` (e.g., `FI`, `SE-SE3`) |
 | `pue` | `1.56` | PUE of TES instances without `energy.pue` |
 | `power_per_core` | `12.0` | power draw per core, in W, of TES instances without `energy.power_per_core` |
 | `power_per_gb` | `0.3725` | power draw per GB of memory, in W/GB, of TES instances without `energy.power_per_gb` |

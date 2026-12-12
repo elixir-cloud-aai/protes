@@ -22,22 +22,24 @@ hold an allocation-based estimate of their energy and emissions, from the
 labels `carbon.zone`, `carbon.intensity`, `energy.pue`,
 `energy.power_per_core` and `energy.power_per_gb` of their TES instances
 (see [Energy and emissions](configuration.md#energy-and-emissions)). It is
-off by default; earlier records get no estimate. proTES now refuses to
-start if a configured entry of `custom.tes.backends` has one of these
-labels with an invalid value (e.g., `energy.pue: "0.9"`), also with
-estimates off, as the carbon routing plugins read them too: fix or remove
-such labels before upgrading.
+off by default; earlier records get no estimate. With estimates on, proTES
+refuses to start if a configured entry of `custom.tes.backends` has one of
+the numeric labels with an invalid value (e.g., `energy.pue: "0.9"`).
 
 **New fields of `GET /usage`:** every total also holds `energy_kwh`,
-`g_co2e`, `energy_tasks` and `g_co2e_tasks` (0 without estimates). Clients
-that refuse unknown fields need an update.
+`g_co2e`, `energy_tasks` and `g_co2e_tasks` (0 without estimates; in the
+anonymous totals of admins, the sums are `null` over fewer estimated tasks
+than `min_aggregate_tasks`). Clients that refuse unknown fields need an
+update.
 
 **New endpoint and rule:** `GET /tasks/{id}/usage` serves the record of a
 task to its owner (rule `owners-get-task-usage`). The rules of the base
-config have revision 2 (`security.access_control.policies_revision`):
-remove a `policies_revision: 2` that you kept from the upgrade to 0.9.0.
-Instances of 0.10.0 that restart during a rolling update don't replace the
-new rules.
+config have revision 2 (`security.access_control.policies_revision`), so
+instances of 0.10.0 that restart during a rolling update don't replace the
+new rules. If your config still sets `policies_revision: 2` (from the
+upgrade to 0.9.0), set it to `3` for this upgrade instead, as equal
+revisions replace the stored rules, and drop it with the next release that
+raises the base config's revision.
 
 ## To version 0.10.0
 

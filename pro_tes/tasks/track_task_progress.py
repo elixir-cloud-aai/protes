@@ -1364,7 +1364,7 @@ def _footprint_parameters(worker_id: str, cli: Any) -> FootprintParameters | Non
     footprint = get_custom_config(CustomConfig).accounting.footprint
     if not footprint.enabled:
         return None
-    labels = getattr(getattr(cli, "backend", None), "labels", None) or {}
+    labels = {} if cli is None else cli.backend.labels
     try:
         return backend_parameters(labels, footprint)
     except InvalidLabel as exc:

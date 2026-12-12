@@ -152,7 +152,9 @@ paths:
         404:
           description: >-
             No usage was recorded for the task (e.g., it hasn't finished, or
-            finished while accounting was off).
+            finished while accounting was off), or the caller is not the
+            owner of the record (with rules of the operator's own that give
+            others the path).
           content:
             application/json:
               schema:
@@ -363,15 +365,19 @@ components:
           description: Requested disk (GB) times run time.
         energy_kwh:
           type: number
+          nullable: true
           description: >-
             Estimated energy of the tasks with an estimate, in kWh
-            (allocation-based estimates, cf. `TaskFootprint`); 0 if none.
+            (allocation-based estimates, cf. `TaskFootprint`); null if fewer
+            tasks than `custom.accounting.min_aggregate_tasks` have one.
         g_co2e:
           type: number
+          nullable: true
           description: >-
             Estimated emissions of the tasks with an estimate of emissions,
-            in g CO2e (allocation-based estimates, cf. `TaskFootprint`); 0
-            if none.
+            in g CO2e (allocation-based estimates, cf. `TaskFootprint`);
+            null if fewer tasks than `custom.accounting.min_aggregate_tasks`
+            have one.
         energy_tasks:
           type: integer
           description: Number of the tasks with an estimate of energy.
@@ -458,6 +464,25 @@ components:
         resources that the task requested, times its run time at its TES
         instance), not measurements.
       type: object
+      required:
+      - task_id
+      - user_id
+      - acting_for
+      - backend
+      - state
+      - start_time
+      - end_time
+      - finished_at
+      - timed
+      - wall_seconds
+      - preemptible
+      - cpu_cores
+      - ram_gb
+      - disk_gb
+      - cpu_core_seconds
+      - ram_gb_seconds
+      - disk_gb_seconds
+      - footprint
       properties:
         task_id:
           type: string
@@ -530,9 +555,10 @@ components:
           type: number
           description: Requested disk (GB) times run time.
         footprint:
+          type: object
+          nullable: true
           allOf:
           - $ref: '#/components/schemas/TaskFootprint'
-          nullable: true
           description: >-
             The estimate of the energy and emissions of the task; null if
             none was made (estimates off, invalid labels of a discovered TES
@@ -547,6 +573,12 @@ components:
         intensity of the grid. Not a measurement; embodied emissions of the
         hardware are not included.
       type: object
+      required:
+      - estimate
+      - method
+      - parameters
+      - energy_kwh
+      - g_co2e
       properties:
         estimate:
           type: string

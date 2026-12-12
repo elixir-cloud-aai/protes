@@ -255,8 +255,10 @@ def aggregate_totals(
         Whether the totals are withheld (`withheld`), as they cover fewer
         tasks than `min_tasks`; if not, the number of tasks (`tasks`), of
         those whose run time is unknown (`untimed_tasks`), and the sums of
-        their run times (`wall_seconds`) and resource-seconds, as in
-        :py:func:`usage_totals`, without user identifiers.
+        their run times (`wall_seconds`) and resource-seconds and estimates,
+        as in :py:func:`usage_totals`, without user identifiers; the sums of
+        estimates of energy and emissions are `None` if fewer than
+        `min_tasks` tasks have such estimates.
     """
     group: dict[str, Any] = {"_id": None, **_sums()}
     totals = list(
@@ -266,6 +268,11 @@ def aggregate_totals(
         return {"withheld": True}
     total = totals[0]
     total.pop("_id")
+    # sums of estimates over fewer tasks would tell what single tasks
+    # emitted, also when the totals cover enough tasks
+    for field, count in ESTIMATED.items():
+        if total[count] < min_tasks:
+            total[field] = None
     return {"withheld": False, **{k: _cap(v) for k, v in total.items()}}
 
 

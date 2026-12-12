@@ -26,7 +26,7 @@ from pro_tes.accounting import (
     usage_record,
 )
 from pro_tes.accounting.footprint import METHOD, estimate
-from pro_tes.config_models import Tes
+from pro_tes.config_models import CustomConfig
 
 START = datetime(2026, 11, 13, 10, 0, tzinfo=UTC)
 NOW = datetime(2026, 11, 13, 12, 0, tzinfo=UTC)
@@ -152,8 +152,8 @@ def test_parameters_intensity_over_zone() -> None:
         ({"energy.pue": "0.99"}, "'energy.pue' is out of range"),
         ({"energy.power_per_core": "0"}, "'energy.power_per_core' is out of range"),
         ({"energy.power_per_gb": "101"}, "'energy.power_per_gb' is out of range"),
-        ({"carbon.zone": "F I"}, "'carbon.zone' is no valid zone"),
-        ({"carbon.zone": 1}, "'carbon.zone' is no valid zone"),
+        ({"carbon.zone": "eu north"}, None),
+        ({"carbon.zone": 1}, None),
         ({"energy.pue": None}, None),
     ],
     ids=[
@@ -163,7 +163,7 @@ def test_parameters_intensity_over_zone() -> None:
         "pue",
         "power per core",
         "power per gb",
-        "zone",
+        "zone not listed",
         "zone no string",
         "unset",
     ],
@@ -178,11 +178,18 @@ def test_check_labels(labels: dict[str, Any], message: str | None) -> None:
 
 
 def test_config_labels_checked() -> None:
-    """Invalid labels of configured TES instances stop the start."""
+    """Invalid labels of configured TES instances stop the start.
+
+    Only with estimates on: carbon routing plugins check them on their own.
+    """
     entry = {"type": "ga4gh-tes", "url": "https://tes.example.org", "auth": "none"}
-    Tes(backends=[{**entry, "labels": {"carbon.zone": "FI"}}])  # type: ignore[arg-type]
+    tes_config = {"backends": [{**entry, "labels": {"energy.pue": "0.5"}}]}
+    CustomConfig.model_validate({"tes": tes_config})
+    accounting = {"enabled": True, "footprint": {"enabled": True}}
     with pytest.raises(ValidationError, match=r"tes\.example\.org.*energy\.pue"):
-        Tes(backends=[{**entry, "labels": {"energy.pue": "0.5"}}])  # type: ignore[arg-type]
+        CustomConfig.model_validate({"tes": tes_config, "accounting": accounting})
+    tes_config["backends"][0]["labels"] = {"energy.pue": "1.2"}
+    CustomConfig.model_validate({"tes": tes_config, "accounting": accounting})
 
 
 def test_estimate() -> None:
@@ -228,19 +235,41 @@ def test_record_with_footprint() -> None:
     assert record["g_co2e"] == pytest.approx(ENERGY_KWH * 100)
 
 
-def test_record_untimed_footprint() -> None:
-    """Tasks of unknown run time count 0 seconds: estimates of 0."""
-    parameters = with_intensity(100.0)
+@pytest.mark.parametrize(
+    ("resources", "logs"),
+    [
+        ({"cpu_cores": 2, "ram_gb": 4.0}, []),
+        ({"ram_gb": 4.0}, [tes.TaskLog(start_time=START, end_time=START)]),
+        ({"cpu_cores": -1}, [tes.TaskLog(start_time=START, end_time=START)]),
+    ],
+    ids=["untimed", "no cores", "invalid cores"],
+)
+def test_record_without_footprint(resources: dict[str, Any], logs: list[Any]) -> None:
+    """Tasks of unknown run time or cores get no estimate, rather than 0."""
     record = usage_record(
-        document=DOCUMENT,
-        logs=[],
+        document={**DOCUMENT, "task": {"id": "TASK01", "resources": resources}},
+        logs=logs,
         backend="https://tes.example.org",
         state="COMPLETE",
         now=NOW,
-        footprint=parameters,
+        footprint=with_intensity(100.0),
     )
-    assert record["energy_kwh"] == 0.0
-    assert record["g_co2e"] == 0.0
+    assert record["footprint"] is None
+    assert record["energy_kwh"] is None
+    assert record["g_co2e"] is None
+
+
+def test_record_without_ram() -> None:
+    """Tasks that request no RAM get an estimate of their cores only."""
+    record = usage_record(
+        document={**DOCUMENT, "task": {"id": "TASK01", "resources": {"cpu_cores": 1}}},
+        logs=[tes.TaskLog(start_time=START, end_time=START + timedelta(hours=1))],
+        backend="https://tes.example.org",
+        state="COMPLETE",
+        now=NOW,
+        footprint=DEFAULTS,
+    )
+    assert record["energy_kwh"] == pytest.approx(12 * 1.56 / 1000)
 
 
 def test_record_usage_with_footprint() -> None:

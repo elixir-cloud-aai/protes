@@ -268,8 +268,8 @@ def test_get_usage_aggregate(
         "cpu_core_seconds": 3 * 3600.0,
         "ram_gb_seconds": 0.0,
         "disk_gb_seconds": 0.0,
-        "energy_kwh": 0,
-        "g_co2e": 0,
+        "energy_kwh": None,
+        "g_co2e": None,
         "energy_tasks": 0,
         "g_co2e_tasks": 0,
     }
