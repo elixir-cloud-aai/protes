@@ -19,7 +19,7 @@ from pydantic import (
 )
 
 from pro_tes.accounting.config import Accounting
-from pro_tes.accounting.footprint import label_parameters
+from pro_tes.accounting.footprint import check_labels
 from pro_tes.ga4gh.tes.versions import SUPPORTED, TesVersion
 from pro_tes.limits.config import TaskLimits
 from pro_tes.retention.config import Retention
@@ -814,21 +814,21 @@ class Tes(ConfigModel):
 
     @model_validator(mode="after")
     def check_footprint_labels(self) -> Self:
-        """Check the labels `footprint.*` of the entries.
+        """Check the labels `carbon.*` and `energy.*` of the entries.
 
-        They set the parameters of the estimates of energy and emissions of
-        the TES instances (cf. :py:mod:`pro_tes.accounting.footprint`).
+        They set the values of the estimates of energy and emissions of the
+        TES instances (cf. :py:mod:`pro_tes.accounting.footprint`), and of
+        carbon routing plugins.
 
         Returns:
             The configuration.
 
         Raises:
-            ValueError: An entry has a label `footprint.*` that names no
-                parameter, or whose value is invalid.
+            ValueError: An entry has such a label with an invalid value.
         """
         for entry in self.backends.root:
             try:
-                label_parameters(entry.labels)
+                check_labels(entry.labels)
             except ValueError as exc:
                 raise ValueError(f"Labels of {entry.url}: {exc}") from None
         return self

@@ -43,7 +43,12 @@ from pymongo.collection import Collection, ReturnDocument
 from pymongo.errors import ConnectionFailure, OperationFailure, PyMongoError
 import requests
 
-from pro_tes.accounting import FootprintParameters, backend_parameters, record_usage
+from pro_tes.accounting import (
+    FootprintParameters,
+    InvalidLabel,
+    backend_parameters,
+    record_usage,
+)
 from pro_tes.celery_worker import celery
 from pro_tes.config_models import CustomConfig
 from pro_tes.ga4gh.tes.backends import create_client
@@ -1341,7 +1346,7 @@ def _cancel_timed_out(
 
 
 def _footprint_parameters(worker_id: str, cli: Any) -> FootprintParameters | None:
-    """Get the parameters of the estimates of energy and emissions of a task.
+    """Get the values of the estimates of energy and emissions of a task.
 
     Args:
         worker_id: Worker identifier of the task.
@@ -1349,19 +1354,20 @@ def _footprint_parameters(worker_id: str, cli: Any) -> FootprintParameters | Non
             (`backend.labels`).
 
     Returns:
-        The parameters of the backend: its labels `footprint.*`, else the
-        defaults (cf. :py:func:`pro_tes.accounting.backend_parameters`);
+        The values of the backend: its labels `carbon.*` and `energy.*`,
+        else the defaults (cf. :py:func:`pro_tes.accounting.backend_parameters`);
         `None` if estimates are off (`custom.accounting.footprint.enabled`),
-        or the labels are invalid (checked at startup, but discovered
-        backends may get labels of their registry entry only).
+        or the labels are invalid (checked at startup for configured
+        backends; discovered backends get the labels of their registry
+        entries).
     """
     footprint = get_custom_config(CustomConfig).accounting.footprint
     if not footprint.enabled:
         return None
     labels = getattr(getattr(cli, "backend", None), "labels", None) or {}
     try:
-        return backend_parameters(labels, footprint.defaults)
-    except ValueError as exc:
+        return backend_parameters(labels, footprint)
+    except InvalidLabel as exc:
         logger.warning("[%s] Footprint of the task not estimated: %s", worker_id, exc)
         return None
 
@@ -1650,9 +1656,7 @@ def _finish(
         {"$unset": {FINISHED_AT_FIELD: ""}},
     )
     if get_custom_config(CustomConfig).accounting.enabled:
-        _record_usage(
-            collection=collection, kwargs=kwargs, response=response, cli=cli
-        )
+        _record_usage(collection=collection, kwargs=kwargs, response=response, cli=cli)
     try:
         # also by a stale run of the poll (cf. :py:func:`_claim`): final
         # states don't change at the backend, and its logs may be fuller

@@ -188,11 +188,11 @@ def usage_record(
     logs), and the version of proTES (`protes_version`); nothing else of the
     task.
 
-    With parameters of the TES instance (`footprint`), the record also holds
-    the estimate of the energy and the emissions of the task (`footprint`,
-    cf. :py:func:`pro_tes.accounting.footprint.estimate`), and its energy
-    (`energy_kwh`) and total emissions (`g_co2e`) for totals; both are
-    `None` without parameters, the emissions also without carbon intensity.
+    With the values of the TES instance (`footprint`), the record also holds
+    the allocation-based estimate of the energy and the emissions of the
+    task (`footprint`, cf. :py:func:`pro_tes.accounting.footprint.estimate`),
+    and its energy (`energy_kwh`) and emissions (`g_co2e`) for totals; both
+    are `None` without values, the emissions also without carbon intensity.
 
     Args:
         document: Stored task, with its owner (`user_id`), the user that the
@@ -204,8 +204,8 @@ def usage_record(
         backend: URL of the TES instance.
         state: Final state of the task at its TES instance.
         now: Current time, in UTC.
-        footprint: Parameters of the estimates of the TES instance, if
-            estimated (cf. `custom.accounting.footprint`).
+        footprint: Values of the TES instance for the estimate of energy and
+            emissions, if estimated (cf. `custom.accounting.footprint`).
 
     Returns:
         The record, by task identifier (`_id`).
@@ -277,8 +277,8 @@ def record_usage(
         response: The finished task, as served by its TES instance
             (`tes.Task`).
         backend: URL of the TES instance.
-        footprint: Parameters of the estimates of the TES instance, if
-            estimated (cf. :py:func:`usage_record`).
+        footprint: Values of the TES instance for the estimate of energy and
+            emissions, if estimated (cf. :py:func:`usage_record`).
     """
     document = tasks.find_one(
         {"worker_id": worker_id},
