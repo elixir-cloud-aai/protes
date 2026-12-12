@@ -486,8 +486,8 @@ custom:
 # backends closest to the input data (`tes.routing.distance`, also
 # installed) is an opt-in: by default it locates the hosts of inputs
 # offline, in a GeoIP database that a derived image adds; online lookups
-# at DB-IP and Nominatim, which receive their public addresses, are a
-# further opt-in (`provider: dbip`; see `docs/plugins.md`, Pipelines).
+# are a further opt-in (`provider: dbip`: DB-IP receives their public
+# addresses, Nominatim the places found; see `docs/plugins.md`, Pipelines).
 # Steps have alternatives, tried in order; clients may choose backends
 # (tag `gateway.backends`), and pipelines if `client_pipelines` is
 # enabled. See `docs/plugins.md`
