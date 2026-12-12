@@ -482,12 +482,15 @@ custom:
 # FOCA's built-in ones (`foca.*`) are always available. The default pipeline
 # routes tasks to the backends in random order (`generic.routing.random`,
 # installed in the image from foca-plugins), without third-party location
-# lookups (tasks still go to the configured backends). Routing to the backends closest to the input data
-# (`tes.routing.distance`, also installed) is an opt-in: it locates the hosts
-# of inputs with DB-IP and Nominatim, which receive their public addresses
-# (see `docs/plugins.md`, Pipelines). Steps have alternatives, tried in
-# order; clients may choose backends (tag `gateway.backends`), and pipelines
-# if `client_pipelines` is enabled. See `docs/plugins.md`
+# lookups (tasks still go to the configured backends). Routing to the
+# backends closest to the input data (`tes.routing.distance`, also
+# installed) is an opt-in: by default it locates the hosts of inputs
+# offline, in a GeoIP database that a derived image adds; online lookups
+# are a further opt-in (`provider: dbip`: DB-IP receives their public
+# addresses, Nominatim the places found; see `docs/plugins.md`, Pipelines).
+# Steps have alternatives, tried in order; clients may choose backends
+# (tag `gateway.backends`), and pipelines if `client_pipelines` is
+# enabled. See `docs/plugins.md`
 # Cf. https://foca.readthedocs.io/en/latest/plugins/
 plugins:
   available:

@@ -2,10 +2,11 @@
 
 The image ships the routing plugins of foca-plugins (`tes.routing.distance`
 and `generic.routing.random`). The base config makes only the random one
-available and uses it as the default pipeline: distance routing can't
-locate the hosts of inputs without a lookup service, its default provider
-(`dbip`) sends their addresses to DB-IP and Nominatim, and `offline` needs a
-GeoIP database that the image doesn't contain (#384). Admins opt in to
+available and uses it as the default pipeline: distance routing must
+locate the hosts of inputs, and its default provider (`offline`) needs a
+GeoIP database that the image doesn't contain, while the opt-in provider
+`dbip` sends their addresses to DB-IP (and the places found to Nominatim)
+(#384). Admins opt in to
 distance routing in the config. The test overlay of the other tests sets
 FOCA's ordered failover instead, so that they are independent of the
 plugins; these tests run the app with the pipeline of the base config (or
@@ -98,7 +99,8 @@ def test_default_plugins_available() -> None:
     """Only the random routing plugin is available, pinned to its distribution.
 
     The distance plugin is installed, but not enabled: using it must be a
-    choice of the admin, as it locates addresses with third-party services.
+    choice of the admin, as it needs a GeoIP database or, with `provider:
+    dbip`, locates addresses with third-party services.
     """
     available = base_plugins()["available"]
     assert set(available) == {RANDOM[0]}
