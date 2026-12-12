@@ -25,6 +25,9 @@ labels `carbon.zone`, `carbon.intensity`, `energy.pue`,
 off by default; earlier records get no estimate. With estimates on, proTES
 refuses to start if a configured entry of `custom.tes.backends` has one of
 the numeric labels with an invalid value (e.g., `energy.pue: "0.9"`).
+Instances of 0.10.0 refuse the new settings: add
+`custom.accounting.footprint` to a config that they share only once no
+instance of 0.10.0 runs anymore.
 
 **New fields of `GET /usage`:** every total also holds `energy_kwh`,
 `g_co2e`, `energy_tasks` and `g_co2e_tasks` (0 without estimates; in the

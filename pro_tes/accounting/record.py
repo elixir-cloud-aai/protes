@@ -192,9 +192,9 @@ def usage_record(
     the allocation-based estimate of the energy and the emissions of the
     task (`footprint`, cf. :py:func:`pro_tes.accounting.footprint.estimate`),
     and its energy (`energy_kwh`) and emissions (`g_co2e`) for totals; all
-    are `None` without values, without run time or without valid requested
-    CPU cores (unrequested RAM counts 0), the emissions also without carbon
-    intensity.
+    are `None` without values, without run time, without valid requested
+    CPU cores or with invalid requested RAM (unrequested RAM counts 0), the
+    emissions also without carbon intensity.
 
     Args:
         document: Stored task, with its owner (`user_id`), the user that the
@@ -242,10 +242,12 @@ def usage_record(
             amount, product = None, 0.0
         record[name] = amount
         record[field] = product
-    # no estimate without run time or cores: it would be 0, not unknown
+    # no estimate without run time or cores, or with invalid RAM: it would
+    # be 0 or too low, not unknown (unrequested RAM counts 0)
+    invalid_ram = resources.get("ram_gb") is not None and record["ram_gb"] is None
     estimated = (
         {}
-        if footprint is None or not spans or record["cpu_cores"] is None
+        if footprint is None or not spans or record["cpu_cores"] is None or invalid_ram
         else estimate(record["cpu_core_seconds"], record["ram_gb_seconds"], footprint)
     )
     record["footprint"] = estimated or None

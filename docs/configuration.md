@@ -990,9 +990,10 @@ Helin, iPRES 2025, [doi:10.5281/zenodo.19562029](https://doi.org/10.5281/zenodo.
 
 Embodied emissions of the hardware (manufacturing, transport, disposal) are
 not included. Tasks whose TES instance has no known carbon intensity get the
-energy only. Tasks of unknown run time, or without valid requested CPU
-cores, get no estimate (it would be 0, not unknown); RAM that a task
-doesn't request counts 0.
+energy only. Tasks of unknown run time, without valid requested CPU
+cores, or with an invalid amount of requested RAM, get no estimate (it
+would be 0 or too low, not unknown); RAM that a task doesn't request
+counts 0.
 
 The values of each TES instance are labels of its entry in
 `custom.tes.backends` (for TES instances discovered in a service registry,
@@ -1017,7 +1018,7 @@ known carbon intensity, as for the carbon routing plugins.
 | Setting (`custom.accounting.footprint.`) | Default | Description |
 | --- | --- | --- |
 | `enabled` | `false` | whether records of finishing tasks get estimates (with `custom.accounting.enabled`) |
-| `intensities` | `{}` | carbon intensity of each grid zone, in gCO2e/kWh (0 to 5000); zones are 1 to 32 letters, digits, `_` and `-` (e.g., `FI`, `SE-SE3`) |
+| `intensities` | `{}` | carbon intensity of each grid zone, in gCO2e/kWh (0 to 5000); zones are 1 to 32 letters, digits, `_` and `-`, starting with a letter or digit (e.g., `FI`, `SE-SE3`) |
 | `pue` | `1.56` | PUE of TES instances without `energy.pue` |
 | `power_per_core` | `12.0` | power draw per core, in W, of TES instances without `energy.power_per_core` |
 | `power_per_gb` | `0.3725` | power draw per GB of memory, in W/GB, of TES instances without `energy.power_per_gb` |

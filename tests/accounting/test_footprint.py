@@ -241,11 +241,15 @@ def test_record_with_footprint() -> None:
         ({"cpu_cores": 2, "ram_gb": 4.0}, []),
         ({"ram_gb": 4.0}, [tes.TaskLog(start_time=START, end_time=START)]),
         ({"cpu_cores": -1}, [tes.TaskLog(start_time=START, end_time=START)]),
+        (
+            {"cpu_cores": 1, "ram_gb": "4"},
+            [tes.TaskLog(start_time=START, end_time=START)],
+        ),
     ],
-    ids=["untimed", "no cores", "invalid cores"],
+    ids=["untimed", "no cores", "invalid cores", "invalid ram"],
 )
 def test_record_without_footprint(resources: dict[str, Any], logs: list[Any]) -> None:
-    """Tasks of unknown run time or cores get no estimate, rather than 0."""
+    """Tasks of unknown run time, cores or RAM get no estimate, rather than 0."""
     record = usage_record(
         document={**DOCUMENT, "task": {"id": "TASK01", "resources": resources}},
         logs=logs,
