@@ -349,9 +349,9 @@ give `404 Not Found`. Times are date-times of RFC 3339, in UTC:
 
 `footprint` is the [estimate of energy and
 emissions](configuration.md#energy-and-emissions), with the values of the
-TES instance that it used; `null` if none was made (estimates off, invalid
-labels of a discovered TES instance, or recorded by an earlier version of
-proTES). `g_co2e` is `null` if the carbon intensity of the TES instance is
+TES instance that it used; `null` if none was made (estimates off, unknown
+run time or no valid requested CPU cores, invalid labels of a discovered
+TES instance, or recorded by an earlier version of proTES). `g_co2e` is `null` if the carbon intensity of the TES instance is
 unknown.
 
 ### Execution reports

@@ -561,8 +561,9 @@ components:
           - $ref: '#/components/schemas/TaskFootprint'
           description: >-
             The estimate of the energy and emissions of the task; null if
-            none was made (estimates off, invalid labels of a discovered TES
-            instance, or recorded by an earlier version).
+            none was made (estimates off, unknown run time or no valid
+            requested CPU cores, invalid labels of a discovered TES instance,
+            or recorded by an earlier version).
     TaskFootprint:
       description: >-
         Allocation-based estimate of the energy and the emissions of a task
