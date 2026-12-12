@@ -163,6 +163,14 @@ class ProvenanceNotFound(NotFound):
     """
 
 
+class UsageNotFound(NotFound):
+    """Raised when a task has no record of the resources that it used.
+
+    E.g., because it hasn't finished, or finished while
+    `custom.accounting.enabled` was off.
+    """
+
+
 class InvalidUsageTime(BadRequest):
     """Raised when a time of a request for the usage of tasks is invalid.
 
@@ -248,6 +256,11 @@ exceptions = {
     ProvenanceNotFound: {
         "title": "Not found",
         "detail": "No provenance was recorded for the task.",
+        "status": 404,
+    },
+    UsageNotFound: {
+        "title": "Not found",
+        "detail": "No usage was recorded for the task.",
         "status": 404,
     },
     InvalidUsageTime: {

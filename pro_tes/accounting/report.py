@@ -1,6 +1,9 @@
-"""Totals of the resources that tasks used: per owner, or anonymous."""
+"""Totals of the resources that tasks used: per owner, or anonymous.
 
-from datetime import datetime
+And the record of a single task, for its owner.
+"""
+
+from datetime import UTC, datetime
 import math
 import sys
 from typing import Any
@@ -18,6 +21,26 @@ SUMMED = ("wall_seconds", *RESOURCES.values(), "energy_kwh", "g_co2e")
 # Fields of the records whose numbers of tasks with an estimate are counted
 # in totals, by the field of the count
 ESTIMATED = {"energy_kwh": "energy_tasks", "g_co2e": "g_co2e_tasks"}
+
+# Fields of the record of a task that its owner gets (cf.
+# :py:func:`task_usage`); times as date-time of RFC 3339
+TASK_FIELDS = (
+    "task_id",
+    "user_id",
+    "acting_for",
+    "backend",
+    "state",
+    "start_time",
+    "end_time",
+    "finished_at",
+    "timed",
+    "wall_seconds",
+    "preemptible",
+    *RESOURCES,
+    *RESOURCES.values(),
+    "footprint",
+)
+TIME_FIELDS = ("start_time", "end_time", "finished_at")
 
 # Groupings of the totals (`group_by` of :py:func:`usage_totals`), by the
 # fields of the records that they group by: per owner, or per owner and the
@@ -244,3 +267,48 @@ def aggregate_totals(
     total = totals[0]
     total.pop("_id")
     return {"withheld": False, **{k: _cap(v) for k, v in total.items()}}
+
+
+def _time(value: Any) -> str | None:
+    """Get a time of a record as date-time of RFC 3339, in UTC.
+
+    Args:
+        value: The time, as stored (in UTC, without time zone as PyMongo
+            reads it by default).
+
+    Returns:
+        The date-time, to the microsecond if it has any (e.g.,
+        `2026-11-01T10:00:00Z`); `None` if it is no time.
+    """
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is not None:
+        value = value.astimezone(UTC)
+    return value.replace(tzinfo=None).isoformat() + "Z"
+
+
+def task_usage(
+    usage: Collection[dict[str, Any]], task_id: str
+) -> dict[str, Any] | None:
+    """Get the record of the resources that a task used, for its owner.
+
+    Only the owner of the task may get it (enforced by the policies, as for
+    the provenance of the task).
+
+    Args:
+        usage: Database collection of the records (cf.
+            :py:func:`pro_tes.accounting.record_usage`).
+        task_id: Identifier of the task.
+
+    Returns:
+        The fields of :py:data:`TASK_FIELDS` of the record (missing ones,
+        e.g., `footprint` of records of earlier versions, as `None`), with
+        times as date-time of RFC 3339; `None` if the task has no record.
+    """
+    record = usage.find_one({"_id": task_id})
+    if record is None:
+        return None
+    served = {field: record.get(field) for field in TASK_FIELDS}
+    for field in TIME_FIELDS:
+        served[field] = _time(served[field])
+    return served

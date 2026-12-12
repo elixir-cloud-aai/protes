@@ -113,6 +113,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ProblemDetails'
+  # proTES extension: the resources that a task used (see docs/api.md)
+  /tasks/{id}/usage:
+    get:
+      tags:
+      - TaskService
+      summary: GetTaskUsage
+      description: |-
+        proTES extension: get the record of the resources that a task used,
+        as recorded when it finished at its TES instance (if
+        `custom.accounting.enabled`), with the allocation-based estimate of
+        its energy and emissions (if
+        `custom.accounting.footprint.enabled`). For the owner of the task
+        only, not for admins.
+      operationId: GetTaskUsage
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID of the task.
+        schema:
+          type: string
+      responses:
+        200:
+          description: The record of the task.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskUsage'
+        403:
+          description: >-
+            The caller is not the owner of the task (also admins, and for
+            unknown tasks, as for GetTask).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+        404:
+          description: >-
+            No usage was recorded for the task (e.g., it hasn't finished, or
+            finished while accounting was off).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
   # proTES extension: the resources that tasks used (see
   # docs/api.md)
   /usage:
@@ -317,6 +361,25 @@ components:
         disk_gb_seconds:
           type: number
           description: Requested disk (GB) times run time.
+        energy_kwh:
+          type: number
+          description: >-
+            Estimated energy of the tasks with an estimate, in kWh
+            (allocation-based estimates, cf. `TaskFootprint`); 0 if none.
+        g_co2e:
+          type: number
+          description: >-
+            Estimated emissions of the tasks with an estimate of emissions,
+            in g CO2e (allocation-based estimates, cf. `TaskFootprint`); 0
+            if none.
+        energy_tasks:
+          type: integer
+          description: Number of the tasks with an estimate of energy.
+        g_co2e_tasks:
+          type: integer
+          description: >-
+            Number of the tasks with an estimate of emissions (those whose
+            TES instance has a known carbon intensity).
     UserUsage:
       description: >-
         The resources that the tasks of a user used: allocations (the
@@ -331,6 +394,10 @@ components:
       - cpu_core_seconds
       - ram_gb_seconds
       - disk_gb_seconds
+      - energy_kwh
+      - g_co2e
+      - energy_tasks
+      - g_co2e_tasks
       properties:
         user_id:
           type: string
@@ -366,6 +433,161 @@ components:
         disk_gb_seconds:
           type: number
           description: Requested disk (GB) times run time.
+        energy_kwh:
+          type: number
+          description: >-
+            Estimated energy of the tasks with an estimate, in kWh
+            (allocation-based estimates, cf. `TaskFootprint`); 0 if none.
+        g_co2e:
+          type: number
+          description: >-
+            Estimated emissions of the tasks with an estimate of emissions,
+            in g CO2e (allocation-based estimates, cf. `TaskFootprint`); 0
+            if none.
+        energy_tasks:
+          type: integer
+          description: Number of the tasks with an estimate of energy.
+        g_co2e_tasks:
+          type: integer
+          description: >-
+            Number of the tasks with an estimate of emissions (those whose
+            TES instance has a known carbon intensity).
+    TaskUsage:
+      description: >-
+        The resources that a task used (proTES extension): allocations (the
+        resources that the task requested, times its run time at its TES
+        instance), not measurements.
+      type: object
+      properties:
+        task_id:
+          type: string
+          description: ID of the task.
+        user_id:
+          type: string
+          nullable: true
+          description: The owner of the task.
+        acting_for:
+          type: string
+          nullable: true
+          description: >-
+            The user that the service client owning the task ran it for, if
+            any.
+        backend:
+          type: string
+          description: URL of the TES instance that ran the task.
+        state:
+          type: string
+          description: Final state of the task at its TES instance.
+        start_time:
+          type: string
+          format: date-time
+          nullable: true
+          description: Start of the first attempt, if known.
+        end_time:
+          type: string
+          format: date-time
+          nullable: true
+          description: End of the last attempt, if known.
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: >-
+            End of the task, or else the time it was recorded (by which time
+            ranges of totals select it).
+        timed:
+          type: boolean
+          description: >-
+            Whether the run time is known; tasks of unknown run time count 0
+            seconds.
+        wall_seconds:
+          type: number
+          description: >-
+            Run time, in seconds: the sum of the attempts whose start and end
+            are known.
+        preemptible:
+          type: boolean
+          description: Whether the task requested preemptible resources.
+        cpu_cores:
+          type: number
+          nullable: true
+          description: Requested CPU cores, if valid.
+        ram_gb:
+          type: number
+          nullable: true
+          description: Requested RAM, in GB, if valid.
+        disk_gb:
+          type: number
+          nullable: true
+          description: Requested disk, in GB, if valid.
+        cpu_core_seconds:
+          type: number
+          description: Requested CPU cores times run time.
+        ram_gb_seconds:
+          type: number
+          description: Requested RAM (GB) times run time.
+        disk_gb_seconds:
+          type: number
+          description: Requested disk (GB) times run time.
+        footprint:
+          allOf:
+          - $ref: '#/components/schemas/TaskFootprint'
+          nullable: true
+          description: >-
+            The estimate of the energy and emissions of the task; null if
+            none was made (estimates off, invalid labels of a discovered TES
+            instance, or recorded by an earlier version).
+    TaskFootprint:
+      description: >-
+        Allocation-based estimate of the energy and the emissions of a task
+        (proTES extension): the requested CPU cores and RAM times the run
+        time, full use assumed, with the model of Green Algorithms
+        (doi:10.1002/advs.202100707) and the carbon footprint model of CSC
+        (doi:10.5281/zenodo.19562029): energy times PUE times the carbon
+        intensity of the grid. Not a measurement; embodied emissions of the
+        hardware are not included.
+      type: object
+      properties:
+        estimate:
+          type: string
+          enum:
+          - allocation-based
+          description: Kind of the estimate.
+        method:
+          type: string
+          description: Description of the method, with its sources.
+        parameters:
+          type: object
+          description: >-
+            The values of the TES instance that the estimate used: its grid
+            zone (`zone`, if any), the carbon intensity of its grid
+            (`carbon_intensity`, g CO2e/kWh; null if unknown), the PUE of
+            its data centre (`pue`) and the power draw per CPU core
+            (`power_per_core`, W) and per GB of memory (`power_per_gb`,
+            W/GB).
+          properties:
+            zone:
+              type: string
+              nullable: true
+            carbon_intensity:
+              type: number
+              nullable: true
+            pue:
+              type: number
+            power_per_core:
+              type: number
+            power_per_gb:
+              type: number
+        energy_kwh:
+          type: number
+          nullable: true
+          description: Estimated energy, in kWh.
+        g_co2e:
+          type: number
+          nullable: true
+          description: >-
+            Estimated emissions, in g CO2e; null if the carbon intensity of
+            the grid of the TES instance is unknown.
     ExecutionReport:
       description: >-
         Report of an attempt of a task, in the Tool Execution Report format of

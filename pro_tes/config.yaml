@@ -93,7 +93,7 @@ security:
     # rolling upgrade (see docs/upgrading.md). Overlays don't need to change
     # it; for a rollback to an earlier version, set `policies_force: true`
     # there
-    policies_revision: 1
+    policies_revision: 2
     # Managed on startup (removed rules are deleted). Named, so that overlays
     # can change, add or remove single rules by name (`null` removes a rule)
     policies:
@@ -106,6 +106,8 @@ security:
       owners-get-cancel-tasks: [p, owner, "/ga4gh/tes/v1/tasks/:id", (GET)|(HEAD)|(POST)]
       # the provenance of a task, for its owner only (not for admins either)
       owners-get-provenance: [p, owner, "/ga4gh/tes/v1/tasks/:id/provenance", (GET)|(HEAD)]
+      # the usage record of a task (`custom.accounting`), for its owner only
+      owners-get-task-usage: [p, owner, "/ga4gh/tes/v1/tasks/:id/usage", (GET)|(HEAD)]
       # the resources that tasks used (`custom.accounting`): every
       # authenticated caller gets the totals of their own tasks, admins also
       # anonymous totals over all tasks (checked by the controller)
@@ -467,6 +469,19 @@ custom:
     # admins get anonymous totals at `GET /usage` only over at least this
     # many tasks (at least 1); fewer are withheld
     min_aggregate_tasks: 5
+    # Allocation-based estimates of the energy and emissions of tasks, off by
+    # default: from the requested cores and memory times the run time, with
+    # the labels `carbon.zone` or `carbon.intensity`, `energy.pue`,
+    # `energy.power_per_core` and `energy.power_per_gb` of each TES instance
+    # in `custom.tes.backends`, or else these defaults (Green Algorithms').
+    # `intensities` maps grid zones to gCO2e/kWh; there are no defaults (see
+    # `docs/configuration.md`, Energy and emissions)
+    footprint:
+      enabled: false
+      intensities: {}
+      pue: 1.56
+      power_per_core: 12.0
+      power_per_gb: 0.3725
     reports:
       max_records: 10000
       infra: []

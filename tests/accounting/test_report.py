@@ -19,6 +19,8 @@ from pro_tes.accounting.report import SUMMED
 from tests.conftest import DB
 
 START = datetime(2026, 11, 1, tzinfo=UTC)
+# Totals of the estimates of tasks without estimates
+NO_ESTIMATES = {"energy_kwh": 0, "g_co2e": 0, "energy_tasks": 0, "g_co2e_tasks": 0}
 
 
 def add(
@@ -85,8 +87,33 @@ def test_totals(usage: Collection[dict[str, Any]]) -> None:
         "cpu_core_seconds": 3 * 3600.0,
         "ram_gb_seconds": 6 * 3600.0,
         "disk_gb_seconds": 9 * 3600.0,
+        **NO_ESTIMATES,
     }
     assert totals[2]["wall_seconds"] == 1800.0
+
+
+def test_totals_of_estimates(usage: Collection[dict[str, Any]]) -> None:
+    """Estimates of energy and emissions are summed, with their tasks (#593).
+
+    Records without estimates (e.g., of earlier versions, or with estimates
+    off) count 0, and are not counted as estimated tasks; records without a
+    carbon intensity count for the energy only.
+    """
+    base = {
+        "user_id": "erin",
+        "timed": True,
+        "finished_at": START,
+        **dict.fromkeys(SUMMED, 0.0),
+    }
+    usage.insert_one({**base, "_id": "E1", "energy_kwh": 0.5, "g_co2e": 20.0})
+    usage.insert_one({**base, "_id": "E2", "energy_kwh": 0.25, "g_co2e": None})
+    usage.insert_one({"_id": "E3", "user_id": "erin", "timed": True})
+    (total,) = usage_totals(usage, user_id="erin")
+    assert total["tasks"] == 3
+    assert total["energy_kwh"] == 0.75
+    assert total["energy_tasks"] == 2
+    assert total["g_co2e"] == 20.0
+    assert total["g_co2e_tasks"] == 1
 
 
 def test_totals_of_user(usage: Collection[dict[str, Any]]) -> None:
@@ -308,6 +335,7 @@ def test_aggregate_totals(
             "cpu_core_seconds": 4.5 * 3600.0,
             "ram_gb_seconds": 9 * 3600.0,
             "disk_gb_seconds": 13.5 * 3600.0,
+            **NO_ESTIMATES,
         }
 
 
