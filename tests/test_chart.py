@@ -655,6 +655,10 @@ def test_extra_env_worker_disabled() -> None:
             [{"name": "PORT", "value": "8081"}],
             "protes.extraEnv must not set PORT",
         ),
+        (
+            [{"name": "MONGO_URI", "value": "mongodb://u:p@h/x"}],
+            "protes.extraEnv must take MONGO_URI from a Secret",
+        ),
         ([{"name": "A", "value": 8080}], "/protes/extraEnv/0/value"),
         ([{"name": "A", "valueFrom": "x"}], "/protes/extraEnv/0/valueFrom"),
         (
@@ -891,7 +895,9 @@ def test_ingress_issuer_kind(kind: str | None, annotation: str) -> None:
         args += ["--set", f"protes.ingress.https.issuerKind={kind}"]
     annotations = _render(*args)[("Ingress", APP)]["metadata"]["annotations"]
     issuers = {
-        key for key in annotations if key.startswith("cert-manager.io/") and "issuer" in key
+        key
+        for key in annotations
+        if key.startswith("cert-manager.io/") and "issuer" in key
     }
     assert issuers == {annotation}
     assert annotations[annotation] == "letsencrypt-prod"

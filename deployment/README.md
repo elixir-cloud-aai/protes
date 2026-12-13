@@ -124,15 +124,16 @@ of the config:
   plugin's identifier, or `plugin` and `params`).
 - Empty values are left out, so that the app's defaults apply: random
   routing (`generic.routing.random` of foca-plugins, which the image
-  contains), which makes no third-party location lookups. Routing by the distance
-  to the input data (`tes.routing.distance`, also in the image) is an opt-in:
-  see the example below. With `provider: dbip`, the public addresses of the
-  hosts of task inputs (and of TES instances without a `location`) go to
-  DB-IP and Nominatim, third-party services (see [Plugins](https://protes.readthedocs.io/en/latest/plugins/#pipelines)
-  for what is sent); `provider: offline` uses a GeoIP database that your
-  image adds or that you mount (see [Volumes of your
-  own](#volumes-of-your-own)), and sends nothing. 0.4.0 enabled the lookups by default; see
-  the upgrade notes.
+  contains), which makes no third-party location lookups. Routing by the
+  distance to the input data (`tes.routing.distance`, also in the image) is
+  an opt-in: see the example below. With `provider: dbip`, the public
+  addresses of the hosts of task inputs (and of TES instances without a
+  `location`) go to DB-IP and Nominatim, third-party services (see
+  [Plugins](https://protes.readthedocs.io/en/latest/plugins/#pipelines) for
+  what is sent); `provider: offline` uses a GeoIP database that your image
+  adds or that you mount (see [Volumes of your own](#volumes-of-your-own)),
+  and sends nothing. 0.4.0 enabled the lookups by default; see the upgrade
+  notes.
 - Other settings of the app's `plugins` (e.g., `defaults`, with the
   defaults of the plugin store, `defaults.store`, and `gateway_id`) are
   set in `config.plugins`. The app's base config sets
@@ -386,9 +387,18 @@ upgrade` after a change rolls the app's and the worker's pods (Helm must be
 allowed to read them; `helm template` and Argo CD render nothing, see
 [Deployment
 notes](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.6.0/docs/helm-chart.md#deployment-notes)
-of the library chart). `protes.extraEnvFrom` (Kubernetes `EnvFromSource`s)
-takes all keys of a Secret or ConfigMap as environment variables of the app
-and the worker; variables that the chart sets win.
+of the library chart). The checksum is an unsalted hash of the Secrets'
+data in an annotation of the pods, which those who can read Deployments can
+test guesses against: use it for Secrets with long random values, not for
+weak passwords.
+
+`protes.extraEnvFrom` (Kubernetes `EnvFromSource`s) takes all keys of a
+Secret or ConfigMap as environment variables of the app and the worker;
+variables that the chart sets win. The chart can't see the keys at render
+time, so it can't check them as it checks `protes.extraEnv`: the sources
+must not contain the names that `protes.extraEnv` must not set (see
+`values.yaml`), in particular `MONGO_DBNAME`, which would move the app to a
+database that the chart doesn't provision.
 
 ## Volumes of your own
 
@@ -618,8 +628,9 @@ The worker (`worker`, enabled by default) runs the app's image with
 `worker.command` (`celery --app pro_tes.celery_worker worker`), with the
 app's config overlay, MongoDB credentials, `protes.extraEnv`,
 `protes.extraEnvFrom`, security contexts and volumes of your own (see
-[Volumes of your own](#volumes-of-your-own)). It polls each unfinished task every few seconds, one short poll
-per process at a time (`--concurrency=2` by default), so a few processes
+[Volumes of your own](#volumes-of-your-own)). It polls each unfinished task
+every few seconds, one short poll per process at a time
+(`--concurrency=2` by default), so a few processes
 track many tasks: raise the concurrency, `worker.replicas` and
 `worker.resources` if polls wait in the queue (see [Task
 tracking](https://protes.readthedocs.io/en/latest/operations/#task-tracking)).

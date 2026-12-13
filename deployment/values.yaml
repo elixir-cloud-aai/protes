@@ -322,12 +322,15 @@ protes:
   # provisions the database `taskStore`
   extraEnv: []
   # Secrets and ConfigMaps whose keys become environment variables of the
-  # app and the worker (`EnvFromSource`); variables that the chart sets win
+  # app and the worker (`EnvFromSource`); variables that the chart sets win.
+  # Their keys can't be checked at render time: they must not include the
+  # names that `extraEnv` must not set (above), e.g., `MONGO_DBNAME`
   extraEnvFrom: []
   # Secrets whose changes roll the pods of the app and the worker: names of
   # Secrets, whose data checksum becomes an annotation of the pods. Needs
   # Helm to read them from the cluster, so it does nothing with `helm
-  # template` and Argo CD
+  # template` and Argo CD. The checksum is an unsalted hash of the data, so
+  # use it for Secrets with long random values, not for weak passwords
   rolloutOnSecrets: []
   # Further volumes of the app's pods (`Volume`) and their mounts in its
   # container (`VolumeMount`), e.g., a GeoIP database for distance routing
@@ -601,7 +604,18 @@ worker:
   # check starts Python (about 0.4 CPU seconds and 50 MiB), hence the long
   # periods and timeouts. Helm merges values into these: set a probe to
   # `null` for none, and its `exec` to `null` for another type of probe
-  # (e.g., `tcpSocket`)
+  # (e.g., `tcpSocket`); rendering fails if a probe has two handlers or
+  # none. A startup probe (none by default) is checked the same way, e.g.,
+  # the readiness check with up to 5 minutes for the start:
+  # startupProbe:
+  #   exec:
+  #     command:
+  #     - sh
+  #     - -c
+  #     - exec celery inspect ping --destination "celery@${HOSTNAME}" --timeout 10
+  #   periodSeconds: 30
+  #   timeoutSeconds: 30
+  #   failureThreshold: 10
   readinessProbe:
     exec:
       command:
