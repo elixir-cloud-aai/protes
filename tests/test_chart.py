@@ -322,26 +322,26 @@ def test_schema_of_library() -> None:
     """The values schema is that of the library chart, with the app's values.
 
     That is the library's `app-values.schema.json`, with the app's key
-    (`protes`, the library's app values plus `extraEnv`), Flower
-    (`flower`), the public URL (`publicUrl`), the TES backends (`tes`) and
-    the plugins (`plugins`).
+    (`protes`, the library's app values), the TES backends (`tes`), and
+    stricter schemas of the library's Flower (`flower`), public URL
+    (`publicUrl`) and plugins (`plugins`), which the app renders itself.
     """
     library = json.loads(_library_file("app-values.schema.json"))
     schema = json.loads((CHART / "values.schema.json").read_text())
     assert schema["$defs"] == library["$defs"]
     properties = dict(schema["properties"])
-    app = properties.pop("protes")
-    assert app["allOf"][0] == {"$ref": "#/$defs/app"}
-    assert set(app["allOf"][1]["properties"]) == {"extraEnv"}
-    assert set(properties.pop("flower")["properties"]) == set(
-        yaml.safe_load((CHART / "values.yaml").read_text())["flower"]
-    )
+    library_properties = dict(library["properties"])
+    assert properties.pop("protes") == {"$ref": "#/$defs/app"}
+    values = yaml.safe_load((CHART / "values.yaml").read_text())
+    flower = properties.pop("flower")["properties"]
+    assert set(flower) == set(values["flower"])
+    assert set(flower) == set(library_properties.pop("flower")["properties"])
     assert set(properties.pop("tes")["properties"]) == {"backends"}
-    assert set(properties.pop("plugins")["properties"]) == set(
-        yaml.safe_load((CHART / "values.yaml").read_text())["plugins"]
-    )
+    assert set(properties.pop("plugins")["properties"]) == set(values["plugins"])
+    assert library_properties.pop("plugins")["type"] == "object"
     assert properties.pop("publicUrl")["type"] == "string"
-    assert properties == library["properties"]
+    assert library_properties.pop("publicUrl")["type"] == "string"
+    assert properties == library_properties
     assert {key: schema[key] for key in ("$schema", "type")} == {
         key: library[key] for key in ("$schema", "type")
     }
@@ -527,11 +527,12 @@ def test_worker_probe_two_handlers(probe: str, handler: str) -> None:
     """A worker probe with a second handler besides the default `exec` fails.
 
     Kubernetes accepts one handler per probe; Helm merges the values into
-    the default probe, so another handler needs `exec: null`.
+    the default probe, so another handler needs `exec: null` (foca-common's
+    check, from 0.6.0 on).
     """
     error = _render_error("--set-json", f'worker.{probe}.{handler}={{"port": 8080}}')
     assert f"worker.{probe} has more than one handler (exec, {handler})" in error
-    assert f"worker.{probe}.exec to null" in error
+    assert f"worker.{probe}.exec: null" in error
 
 
 def test_worker_disabled() -> None:
@@ -650,6 +651,180 @@ def test_extra_env_worker_disabled() -> None:
 def test_extra_env_invalid(env: Any, error: str) -> None:
     """Rendering fails for variables set by the chart, or set twice."""
     assert error in _render_error("--set-json", f"protes.extraEnv={json.dumps(env)}")
+
+
+# A read-only volume of the operator's, e.g., a GeoIP database on a claim
+EXTRA_VOLUME = {
+    "name": "geoip",
+    "persistentVolumeClaim": {"claimName": "geoip", "readOnly": True},
+}
+EXTRA_VOLUME_MOUNT = {"name": "geoip", "mountPath": "/data/geoip", "readOnly": True}
+WITH_EXTRA_VOLUMES = (
+    "--set-json",
+    f"protes.extraVolumes={json.dumps([EXTRA_VOLUME])}",
+    "--set-json",
+    f"protes.extraVolumeMounts={json.dumps([EXTRA_VOLUME_MOUNT])}",
+)
+
+
+def test_no_extra_volumes() -> None:
+    """By default, the app and the worker have only the chart's volumes."""
+    docs = _render()
+    for name in (APP, WORKER):
+        pod = _pod(docs, "Deployment", name)
+        assert [volume["name"] for volume in pod["volumes"]] == ["config", "tmp"]
+        mounts = _container(docs, name)["volumeMounts"]
+        assert [mount["name"] for mount in mounts] == ["config", "tmp"]
+
+
+def test_extra_volumes() -> None:
+    """`protes.extraVolumes` and `extraVolumeMounts` go to the app and the worker.
+
+    After the chart's volumes and mounts; not to MongoDB, the broker or
+    Flower. The worker gets the app's, as `worker.extraVolumes` and
+    `worker.extraVolumeMounts` are not set by default.
+    """
+    docs = _render(*FLOWER_ON, *WITH_EXTRA_VOLUMES)
+    default = _render(*FLOWER_ON)
+    for name in (APP, WORKER):
+        assert _pod(docs, "Deployment", name)["volumes"] == [
+            *_pod(default, "Deployment", name)["volumes"],
+            EXTRA_VOLUME,
+        ]
+        assert _container(docs, name)["volumeMounts"] == [
+            *_container(default, name)["volumeMounts"],
+            EXTRA_VOLUME_MOUNT,
+        ]
+    for kind, name in (
+        ("Deployment", MONGODB),
+        ("Deployment", FLOWER),
+        ("StatefulSet", BROKER),
+    ):
+        assert EXTRA_VOLUME not in _pod(docs, kind, name).get("volumes", [])
+
+
+def test_extra_volumes_worker_opt_out() -> None:
+    """`worker.extraVolumes: []` keeps the app's volumes out of the worker.
+
+    The worker runs no plugins, so it needs no mount of their data, and a
+    claim that only the app mounts can be `ReadWriteOnce`.
+    """
+    docs = _render(*WITH_EXTRA_VOLUMES, "--set-json", "worker.extraVolumes=[]")
+    default = _render()
+    assert _pod(docs, "Deployment", WORKER) == _pod(default, "Deployment", WORKER)
+    assert EXTRA_VOLUME in _pod(docs, "Deployment", APP)["volumes"]
+
+
+def test_geoip_volume_values(tmp_path: Path) -> None:
+    """The README's values mount a GeoIP database for distance routing.
+
+    Read-only, in the app only (the worker runs no plugins), at the
+    directory of the database that the offline provider of
+    `tes.routing.distance` reads.
+
+    Args:
+        tmp_path: Directory for the values file.
+    """
+    readme = (CHART / "README.md").read_text()
+    heading = "For example, to locate inputs with a GeoIP database"
+    _, found, section = readme.partition(heading)
+    assert found, f"No paragraph '{heading}' in deployment/README.md"
+    match = re.search(r"```yaml\n(.*?)```", section, re.DOTALL)
+    assert match, "No values for a GeoIP database in deployment/README.md"
+    values = tmp_path / "geoip.yaml"
+    values.write_text(match.group(1))
+    docs = _render("--values", str(values))
+    (volume,) = _pod(docs, "Deployment", APP)["volumes"][2:]
+    assert volume["persistentVolumeClaim"]["readOnly"] is True
+    (mount,) = _container(docs, APP)["volumeMounts"][2:]
+    assert (mount["name"], mount["readOnly"]) == (volume["name"], True)
+    assert _pod(docs, "Deployment", WORKER) == _pod(_render(), "Deployment", WORKER)
+    distance = _overlay(docs)["plugins"]["available"]["tes.routing.distance"]
+    assert distance["config"]["provider"] == "offline"
+    database = Path(distance["config"]["database"])
+    assert database.parent == Path(mount["mountPath"])
+    steps = _overlay(docs)["plugins"]["pipeline"]
+    assert [a["plugin"] for a in steps[0]["alternatives"]] == [
+        "tes.routing.distance",
+        "generic.routing.random",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("volumes", "mounts", "error"),
+    [
+        ([{"name": "config", "emptyDir": {}}], [], "/protes/extraVolumes/0/name"),
+        (
+            [EXTRA_VOLUME],
+            [{**EXTRA_VOLUME_MOUNT, "mountPath": "/tmp"}],  # noqa: S108 (a path in the pod)
+            "/tmp",  # noqa: S108 (a path in the pod)
+        ),
+        (
+            [EXTRA_VOLUME],
+            [{**EXTRA_VOLUME_MOUNT, "mountPath": "/etc/protes/geoip"}],
+            "/etc/protes",
+        ),
+        ([], [EXTRA_VOLUME_MOUNT], "geoip"),
+    ],
+)
+def test_extra_volumes_invalid(
+    volumes: list[dict[str, Any]], mounts: list[dict[str, Any]], error: str
+) -> None:
+    """Rendering fails for the chart's volumes and paths, and unknown volumes.
+
+    The chart mounts the config overlay at `/etc/protes` and an `emptyDir`
+    at `/tmp` (foca-common's checks; the schema refuses the names first).
+    """
+    stderr = _render_error(
+        "--set-json",
+        f"protes.extraVolumes={json.dumps(volumes)}",
+        "--set-json",
+        f"protes.extraVolumeMounts={json.dumps(mounts)}",
+    )
+    assert "extraVolume" in stderr
+    assert error in stderr
+
+
+def test_autoscaling() -> None:
+    """With `protes.autoscaling.enabled`, an HPA scales the app's Deployment.
+
+    The Deployment then sets no `replicas`, which the HPA owns; none is
+    rendered by default.
+    """
+    assert not [kind for kind, _ in _render() if kind == "HorizontalPodAutoscaler"]
+    docs = _render("--set", "protes.autoscaling.enabled=true")
+    hpa = docs[("HorizontalPodAutoscaler", APP)]
+    assert hpa["spec"]["scaleTargetRef"]["name"] == APP
+    assert "replicas" not in docs[("Deployment", APP)]["spec"]
+
+
+BODY_SIZE = "nginx.ingress.kubernetes.io/proxy-body-size"
+
+
+def test_ingress_body_size_default() -> None:
+    """The Ingress sets no size limit of ingress-nginx by default."""
+    metadata = _render()[("Ingress", APP)]["metadata"]
+    assert BODY_SIZE not in metadata.get("annotations", {})
+
+
+@pytest.mark.parametrize(
+    ("size", "valid"), [("1m", True), ("0", True), ("512k", False)]
+)
+def test_ingress_body_size(size: str, valid: bool) -> None:
+    """An ingress-nginx size limit below the app's (1 MiB) fails to render.
+
+    So that the controller doesn't refuse requests that the app accepts
+    (foca-common's check); `0` is no limit.
+    """
+    args = (
+        "--set-json",
+        f"protes.ingress.annotations={json.dumps({BODY_SIZE: size})}",
+    )
+    if valid:
+        annotations = _render(*args)[("Ingress", APP)]["metadata"]["annotations"]
+        assert annotations[BODY_SIZE] == size
+    else:
+        assert BODY_SIZE in _render_error(*args)
 
 
 def test_flower_disabled() -> None:

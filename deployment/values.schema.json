@@ -1,7 +1,56 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
-  "$comment": "Schema of the values of the proTES chart: app-values.schema.json of the library chart foca-common 0.4.0 (released with FOCA 0.20; scripts/check_release_pins.py checks that Chart.yaml and Chart.lock pin it), with the app's key (protes, with extraEnv) and Flower (flower) added; update it with the library chart",
+  "$comment": "Schema of the values of the proTES chart: app-values.schema.json of the library chart foca-common 0.6.0 (for apps on FOCA 0.23; scripts/check_release_pins.py checks that Chart.yaml and Chart.lock pin it), with the app's key (protes) and the TES backends (tes) added, and stricter schemas of Flower (flower), the public URL (publicUrl) and the plugins (plugins), which the app renders itself; update it with the library chart",
   "$defs": {
+    "extraVolumes": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "not": {
+              "enum": [
+                "config",
+                "tmp"
+              ]
+            }
+          }
+        }
+      },
+      "description": "Further volumes of the pods (Volume), e.g., a PersistentVolumeClaim or ConfigMap with read-only data; must not use the names config and tmp, which the chart uses"
+    },
+    "extraVolumeMounts": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "mountPath"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mountPath": {
+            "type": "string",
+            "pattern": "^/"
+          }
+        }
+      },
+      "description": "Mounts of the extraVolumes in the container (VolumeMount) at absolute paths; must not mount /tmp or the config directory, which the chart mounts"
+    },
     "tmpSizeLimit": {
       "type": [
         "string",
@@ -129,6 +178,87 @@
           "minimum": 1,
           "description": "Number of the app's pods"
         },
+        "autoscaling": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "Create a HorizontalPodAutoscaler of the app's pods, instead of the fixed number of replicas; false if null"
+            },
+            "minReplicas": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "description": "Fewest pods; 2 if null"
+            },
+            "maxReplicas": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "description": "Most pods; 4 if null"
+            },
+            "targetCPUUtilizationPercentage": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "description": "Average CPU usage to keep, as a percentage of the requests of the pods; 80 if null and targetMemoryUtilizationPercentage too"
+            },
+            "targetMemoryUtilizationPercentage": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "description": "Average memory usage to keep, as a percentage of the requests of the pods; not used if null"
+            }
+          },
+          "description": "Autoscaling of the app's pods on CPU and memory; needs metrics-server"
+        },
+        "topologySpreadConstraints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "maxSkew",
+              "topologyKey",
+              "whenUnsatisfiable"
+            ],
+            "properties": {
+              "maxSkew": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "topologyKey": {
+                "type": "string",
+                "minLength": 1
+              },
+              "whenUnsatisfiable": {
+                "type": "string",
+                "enum": [
+                  "DoNotSchedule",
+                  "ScheduleAnyway"
+                ]
+              },
+              "labelSelector": {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            }
+          },
+          "description": "topologySpreadConstraints of the app's pods; labelSelector defaults to the selector of the pods"
+        },
         "podDisruptionBudget": {
           "type": "object",
           "additionalProperties": false,
@@ -138,7 +268,7 @@
                 "boolean",
                 "null"
               ],
-              "description": "Create a PodDisruptionBudget of the app's pods if there is more than one (replicas); true if null"
+              "description": "Create a PodDisruptionBudget of the app's pods if there is more than one (replicas, or minReplicas with autoscaling); true if null"
             },
             "minAvailable": {
               "type": [
@@ -242,7 +372,19 @@
                 },
                 "issuer": {
                   "type": "string",
-                  "description": "cert-manager ClusterIssuer"
+                  "description": "cert-manager issuer of kind issuerKind"
+                },
+                "issuerKind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "ClusterIssuer",
+                    "Issuer",
+                    null
+                  ],
+                  "description": "Kind of the issuer: ClusterIssuer (default, also if null; annotation cert-manager.io/cluster-issuer) or Issuer in the release's namespace (cert-manager.io/issuer)"
                 }
               }
             }
@@ -403,6 +545,45 @@
         "tmpSizeLimit": {
           "$ref": "#/$defs/tmpSizeLimit"
         },
+        "extraEnv": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "description": "Further environment variables of the app and the worker (EnvVar), e.g., from Secrets; must not set variables that the chart sets"
+        },
+        "extraEnvFrom": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "Secrets and ConfigMaps whose keys become environment variables of the app and the worker (EnvFromSource); variables that the chart sets take precedence"
+        },
+        "extraVolumes": {
+          "$ref": "#/$defs/extraVolumes",
+          "description": "Further volumes of the app's pods (Volume), and of the worker's unless worker.extraVolumes or worker.extraVolumeMounts is set"
+        },
+        "extraVolumeMounts": {
+          "$ref": "#/$defs/extraVolumeMounts",
+          "description": "Mounts of the extraVolumes in the app's container (VolumeMount), and in the worker's unless worker.extraVolumes or worker.extraVolumeMounts is set; must not mount /tmp or the config directory"
+        },
+        "rolloutOnSecrets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Names of Secrets whose data checksum becomes an annotation of the pods of the app and the worker, so that they roll on changes; not in helm template or Argo CD, which can't read them"
+        },
         "preStopSleepSeconds": {
           "type": "integer",
           "minimum": 0,
@@ -503,9 +684,20 @@
           ],
           "properties": {
             "max_content_length": {
-              "type": "integer",
+              "type": [
+                "integer",
+                "null"
+              ],
               "minimum": 1,
-              "description": "Size limit of request bodies, in bytes"
+              "description": "Size limit of request bodies, in bytes (FOCA's default: 10485760); no limit if null"
+            },
+            "max_form_memory_size": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1,
+              "description": "Size limit of form data (URL-encoded bodies, multipart fields), in bytes (FOCA's default: 500000); no limit beyond max_content_length if null"
             }
           }
         }
@@ -1123,13 +1315,26 @@
           "minimum": 1,
           "description": "Number of worker pods"
         },
+        "startupProbe": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Startup probe of the worker's container, with one handler; null for none (Helm merges values into the app chart's default probe)"
+        },
         "readinessProbe": {
-          "type": "object",
-          "description": "Readiness probe of the worker's container; none if empty"
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Readiness probe of the worker's container, with one handler; null for none (Helm merges values into the app chart's default probe)"
         },
         "livenessProbe": {
-          "type": "object",
-          "description": "Liveness probe of the worker's container; none if empty"
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "Liveness probe of the worker's container, with one handler; null for none (Helm merges values into the app chart's default probe)"
         },
         "terminationGracePeriodSeconds": {
           "type": "integer",
@@ -1142,6 +1347,14 @@
         },
         "tmpSizeLimit": {
           "$ref": "#/$defs/tmpSizeLimit"
+        },
+        "extraVolumes": {
+          "$ref": "#/$defs/extraVolumes",
+          "description": "Further volumes of the worker's pods (Volume) instead of the app's; the app's apply if neither this nor extraVolumeMounts is set"
+        },
+        "extraVolumeMounts": {
+          "$ref": "#/$defs/extraVolumeMounts",
+          "description": "Mounts of the worker's extraVolumes (VolumeMount) instead of the app's; the app's apply if neither this nor extraVolumes is set"
         }
       }
     },
@@ -1222,37 +1435,7 @@
       }
     },
     "protes": {
-      "allOf": [
-        {
-          "$ref": "#/$defs/app"
-        },
-        {
-          "properties": {
-            "extraEnv": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "required": [
-                  "name"
-                ],
-                "properties": {
-                  "name": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "value": {
-                    "type": "string"
-                  },
-                  "valueFrom": {
-                    "type": "object"
-                  }
-                }
-              },
-              "description": "Environment variables of the app's and the worker's containers (EnvVar), e.g., credentials from Secrets (valueFrom.secretKeyRef); not those set by the chart"
-            }
-          }
-        }
-      ]
+      "$ref": "#/$defs/app"
     },
     "flower": {
       "type": "object",

@@ -1,8 +1,9 @@
 # Values for rendering the chart in CI with its optional parts: Flower, TES
 # backends (`tes.backends`), credentials for TES instances from a Secret
 # (`protes.extraEnv`), plugins (`plugins`), the secret of the plugin store
-# (`pluginStore`) and several replicas (`protes.replicas`); used together with
-# `test-values.yaml` (see `.github/workflows/ci.yml`)
+# (`pluginStore`), several replicas (`protes.replicas`) and a volume of the
+# app's (`protes.extraVolumes`, not mounted in the worker); used together
+# with `test-values.yaml` (see `.github/workflows/ci.yml`)
 pluginStore:
   existingSecret: plugin-store
 protes:
@@ -13,6 +14,17 @@ protes:
       secretKeyRef:
         name: tes-credentials
         key: password
+  extraVolumes:
+  - name: geoip
+    persistentVolumeClaim:
+      claimName: geoip
+      readOnly: true
+  extraVolumeMounts:
+  - name: geoip
+    mountPath: /data/geoip
+    readOnly: true
+worker:
+  extraVolumes: []
 flower:
   enabled: true
   existingSecret: flower
