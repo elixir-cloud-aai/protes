@@ -23,6 +23,7 @@ from pro_tes.accounting.report import GROUPINGS
 from pro_tes.accounting.transfer import input_transfer_estimate
 from pro_tes.app import init_app
 from pro_tes.config_models import CustomConfig
+from tests.accounting.test_report import NO_TRANSFER
 from tests.accounting.test_transfer import provenance
 from tests.conftest import (
     ADMIN,
@@ -55,6 +56,7 @@ ONE_TASK = {
     "cpu_core_seconds": 3600.0,
     "ram_gb_seconds": 0.0,
     "disk_gb_seconds": 0.0,
+    **NO_TRANSFER,
 }
 
 
@@ -282,6 +284,11 @@ def test_get_usage_aggregate(
         "cpu_core_seconds": 3 * 3600.0,
         "ram_gb_seconds": 0.0,
         "disk_gb_seconds": 0.0,
+        # sums of estimates over fewer tasks with one than the minimum
+        **NO_TRANSFER,
+        **dict.fromkeys(
+            [key for key in NO_TRANSFER if not key.startswith("transfer_")]
+        ),
     }
     own = [row["user_id"] for row in report["users"]]
     assert own == ([subject(ADMIN_USER)] if user == ADMIN_USER else [])
@@ -499,15 +506,14 @@ def test_usage_indexes(
 
 # Sums of the estimate of one task of `measure()`
 ONE_ESTIMATE = {
-    "tasks": 1,
-    "unknown_site_tasks": 0,
+    "transfer_tasks": 1,
     "sized_inputs": 3,
     "unsized_inputs": 1,
     "input_bytes": 1000,
     "located_input_bytes": 800,
-    "unlocated_input_bytes": 200,
+    "transfer_site_tasks": 1,
     "local_input_bytes": 600,
-    "cross_site_input_bytes": 200,
+    "cross_site_input_bytes": 400,
 }
 
 
@@ -516,18 +522,17 @@ def test_get_own_usage_input_transfer(
 ) -> None:
     """Users get the sums of the estimates of moved input data of their tasks.
 
-    Not those of others' tasks; without measured tasks, no sums.
+    Not those of others' tasks; without measured tasks, 0 (with 0 tasks).
     """
     measure(mongo_client, "T2")
-    assert "input_transfer_estimate" not in client.get(PATH).get_json()["users"][0]
+    assert client.get(PATH).get_json()["users"][0] == {
+        "user_id": subject(USER),
+        **ONE_TASK,
+    }
     measure(mongo_client, "T1")
     response = client.get(PATH)
     assert response.get_json()["users"] == [
-        {
-            "user_id": subject(USER),
-            **ONE_TASK,
-            "input_transfer_estimate": ONE_ESTIMATE,
-        }
+        {"user_id": subject(USER), **ONE_TASK, **ONE_ESTIMATE}
     ]
 
 
@@ -540,16 +545,17 @@ def test_get_usage_aggregate_input_transfer(
     measured: int,
     withheld: bool,
 ) -> None:
-    """Admins get anonymous sums of the estimates, withheld below the minimum."""
+    """Admins get anonymous sums of the estimates, `null` below the minimum."""
     set_minimum(app, 3)
     for task_id in ("T1", "T2", "T3")[:measured]:
         measure(mongo_client, task_id)
     aggregate = client.get(PATH, headers=make_headers(ADMIN)).get_json()["aggregate"]
     assert aggregate["withheld"] is False
+    assert aggregate["transfer_tasks"] == measured
     if withheld:
-        assert aggregate["input_transfer_estimate"] == {"withheld": True}
+        assert aggregate["input_bytes"] is None
+        assert aggregate["cross_site_input_bytes"] is None
     else:
-        assert aggregate["input_transfer_estimate"] == {
-            "withheld": False,
-            **{key: value * 3 for key, value in ONE_ESTIMATE.items()},
+        assert {key: aggregate[key] for key in ONE_ESTIMATE} == {
+            key: value * 3 for key, value in ONE_ESTIMATE.items()
         }

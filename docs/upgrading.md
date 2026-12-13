@@ -20,16 +20,17 @@ images tagged by date, on FOCA 0.12 ([From versions before
 records of finishing tasks hold `input_transfer_estimate`, an estimate of
 the input data that the task moved between sites, if the distance routing
 plugin measured the sizes of its inputs (`measure_input_bytes` of
-`tes.routing.distance`, in versions of the plugin after 0.2.0; see
+`tes.routing.distance`, in a release of the plugin after 0.2.0; see
 [Estimated input data
 transfers](configuration.md#estimated-input-data-transfers)); `null`
-otherwise, and absent in earlier records. Totals of `GET /usage` hold the
-sums as `input_transfer_estimate` if any of their tasks has an estimate;
-in the anonymous totals of admins, the sums are withheld below
-`min_aggregate_tasks` tasks with an estimate. Nothing changes for tasks
-routed without the measurement. Clients that refuse unknown fields need
-an update. Instances of 0.10.0 that still run during a rolling update
-ignore the new field of records and leave it out of their totals.
+otherwise, and absent in earlier records. Every total of `GET /usage` also
+holds `transfer_tasks`, `sized_inputs`, `unsized_inputs`, `input_bytes`,
+`located_input_bytes`, `transfer_site_tasks`, `local_input_bytes` and
+`cross_site_input_bytes` (0 without estimates; in the anonymous totals of
+admins, the sums are `null` over fewer tasks than `min_aggregate_tasks`).
+Clients that refuse unknown fields need an update. Instances of 0.10.0
+that still run during a rolling update ignore the new field of records and
+leave the new fields out of their totals.
 
 ## To version 0.10.0
 

@@ -15,12 +15,23 @@ from pro_tes.accounting import (
     usage_record,
     usage_totals,
 )
-from pro_tes.accounting.report import SUMMED
+from pro_tes.accounting.report import SUMMED, withhold_below
 from pro_tes.accounting.transfer import input_transfer_estimate
 from tests.accounting.test_transfer import provenance
 from tests.conftest import DB
 
 START = datetime(2026, 11, 1, tzinfo=UTC)
+# Fields of totals with the estimates of moved input data, without estimates
+NO_TRANSFER = {
+    "transfer_tasks": 0,
+    "sized_inputs": 0,
+    "unsized_inputs": 0,
+    "input_bytes": 0,
+    "located_input_bytes": 0,
+    "transfer_site_tasks": 0,
+    "local_input_bytes": 0,
+    "cross_site_input_bytes": 0,
+}
 
 
 def add(
@@ -87,6 +98,7 @@ def test_totals(usage: Collection[dict[str, Any]]) -> None:
         "cpu_core_seconds": 3 * 3600.0,
         "ram_gb_seconds": 6 * 3600.0,
         "disk_gb_seconds": 9 * 3600.0,
+        **NO_TRANSFER,
     }
     assert totals[2]["wall_seconds"] == 1800.0
 
@@ -310,6 +322,11 @@ def test_aggregate_totals(
             "cpu_core_seconds": 4.5 * 3600.0,
             "ram_gb_seconds": 9 * 3600.0,
             "disk_gb_seconds": 13.5 * 3600.0,
+            # sums over fewer tasks with an estimate than the minimum
+            **NO_TRANSFER,
+            **dict.fromkeys(
+                [key for key in NO_TRANSFER if not key.startswith("transfer_")]
+            ),
         }
 
 
@@ -367,9 +384,9 @@ def measure(usage: Collection[dict[str, Any]], task_id: str, accepted: str) -> N
 def test_totals_input_transfer(usage: Collection[dict[str, Any]]) -> None:
     """Totals sum up the estimates of moved input data, where measured.
 
-    Local and cross-site bytes over the tasks whose backend's local bytes
-    are known; tasks without estimate (e.g., routed without the distance
-    plugin) count in no sum; totals without such tasks have no sums.
+    Local and cross-site bytes over the tasks whose site is known; tasks
+    without estimate (e.g., routed without the distance plugin) count in no
+    sum; totals without such tasks have 0 (with 0 tasks).
     """
     measure(usage, "A1", "tes-a")
     measure(usage, "A2", "tes-b")
@@ -377,19 +394,28 @@ def test_totals_input_transfer(usage: Collection[dict[str, Any]]) -> None:
     totals = usage_totals(usage)
     alice = totals[1]
     assert alice["tasks"] == 3
-    assert alice["input_transfer_estimate"] == {
-        "tasks": 3,
-        "unknown_site_tasks": 1,
+    assert {key: alice[key] for key in NO_TRANSFER} == {
+        "transfer_tasks": 3,
         "sized_inputs": 9,
         "unsized_inputs": 3,
         "input_bytes": 3000,
         "located_input_bytes": 2400,
-        "unlocated_input_bytes": 600,
+        "transfer_site_tasks": 2,
         "local_input_bytes": 800,
-        "cross_site_input_bytes": 800,
+        "cross_site_input_bytes": 1200,
     }
-    assert "input_transfer_estimate" not in totals[0]
-    assert "input_transfer_estimate" not in totals[2]
+    assert {key: totals[0][key] for key in NO_TRANSFER} == NO_TRANSFER
+
+
+def test_totals_input_transfer_site_unknown(usage: Collection[dict[str, Any]]) -> None:
+    """Site sums cover only tasks whose site is known: 0 without such tasks."""
+    measure(usage, "B1", "tes-c")
+    (bob,) = usage_totals(usage, user_id="bob")
+    assert bob["transfer_tasks"] == 1
+    assert bob["input_bytes"] == 1000
+    assert bob["transfer_site_tasks"] == 0
+    assert bob["local_input_bytes"] == 0
+    assert bob["cross_site_input_bytes"] == 0
 
 
 def test_own_totals_input_transfer(client_usage: Collection[dict[str, Any]]) -> None:
@@ -401,42 +427,93 @@ def test_own_totals_input_transfer(client_usage: Collection[dict[str, Any]]) -> 
     measure(client_usage, "C1", "tes-b")
     measure(client_usage, "C3", "tes-b")
     totals = own_usage_totals(client_usage, owner="alice")
-    assert [total["input_transfer_estimate"]["tasks"] for total in totals] == [1, 1]
-    assert totals[1]["input_transfer_estimate"]["cross_site_input_bytes"] == 600
+    assert [total["transfer_tasks"] for total in totals] == [1, 1]
+    assert totals[1]["cross_site_input_bytes"] == 800
 
 
 @pytest.mark.parametrize(("minimum", "withheld"), [(3, False), (4, True)])
 def test_aggregate_totals_input_transfer(
     usage: Collection[dict[str, Any]], minimum: int, withheld: bool
 ) -> None:
-    """Anonymous sums of estimates over fewer tasks than the minimum are withheld.
+    """Anonymous sums of estimates over fewer tasks than the minimum are `None`.
 
-    Also when the totals themselves cover enough tasks.
+    Also when the totals themselves cover enough tasks; the numbers of
+    tasks are kept.
     """
     for task_id in ("A1", "B1", "X1"):
         measure(usage, task_id, "tes-a")
     aggregate = aggregate_totals(usage, min_tasks=minimum)
     assert aggregate["withheld"] is False
     assert aggregate["tasks"] == 5
-    if withheld:
-        assert aggregate["input_transfer_estimate"] == {"withheld": True}
-    else:
-        assert aggregate["input_transfer_estimate"] == {
-            "withheld": False,
-            "tasks": 3,
-            "unknown_site_tasks": 0,
-            "sized_inputs": 9,
-            "unsized_inputs": 3,
-            "input_bytes": 3000,
-            "located_input_bytes": 2400,
-            "unlocated_input_bytes": 600,
-            "local_input_bytes": 1800,
-            "cross_site_input_bytes": 600,
-        }
+    sums = {
+        "sized_inputs": 9,
+        "unsized_inputs": 3,
+        "input_bytes": 3000,
+        "located_input_bytes": 2400,
+        "local_input_bytes": 1800,
+        "cross_site_input_bytes": 1200,
+    }
+    expected = {
+        "transfer_tasks": 3,
+        "transfer_site_tasks": 3,
+        **(dict.fromkeys(sums) if withheld else sums),
+    }
+    assert {key: aggregate[key] for key in NO_TRANSFER} == expected
+
+
+def test_aggregate_totals_site_withheld(usage: Collection[dict[str, Any]]) -> None:
+    """Anonymous site sums are `None` below the minimum of site-known tasks.
+
+    The other sums of estimates are given, if enough tasks have one.
+    """
+    measure(usage, "A1", "tes-a")
+    measure(usage, "B1", "tes-a")
+    measure(usage, "X1", "tes-c")
+    aggregate = aggregate_totals(usage, min_tasks=3)
+    assert aggregate["transfer_tasks"] == 3
+    assert aggregate["input_bytes"] == 3000
+    assert aggregate["transfer_site_tasks"] == 2
+    assert aggregate["local_input_bytes"] is None
+    assert aggregate["cross_site_input_bytes"] is None
 
 
 def test_aggregate_totals_without_input_transfer(
     usage: Collection[dict[str, Any]],
 ) -> None:
-    """Anonymous totals without measured tasks have no sums of estimates."""
-    assert "input_transfer_estimate" not in aggregate_totals(usage, min_tasks=1)
+    """Anonymous totals without measured tasks have 0 tasks and `None` sums."""
+    aggregate = aggregate_totals(usage, min_tasks=1)
+    assert aggregate["transfer_tasks"] == 0
+    assert aggregate["transfer_site_tasks"] == 0
+    assert aggregate["input_bytes"] is None
+    assert aggregate["cross_site_input_bytes"] is None
+
+
+def test_withhold_below_copies() -> None:
+    """Withholding returns a copy; the totals are left as they are."""
+    total = {"transfer_tasks": 1, "input_bytes": 5, "tasks": 9}
+    assert withhold_below(total, 2, {"transfer_tasks": ("input_bytes",)}) == {
+        "transfer_tasks": 1,
+        "input_bytes": None,
+        "tasks": 9,
+    }
+    assert total["input_bytes"] == 5
+
+
+def test_totals_input_transfer_overflow(usage: Collection[dict[str, Any]]) -> None:
+    """Byte sums too large for a float are capped, as the other totals."""
+    for task_id in ("A1", "A2"):
+        usage.update_one(
+            {"_id": task_id},
+            {
+                "$set": {
+                    "input_transfer_estimate": {
+                        "sized_inputs": 1,
+                        "input_bytes": 1e308,
+                        "local_input_bytes": 1e308,
+                    }
+                }
+            },
+        )
+    (alice,) = usage_totals(usage, user_id="alice")
+    assert alice["input_bytes"] == sys.float_info.max
+    assert alice["local_input_bytes"] == sys.float_info.max

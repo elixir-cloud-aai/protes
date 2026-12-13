@@ -13,39 +13,44 @@ without location).
 
 The route only orders the candidates; the backend that ran the task is the
 one that accepted it when forwarding (the `attempts` of the provenance).
-From both, :py:func:`input_transfer_estimate` estimates, per task:
+From both, :py:func:`input_transfer_estimate` estimates, per task, as the
+plugin's README defines it ("Input bytes per location"):
 
-- `cross_site_input_bytes`: the bytes of the located inputs that are not
-  near the backend that ran the task, which had to move between sites;
-- `local_input_bytes`: the bytes of the located inputs near that backend;
-- `unlocated_input_bytes`: the bytes of the inputs with a size whose host
-  was not located (it is unknown whether they moved);
+- `local_input_bytes`: the bytes of the located inputs near the backend
+  that ran the task;
+- `cross_site_input_bytes`: the bytes that had to move to that backend:
+  those of the located inputs not near it, plus those of the inputs with a
+  size whose host was not located (`input_bytes - local_input_bytes`);
 - the numbers of input URLs with and without a size, and the bytes of the
   inputs with a size in total and of the located ones.
 
-These are estimates: sizes are what the servers of the inputs say, "near"
-is within the plugin's `local_distance_km` of locations from a GeoIP
-database (to a city, at best), and inputs without a size are only counted.
-The bytes near the backend that ran the task are unknown (`None`, as are
-the cross-site bytes) if it is no candidate the plugin listed (e.g., ranked
-17th or later, or the client's backend selection changed the order), has
-no location, or if a later step of the route phase may have changed the
-order. Tasks that the plugin didn't measure (other pipelines, measurement
-off, the plugin didn't apply) have no estimate (`None`), not zeros.
+These are estimates: sizes are what the servers of the inputs say (which
+clients choose, so they can be inflated), "near" is within the plugin's
+`local_distance_km` of locations from a GeoIP database (to a city, at best),
+and inputs without a size are only counted. The site of the task is unknown
+(`local_input_bytes` and `cross_site_input_bytes` are `None`) if no input
+has a size, if the backend that ran it is no candidate the plugin listed
+(e.g., ranked 17th or later), has no location, if a later call of the route
+phase or the client's backend selection may have changed the order. Tasks
+that the plugin didn't measure (other pipelines, measurement off, the plugin
+didn't apply) have no estimate (`None`), not zeros.
 
 The estimate holds counts and bytes only: no hosts, URLs, locations or
 backends.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from typing import Any
 
 # Largest number that annotations hold exactly (I-JSON), which the plugin
 # caps its sums at
 MAX_BYTES = 2**53 - 1
 
-# Phase of the pipeline whose annotations hold the sizes of the inputs, and
-# the outcome of calls that returned an order
+# Identifier of the plugin whose annotations hold the sizes of the inputs
+PLUGIN_ID = "tes.routing.distance"
+
+# Phase of the pipeline of the plugin, and the outcome of calls that
+# returned an order
 ROUTE_PHASE = "route"
 OK = "ok"
 
@@ -56,14 +61,11 @@ ACCEPTED = "accepted"
 COUNTS = ("sized_inputs", "unsized_inputs", "input_bytes", "located_input_bytes")
 # Annotation of the plugin with the bytes near each candidate
 LOCAL = "local_input_bytes"
+# Fields of the estimate that are known only where the site is
+SITE_FIELDS = ("local_input_bytes", "cross_site_input_bytes")
 
-# Fields of the estimate of a task, as stored in its usage record
-FIELDS = (
-    *COUNTS,
-    "unlocated_input_bytes",
-    "local_input_bytes",
-    "cross_site_input_bytes",
-)
+# Field of the usage records with the estimate
+ESTIMATE = "input_transfer_estimate"
 
 # Fields of the provenance of a task that the estimate needs (for the
 # projection of the stored task)
@@ -73,6 +75,15 @@ PROVENANCE_FIELDS = (
     "provenance.selection",
     "provenance.attempts",
 )
+
+# Fields of totals with the number of tasks with an estimate and of those
+# whose site is known, and the fields of the estimates summed over them
+TRANSFER_TASKS = "transfer_tasks"
+TRANSFER_SITE_TASKS = "transfer_site_tasks"
+TRANSFER_SUMMED: dict[str, tuple[str, ...]] = {
+    TRANSFER_TASKS: COUNTS,
+    TRANSFER_SITE_TASKS: SITE_FIELDS,
+}
 
 
 def _count(value: Any) -> int | None:
@@ -90,34 +101,34 @@ def _count(value: Any) -> int | None:
     return value if 0 <= value <= MAX_BYTES else None
 
 
-def _route_annotations(provenance: Mapping[str, Any]) -> Mapping[str, Any] | None:
-    """Get the annotations of the call that ordered the candidates last.
-
-    The candidates of the route (`route.candidates_out`) are in the order
-    of the last call of the route phase that returned an order (outcome
-    `ok`); calls that didn't (e.g., `not_applicable`) leave it unchanged.
+def _measured_call(provenance: Mapping[str, Any]) -> tuple[Mapping[str, Any], bool]:
+    """Get the annotations of the plugin's last call that ordered the candidates.
 
     Args:
         provenance: Provenance of the task.
 
     Returns:
-        The annotations of that call; `None` if there is none, or it has
-        no annotations (e.g., they were dropped from a large record).
+        The annotations of the last call of :py:data:`PLUGIN_ID` in the
+        route phase that returned an order (outcome `ok`; empty if there is
+        none, or it has none, e.g., they were dropped from a large record),
+        and whether a later call of the route phase returned an order, which
+        may have changed it.
     """
     executions = provenance.get("executions")
-    if not isinstance(executions, Sequence) or isinstance(executions, str):
-        return None
     calls = [
         execution
-        for execution in executions
+        for execution in (executions if isinstance(executions, list) else [])
         if isinstance(execution, Mapping)
         and execution.get("phase") == ROUTE_PHASE
         and execution.get("outcome") == OK
     ]
-    if not calls:
-        return None
-    annotations = calls[-1].get("annotations")
-    return annotations if isinstance(annotations, Mapping) else None
+    for index in range(len(calls) - 1, -1, -1):
+        if calls[index].get("plugin_id") == PLUGIN_ID:
+            annotations = calls[index].get("annotations")
+            if not isinstance(annotations, Mapping):
+                annotations = {}
+            return annotations, index < len(calls) - 1
+    return {}, False
 
 
 def _backend_position(provenance: Mapping[str, Any]) -> int | None:
@@ -162,22 +173,20 @@ def input_transfer_estimate(provenance: Any) -> dict[str, int | None] | None:
         The numbers of input URLs with and without a size (`sized_inputs`,
         `unsized_inputs`), and the bytes of the inputs with a size
         (`input_bytes`), of the located ones (`located_input_bytes`), of
-        those without location (`unlocated_input_bytes`), of the located
-        ones near the backend that ran the task (`local_input_bytes`) and
-        not near it (`cross_site_input_bytes`), the last two `None` if
+        the located ones near the backend that ran the task
+        (`local_input_bytes`) and of those that moved to it
+        (`cross_site_input_bytes`), the last two `None` if the site is
         unknown; `None` if the inputs were not measured, or the annotations
         are invalid (e.g., more located bytes than bytes).
     """
     if not isinstance(provenance, Mapping):
         return None
-    annotations = _route_annotations(provenance)
-    if annotations is None:
-        return None
-    counts = {name: _count(annotations.get(name)) for name in COUNTS}
-    total, located = counts["input_bytes"], counts["located_input_bytes"]
+    annotations, reordered = _measured_call(provenance)
+    sized, unsized, total, located = (_count(annotations.get(name)) for name in COUNTS)
     local_list = annotations.get(LOCAL)
     if (
-        any(value is None for value in counts.values())
+        sized is None
+        or unsized is None
         or total is None
         or located is None
         or located > total
@@ -185,87 +194,37 @@ def input_transfer_estimate(provenance: Any) -> dict[str, int | None] | None:
     ):
         return None
     local: int | None = None
-    position = _backend_position(provenance)
-    if position is not None and position < len(local_list):
+    position = None if reordered else _backend_position(provenance)
+    # without sizes, the bytes near the backend say nothing about the site
+    if sized and position is not None and position < len(local_list):
         local = _count(local_list[position])
         if local is not None and local > located:
             local = None
     return {
-        **counts,
-        "unlocated_input_bytes": total - located,
+        "sized_inputs": sized,
+        "unsized_inputs": unsized,
+        "input_bytes": total,
+        "located_input_bytes": located,
         "local_input_bytes": local,
-        "cross_site_input_bytes": None if local is None else located - local,
+        "cross_site_input_bytes": None if local is None else total - local,
     }
-
-
-# Field of the usage records with the estimate, and of totals with its sums
-ESTIMATE = "input_transfer_estimate"
-
-# Prefix of the fields of the sums in `$group` stages (which can't nest)
-_PREFIX = f"{ESTIMATE}__"
 
 
 def transfer_sums() -> dict[str, Any]:
     """Get the accumulators of the sums of estimates, for a `$group` stage.
 
     Returns:
-        The number of tasks with an estimate (`tasks`), of those where the
-        bytes near the backend that ran them are known (`site_tasks`), and
-        the sums of the fields of :py:data:`FIELDS` (records without
-        estimate, or with `None`, count 0), under prefixed names (cf.
-        :py:func:`nest_transfer_sums`).
+        The number of tasks with an estimate (:py:data:`TRANSFER_TASKS`),
+        of those whose site is known (:py:data:`TRANSFER_SITE_TASKS`), and
+        the sums of the fields of :py:data:`TRANSFER_SUMMED` (records
+        without estimate, or with `None`, count 0).
     """
-    sums: dict[str, Any] = {
-        f"{_PREFIX}tasks": {
-            "$sum": {"$cond": [{"$isNumber": f"${ESTIMATE}.input_bytes"}, 1, 0]}
-        },
-        f"{_PREFIX}site_tasks": {
-            "$sum": {"$cond": [{"$isNumber": f"${ESTIMATE}.local_input_bytes"}, 1, 0]}
-        },
-    }
-    for field in FIELDS:
-        sums[f"{_PREFIX}{field}"] = {"$sum": f"${ESTIMATE}.{field}"}
+    sums: dict[str, Any] = {}
+    for count, fields in TRANSFER_SUMMED.items():
+        # the first field is known for all tasks that the count counts
+        sums[count] = {
+            "$sum": {"$cond": [{"$isNumber": f"${ESTIMATE}.{fields[0]}"}, 1, 0]}
+        }
+        for field in fields:
+            sums[field] = {"$sum": f"${ESTIMATE}.{field}"}
     return sums
-
-
-def nest_transfer_sums(
-    total: dict[str, Any], min_tasks: int | None = None
-) -> dict[str, Any]:
-    """Move the sums of estimates of totals into an object of their own.
-
-    Args:
-        total: Totals, with the sums of :py:func:`transfer_sums`, which are
-            removed.
-        min_tasks: For anonymous totals, the minimum number of tasks with
-            an estimate whose sums are given; sums over fewer are withheld,
-            as they could tell what single tasks moved. `None` for totals
-            of a caller's own tasks.
-
-    Returns:
-        The totals, with the sums under :py:data:`ESTIMATE`: the number of
-        tasks with an estimate (`tasks`), of those where the bytes near the
-        backend that ran them are unknown (`unknown_site_tasks`), and the
-        sums of :py:data:`FIELDS` (`local_input_bytes` and
-        `cross_site_input_bytes` over the tasks where they are known); for
-        anonymous totals, with `withheld`, and only it if withheld. Without
-        tasks with an estimate, no sums (not zeros).
-    """
-    sums = {
-        name.removeprefix(_PREFIX): total.pop(name)
-        for name in list(total)
-        if name.startswith(_PREFIX)
-    }
-    tasks = sums.pop("tasks", 0)
-    site_tasks = sums.pop("site_tasks", 0)
-    if not tasks:
-        return total
-    if min_tasks is not None and tasks < min_tasks:
-        total[ESTIMATE] = {"withheld": True}
-        return total
-    total[ESTIMATE] = {
-        **({} if min_tasks is None else {"withheld": False}),
-        "tasks": tasks,
-        "unknown_site_tasks": tasks - site_tasks,
-        **sums,
-    }
-    return total

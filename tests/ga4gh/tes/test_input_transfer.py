@@ -2,8 +2,9 @@
 
 Tasks are created through the API with fake plugins and backends, so that
 their provenance is the one that FOCA stores; their usage is then recorded
-as when they finish (#597). A fake routing plugin annotates its call as the
-distance routing plugin of foca-plugins does with `measure_input_bytes`.
+as when they finish (#597). A fake routing plugin, registered under the identifier
+of the distance routing plugin of foca-plugins, annotates its call as that
+plugin does with `measure_input_bytes`.
 """
 
 from typing import Any
@@ -15,6 +16,7 @@ import pytest
 import tes
 
 from pro_tes.accounting import record_usage
+from pro_tes.accounting.transfer import PLUGIN_ID
 from tests.conftest import DB
 from tests.ga4gh.tes.conftest import (
     BACKENDS,
@@ -84,16 +86,15 @@ def test_estimate_of_backend_that_ran_task(
     """
     if failing:
         backend.failing.add(BACKENDS[0])
-    client = with_plugins({"test.measure": Measure}, pipeline=[step("test.measure")])
+    client = with_plugins({PLUGIN_ID: Measure}, pipeline=[step(PLUGIN_ID)])
     response = client.post(f"{BASE_PATH}/tasks", json=TASK)
     assert finish(mongo_client, response) == {
         "sized_inputs": 2,
         "unsized_inputs": 1,
         "input_bytes": 1000,
         "located_input_bytes": 900,
-        "unlocated_input_bytes": 100,
         "local_input_bytes": local,
-        "cross_site_input_bytes": 900 - local,
+        "cross_site_input_bytes": 1000 - local,
     }
 
 
@@ -107,14 +108,14 @@ def test_estimate_with_preset(
     Tasks with the default pipeline (here FOCA's) have none, not zeros.
     """
     client = with_plugins(
-        {"test.measure": Measure},
-        presets={"locality": [step("test.measure")]},
+        {PLUGIN_ID: Measure},
+        presets={"locality": [step(PLUGIN_ID)]},
         client_pipelines={"enabled": True},
     )
     task = {**TASK, "tags": {"gateway.pipeline": "locality"}}
     estimate = finish(mongo_client, client.post(f"{BASE_PATH}/tasks", json=task))
     assert estimate is not None
-    assert estimate["cross_site_input_bytes"] == 200
+    assert estimate["cross_site_input_bytes"] == 300
     assert finish(mongo_client, client.post(f"{BASE_PATH}/tasks", json=TASK)) is None
 
 

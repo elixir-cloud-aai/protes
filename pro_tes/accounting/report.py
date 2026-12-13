@@ -8,10 +8,17 @@ from typing import Any
 from pymongo.collection import Collection
 
 from pro_tes.accounting.record import RESOURCES
-from pro_tes.accounting.transfer import nest_transfer_sums, transfer_sums
+from pro_tes.accounting.transfer import TRANSFER_SUMMED, transfer_sums
 
 # Fields of the records that are summed up in totals
 SUMMED = ("wall_seconds", *RESOURCES.values())
+
+# Fields of anonymous totals that are withheld (`None`) if the number of
+# tasks in the field of the key is below the minimum of
+# :py:func:`aggregate_totals`, as they cover a subset of the tasks: the sums
+# of the estimates of moved input data (cf.
+# :py:mod:`pro_tes.accounting.transfer`)
+WITHHELD_BELOW: dict[str, tuple[str, ...]] = {**TRANSFER_SUMMED}
 
 # Groupings of the totals (`group_by` of :py:func:`usage_totals`), by the
 # fields of the records that they group by: per owner, or per owner and the
@@ -43,7 +50,8 @@ def _sums() -> dict[str, Any]:
     Returns:
         The number of tasks (`tasks`), of those whose run time is unknown
         (`untimed_tasks`), the sums of the fields of :py:data:`SUMMED`, and
-        those of the estimates of input data moved between sites (cf.
+        the numbers of tasks with estimates of moved input data and the
+        sums of the estimates (cf.
         :py:func:`pro_tes.accounting.transfer.transfer_sums`).
     """
     sums: dict[str, Any] = {
@@ -106,10 +114,13 @@ def usage_totals(
         number of tasks (`tasks`), of those whose run time is unknown
         (`untimed_tasks`), and the sums of their run times (`wall_seconds`)
         and resource-seconds; sums too large for a float are the largest
-        float. With the sums of the estimates of input data moved between
-        sites (`input_transfer_estimate`, cf.
-        :py:func:`pro_tes.accounting.transfer.nest_transfer_sums`), if any
-        of the tasks has one.
+        float (byte sums too). Also the number of tasks with an estimate of
+        moved input data (`transfer_tasks`) and the sums of their
+        `sized_inputs`, `unsized_inputs`, `input_bytes` and
+        `located_input_bytes`, and the number of those whose site is known
+        (`transfer_site_tasks`) and the sums of their `local_input_bytes`
+        and `cross_site_input_bytes` (cf.
+        :py:mod:`pro_tes.accounting.transfer`); all 0 without estimates.
 
     Raises:
         ValueError: `group_by` is no grouping of :py:data:`GROUPINGS`.
@@ -134,9 +145,7 @@ def usage_totals(
     for total in totals:
         key = total.pop("_id")
         # sums of finite records may still overflow
-        report.append(
-            nest_transfer_sums({**key, **{k: _cap(v) for k, v in total.items()}})
-        )
+        report.append({**key, **{k: _cap(v) for k, v in total.items()}})
     return report
 
 
@@ -229,10 +238,9 @@ def aggregate_totals(
         tasks than `min_tasks`; if not, the number of tasks (`tasks`), of
         those whose run time is unknown (`untimed_tasks`), and the sums of
         their run times (`wall_seconds`) and resource-seconds, as in
-        :py:func:`usage_totals`, without user identifiers; the sums of the
-        estimates of input data moved between sites
-        (`input_transfer_estimate`) are withheld in turn if fewer than
-        `min_tasks` tasks have an estimate.
+        :py:func:`usage_totals`, without user identifiers; sums over a
+        subset of the tasks are `None` if it has fewer than `min_tasks`
+        tasks (cf. :py:func:`withhold_below`).
     """
     group: dict[str, Any] = {"_id": None, **_sums()}
     totals = list(
@@ -242,7 +250,35 @@ def aggregate_totals(
         return {"withheld": True}
     total = totals[0]
     total.pop("_id")
-    return nest_transfer_sums(
-        {"withheld": False, **{k: _cap(v) for k, v in total.items()}},
-        min_tasks=min_tasks,
+    return withhold_below(
+        {"withheld": False, **{k: _cap(v) for k, v in total.items()}}, min_tasks
     )
+
+
+def withhold_below(
+    total: dict[str, Any],
+    min_tasks: int,
+    subsets: dict[str, tuple[str, ...]] = WITHHELD_BELOW,
+) -> dict[str, Any]:
+    """Withhold the sums of anonymous totals over too few tasks of a subset.
+
+    Sums over a subset of the tasks (e.g., those with an estimate) could
+    tell what single tasks did, also when the totals cover enough tasks.
+
+    Args:
+        total: Anonymous totals.
+        min_tasks: The minimum number of tasks of sums that are given.
+        subsets: Fields of the sums, by the field of the number of tasks of
+            their subset (cf. :py:data:`WITHHELD_BELOW`).
+
+    Returns:
+        A copy of the totals, with the sums of subsets of fewer than
+        `min_tasks` tasks as `None`; the numbers of tasks are kept.
+    """
+    withheld = {
+        field
+        for count, fields in subsets.items()
+        if total.get(count, 0) < min_tasks
+        for field in fields
+    }
+    return {key: None if key in withheld else value for key, value in total.items()}

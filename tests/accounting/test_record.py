@@ -480,7 +480,7 @@ def test_record_input_transfer_estimate() -> None:
     """Records hold the estimate of moved input data from the provenance."""
     document = {**DOCUMENT, "provenance": provenance(accepted="tes-b")}
     usage = record([], document=document)
-    assert usage["input_transfer_estimate"] == estimate(200, 600)
+    assert usage["input_transfer_estimate"] == estimate(200)
 
 
 def test_record_usage_input_transfer_estimate(
@@ -500,4 +500,4 @@ def test_record_usage_input_transfer_estimate(
         backend="https://tes.example.org",
     )
     (stored,) = usage.find()
-    assert stored["input_transfer_estimate"] == estimate(600, 200)
+    assert stored["input_transfer_estimate"] == estimate(600)

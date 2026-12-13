@@ -292,39 +292,38 @@ single users did: `aggregate` then holds only `"withheld": true`.
 }
 ```
 
-Totals also hold `input_transfer_estimate`, the sums of the **estimates**
-of the input data that the tasks moved between sites, if at least one of
-them has one (see [Estimated input data
-transfers](configuration.md#estimated-input-data-transfers)); totals
-without such tasks leave it out (no zeros):
+Totals also hold the sums of the **estimates** of the input data that the
+tasks moved between sites (see [Estimated input data
+transfers](configuration.md#estimated-input-data-transfers); no task has
+one until the image has a release of the distance routing plugin with
+`measure_input_bytes`). All are 0 for totals without such tasks; the
+numbers of tasks tell which sums cover how many tasks:
 
 ```json
 {"user_id": "alice", "tasks": 12, ...,
- "input_transfer_estimate": {
-   "tasks": 10, "unknown_site_tasks": 1,
-   "sized_inputs": 25, "unsized_inputs": 3,
-   "input_bytes": 52000000000, "located_input_bytes": 50000000000,
-   "unlocated_input_bytes": 2000000000,
-   "local_input_bytes": 41000000000, "cross_site_input_bytes": 4000000000}}
+ "transfer_tasks": 10, "sized_inputs": 25, "unsized_inputs": 3,
+ "input_bytes": 52000000000, "located_input_bytes": 50000000000,
+ "transfer_site_tasks": 9,
+ "local_input_bytes": 41000000000, "cross_site_input_bytes": 6000000000}
 ```
 
-- `tasks`: the number of tasks with an estimate (of `tasks` of the total);
-- `unknown_site_tasks`: those of them whose bytes near the TES instance that
-  ran them are unknown;
+- `transfer_tasks`: the number of tasks with an estimate (of `tasks`);
 - `sized_inputs`, `unsized_inputs`: the numbers of input URLs with and
-  without a size, summed over the tasks;
-- `input_bytes`, `located_input_bytes`, `unlocated_input_bytes`: the bytes
-  of the inputs with a size, of those whose host was located, and of those
-  whose host wasn't;
+  without a size, summed over these tasks;
+- `input_bytes`, `located_input_bytes`: the bytes of the inputs with a
+  size, and of those whose host was located, summed over these tasks;
+- `transfer_site_tasks`: the number of those tasks whose site is known (the
+  bytes near the TES instance that ran them);
 - `local_input_bytes`, `cross_site_input_bytes`: the bytes of the located
-  inputs near the TES instance that ran the task, and not near it (moved
-  between sites), summed over the tasks where these are known (`tasks`
-  minus `unknown_site_tasks`).
+  inputs near the TES instance that ran the task, and the bytes with a size
+  that moved to it (not near it, located or not), summed over the tasks
+  whose site is known only, so 0 if `transfer_site_tasks` is 0.
 
-In `aggregate`, the sums of estimates are withheld in turn if fewer tasks
-than `min_aggregate_tasks` have an estimate, also when the other totals
-are given: `input_transfer_estimate` then holds only `"withheld": true`,
-and otherwise `"withheld": false` besides the sums.
+In `aggregate`, sums over a subset of the tasks are `null` if it has fewer
+tasks than `min_aggregate_tasks`, also when the other totals are given:
+the sums of estimates if fewer tasks have an estimate (`transfer_tasks`),
+and `local_input_bytes` and `cross_site_input_bytes` also if fewer tasks
+have a known site (`transfer_site_tasks`); the numbers of tasks are given.
 
 The minimum is no privacy guarantee: it counts tasks, not users (one
 user's five tasks in a time range are given), and an admin can compare the

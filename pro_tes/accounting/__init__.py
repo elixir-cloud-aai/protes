@@ -25,9 +25,9 @@ Records also hold an estimate of the input data that the task moved between
 sites, if the distance routing plugin measured the sizes of its inputs
 (annotations in the provenance of the task, cf.
 :py:mod:`pro_tes.accounting.transfer`): counts and bytes only, no hosts,
-URLs or locations. Callers get the sums with their totals; the anonymous
-sums of admins are withheld below the same minimum of tasks with an
-estimate.
+URLs or locations. Callers get the sums with their totals; in the
+anonymous totals of admins, sums over fewer tasks with an estimate (or a
+known site) than the minimum are withheld.
 
 Admins also get the records as execution reports of the Tool Execution
 Report format of ELIXIR Compute (`GET /usage/reports`, cf.

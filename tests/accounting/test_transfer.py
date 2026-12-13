@@ -8,8 +8,9 @@ import pytest
 from pro_tes.accounting.transfer import (
     ESTIMATE,
     MAX_BYTES,
+    PLUGIN_ID,
+    TRANSFER_SUMMED,
     input_transfer_estimate,
-    nest_transfer_sums,
     transfer_sums,
 )
 
@@ -24,6 +25,31 @@ ANNOTATIONS: dict[str, Any] = {
     "located_input_bytes": 800,
     "local_input_bytes": [600, 200, None],
 }
+
+
+def route_call(
+    plugin_id: str = PLUGIN_ID,
+    outcome: str = "ok",
+    annotations: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Get the record of a call of the route phase.
+
+    Args:
+        plugin_id: Identifier of the plugin.
+        outcome: Outcome of the call.
+        annotations: Annotations of the call; `ANNOTATIONS` if `None`.
+
+    Returns:
+        The record, in the form of FOCA's `Execution.describe()`.
+    """
+    return {
+        "step": "route",
+        "phase": "route",
+        "plugin": f"{plugin_id}@1.0.0",
+        "plugin_id": plugin_id,
+        "outcome": outcome,
+        "annotations": deepcopy(ANNOTATIONS if annotations is None else annotations),
+    }
 
 
 def provenance(
@@ -52,15 +78,7 @@ def provenance(
         "pipeline": {"source": "preset", "preset": "locality"},
         "executions": [
             {"step": "auth", "phase": "request", "outcome": "ok", "annotations": {}},
-            {
-                "step": "route",
-                "phase": "route",
-                "plugin_id": "tes.routing.distance",
-                "outcome": "ok",
-                "annotations": deepcopy(
-                    ANNOTATIONS if annotations is None else annotations
-                ),
-            },
+            route_call(annotations=annotations),
         ],
         "route": {"candidates_in": CANDIDATES, "candidates_out": CANDIDATES},
         "selection": None,
@@ -69,12 +87,11 @@ def provenance(
     }
 
 
-def estimate(local: int | None, cross_site: int | None) -> dict[str, Any]:
+def estimate(local: int | None) -> dict[str, Any]:
     """Get the estimate of a task with the inputs of `ANNOTATIONS`.
 
     Args:
-        local: Bytes near the backend that ran the task.
-        cross_site: Bytes not near it.
+        local: Bytes near the backend that ran the task; `None` if unknown.
 
     Returns:
         The estimate.
@@ -84,85 +101,112 @@ def estimate(local: int | None, cross_site: int | None) -> dict[str, Any]:
         "unsized_inputs": 1,
         "input_bytes": 1000,
         "located_input_bytes": 800,
-        "unlocated_input_bytes": 200,
         "local_input_bytes": local,
-        "cross_site_input_bytes": cross_site,
+        "cross_site_input_bytes": None if local is None else 1000 - local,
     }
 
 
 @pytest.mark.parametrize(
-    ("accepted", "local", "cross_site"),
-    [("tes-a", 600, 200), ("tes-b", 200, 600), ("tes-c", None, None)],
+    ("accepted", "local"), [("tes-a", 600), ("tes-b", 200), ("tes-c", None)]
 )
-def test_estimate(accepted: str, local: int | None, cross_site: int | None) -> None:
+def test_estimate(accepted: str, local: int | None) -> None:
     """The bytes near the backend that accepted the task are local.
 
-    Located bytes elsewhere moved between sites; those of backends without
-    location (`null`) are unknown.
+    All other bytes with a size moved (as the plugin's README defines it):
+    the located ones elsewhere and the unlocated ones. The site of backends
+    without location (`null`) is unknown.
     """
-    assert input_transfer_estimate(provenance(accepted=accepted)) == estimate(
-        local, cross_site
-    )
+    assert input_transfer_estimate(provenance(accepted=accepted)) == estimate(local)
+
+
+def test_estimate_cross_site_formula() -> None:
+    """Moved bytes are located minus local plus the unlocated ones."""
+    result = input_transfer_estimate(provenance())
+    assert result is not None
+    located, total = ANNOTATIONS["located_input_bytes"], ANNOTATIONS["input_bytes"]
+    assert result["cross_site_input_bytes"] == located - 600 + (total - located)
 
 
 def test_estimate_backend_unknown() -> None:
-    """The bytes near the backend are unknown if it isn't listed.
+    """The site is unknown if the backend isn't listed.
 
     E.g., backends ranked 17th or later, beyond the plugin's list, or no
     candidate, or no attempt was accepted.
     """
     short = {**ANNOTATIONS, "local_input_bytes": [600]}
     assert input_transfer_estimate(provenance(short, accepted="tes-b")) == estimate(
-        None, None
+        None
     )
-    assert input_transfer_estimate(provenance(accepted="tes-z")) == estimate(None, None)
-    assert input_transfer_estimate(provenance(accepted=None)) == estimate(None, None)
+    assert input_transfer_estimate(provenance(accepted="tes-z")) == estimate(None)
+    assert input_transfer_estimate(provenance(accepted=None)) == estimate(None)
 
 
 def test_estimate_selection() -> None:
-    """A client's backend selection may change the order: local bytes unknown."""
+    """A client's backend selection may change the order: site unknown."""
     record = provenance(selection={"type": "allow", "backends": ["tes-b"]})
-    assert input_transfer_estimate(record) == estimate(None, None)
+    assert input_transfer_estimate(record) == estimate(None)
 
 
-@pytest.mark.parametrize(
-    "route",
-    [None, {}, {"candidates_out": "tes-a"}],
-)
+@pytest.mark.parametrize("route", [None, {}, {"candidates_out": "tes-a"}])
 def test_estimate_without_candidates(route: Any) -> None:
-    """Without candidates of the route, the local bytes are unknown."""
-    assert input_transfer_estimate(provenance(route=route)) == estimate(None, None)
+    """Without candidates of the route, the site is unknown."""
+    assert input_transfer_estimate(provenance(route=route)) == estimate(None)
 
 
 def test_estimate_invalid_attempts() -> None:
-    """Without valid attempts, the local bytes are unknown."""
-    assert input_transfer_estimate(provenance(attempts=None)) == estimate(None, None)
-    assert input_transfer_estimate(provenance(attempts=["tes-a"])) == estimate(
-        None, None
-    )
+    """Without valid attempts, the site is unknown."""
+    assert input_transfer_estimate(provenance(attempts=None)) == estimate(None)
+    assert input_transfer_estimate(provenance(attempts=["tes-a"])) == estimate(None)
 
 
 @pytest.mark.parametrize("local", [-1, 801, True, 1.5, "600"])
 def test_estimate_invalid_local(local: Any) -> None:
-    """Invalid local bytes (e.g., more than located) are unknown."""
+    """Invalid local bytes (e.g., more than located) leave the site unknown."""
     annotations = {**ANNOTATIONS, "local_input_bytes": [local, 200, None]}
-    assert input_transfer_estimate(provenance(annotations)) == estimate(None, None)
+    assert input_transfer_estimate(provenance(annotations)) == estimate(None)
+
+
+def test_estimate_without_sizes() -> None:
+    """Without inputs with a size, the site is unknown, not 0 bytes moved."""
+    annotations = {
+        **ANNOTATIONS,
+        "sized_inputs": 0,
+        "unsized_inputs": 4,
+        "input_bytes": 0,
+        "located_input_bytes": 0,
+        "local_input_bytes": [0, 0, None],
+    }
+    assert input_transfer_estimate(provenance(annotations)) == {
+        "sized_inputs": 0,
+        "unsized_inputs": 4,
+        "input_bytes": 0,
+        "located_input_bytes": 0,
+        "local_input_bytes": None,
+        "cross_site_input_bytes": None,
+    }
 
 
 def test_estimate_last_route_call() -> None:
-    """The annotations of the last call of the route phase that ordered count.
+    """The counts are those of the plugin's last call that ordered.
 
     Calls that didn't order (e.g., `not_applicable`) leave the order as it
-    was; a later call that ordered (e.g., another plugin) has no sizes.
+    was; after a later call that ordered (e.g., another plugin), the counts
+    stay, but the site is unknown, as the order may have changed.
     """
     record = provenance()
-    record["executions"].append(
-        {"step": "other", "phase": "route", "outcome": "not_applicable"}
-    )
-    assert input_transfer_estimate(record) == estimate(600, 200)
-    record["executions"].append(
-        {"step": "other", "phase": "route", "outcome": "ok", "annotations": {}}
-    )
+    record["executions"].append(route_call("other", outcome="not_applicable"))
+    assert input_transfer_estimate(record) == estimate(600)
+    record["executions"].append(route_call("other", annotations={}))
+    assert input_transfer_estimate(record) == estimate(None)
+    # a later call of the plugin counts again
+    record["executions"].append(route_call())
+    assert input_transfer_estimate(record) == estimate(600)
+
+
+def test_estimate_other_plugin_annotations() -> None:
+    """Annotations of the same names by other plugins don't count."""
+    record = provenance()
+    record["executions"][1]["plugin_id"] = "other"
     assert input_transfer_estimate(record) is None
 
 
@@ -173,9 +217,9 @@ def test_estimate_last_route_call() -> None:
         "provenance",
         {},
         {"executions": "route"},
-        {"executions": [None, {"phase": "route", "outcome": "not_applicable"}]},
+        {"executions": [None, route_call(outcome="not_applicable")]},
         # annotations dropped from a large record (FOCA's `limit_record`)
-        {"executions": [{"phase": "route", "outcome": "ok"}]},
+        {"executions": [{"phase": "route", "outcome": "ok", "plugin_id": PLUGIN_ID}]},
         {"error": "internal", "stored": False},
     ],
 )
@@ -187,7 +231,7 @@ def test_estimate_not_measured(record: Any) -> None:
 @pytest.mark.parametrize(
     "annotations",
     [
-        # other plugins (e.g., random routing), or measurement off
+        # measurement off
         {"located_inputs": 1, "inputs": 1},
         {key: value for key, value in ANNOTATIONS.items() if key != "input_bytes"},
         {
@@ -220,7 +264,6 @@ def test_estimate_largest() -> None:
     result = input_transfer_estimate(provenance(annotations))
     assert result is not None
     assert result["cross_site_input_bytes"] == MAX_BYTES
-    assert result["unlocated_input_bytes"] == 0
 
 
 def test_estimate_holds_no_backends() -> None:
@@ -230,60 +273,11 @@ def test_estimate_holds_no_backends() -> None:
     assert all(isinstance(value, int) for value in result.values())
 
 
-def test_transfer_sums_names() -> None:
-    """The sums of `$group` stages have prefixed names, without dots."""
+def test_transfer_sums() -> None:
+    """The sums read the estimate of the records; names are flat."""
     sums = transfer_sums()
-    assert all(name.startswith(f"{ESTIMATE}__") for name in sums)
+    assert list(sums) == [
+        name for count, fields in TRANSFER_SUMMED.items() for name in (count, *fields)
+    ]
+    assert sums["input_bytes"] == {"$sum": f"${ESTIMATE}.input_bytes"}
     assert not any("." in name for name in sums)
-
-
-def sums(tasks: int, site_tasks: int) -> dict[str, Any]:
-    """Get totals with the sums of estimates, as `$group` stages give them.
-
-    Args:
-        tasks: Number of tasks with an estimate.
-        site_tasks: Number of those whose local bytes are known.
-
-    Returns:
-        The totals.
-    """
-    return {
-        "tasks": 7,
-        f"{ESTIMATE}__tasks": tasks,
-        f"{ESTIMATE}__site_tasks": site_tasks,
-        **{
-            f"{ESTIMATE}__{field}": 10
-            for field in estimate(None, None)  # the fields of estimates
-        },
-    }
-
-
-def test_nest_sums() -> None:
-    """The sums move into an object of their own, with the unknown tasks."""
-    assert nest_transfer_sums(sums(3, 2)) == {
-        "tasks": 7,
-        ESTIMATE: {
-            "tasks": 3,
-            "unknown_site_tasks": 1,
-            **dict.fromkeys(estimate(None, None), 10),
-        },
-    }
-
-
-def test_nest_sums_none() -> None:
-    """Without tasks with an estimate, there are no sums (not zeros)."""
-    assert nest_transfer_sums(sums(0, 0)) == {"tasks": 7}
-    assert nest_transfer_sums({"tasks": 7}) == {"tasks": 7}
-    assert nest_transfer_sums(sums(0, 0), min_tasks=5) == {"tasks": 7}
-
-
-@pytest.mark.parametrize(("tasks", "withheld"), [(4, True), (5, False)])
-def test_nest_sums_anonymous(tasks: int, withheld: bool) -> None:
-    """Anonymous sums over fewer tasks than the minimum are withheld."""
-    nested = nest_transfer_sums(sums(tasks, tasks), min_tasks=5)
-    if withheld:
-        assert nested[ESTIMATE] == {"withheld": True}
-    else:
-        assert nested[ESTIMATE]["withheld"] is False
-        assert nested[ESTIMATE]["tasks"] == tasks
-        assert nested[ESTIMATE]["unknown_site_tasks"] == 0
