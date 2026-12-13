@@ -894,12 +894,8 @@ def test_ingress_issuer_kind(kind: str | None, annotation: str) -> None:
     if kind is not None:
         args += ["--set", f"protes.ingress.https.issuerKind={kind}"]
     annotations = _render(*args)[("Ingress", APP)]["metadata"]["annotations"]
-    issuers = {
-        key
-        for key in annotations
-        if key.startswith("cert-manager.io/") and "issuer" in key
-    }
-    assert issuers == {annotation}
+    kinds = {"cert-manager.io/cluster-issuer", "cert-manager.io/issuer"}
+    assert kinds & annotations.keys() == {annotation}
     assert annotations[annotation] == "letsencrypt-prod"
 
 
