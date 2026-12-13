@@ -517,3 +517,29 @@ def test_totals_input_transfer_overflow(usage: Collection[dict[str, Any]]) -> No
     (alice,) = usage_totals(usage, user_id="alice")
     assert alice["input_bytes"] == sys.float_info.max
     assert alice["local_input_bytes"] == sys.float_info.max
+
+
+@pytest.mark.parametrize(("unknown", "withheld"), [(1, True), (0, False)])
+def test_aggregate_totals_site_complement_withheld(
+    usage: Collection[dict[str, Any]], unknown: int, withheld: bool
+) -> None:
+    """Site sums are `None` if too few tasks have an unknown site.
+
+    Otherwise `input_bytes` minus the site sums would give the bytes of the
+    few tasks whose site is unknown (here 5 site-known tasks and 1 without,
+    at a minimum of 5).
+    """
+    add(usage, "Y1", "yves", 1)
+    task_ids = ["A1", "A2", "A3", "B1", "X1", "Y1"]
+    for index, task_id in enumerate(task_ids[: 5 + unknown]):
+        measure(usage, task_id, "tes-c" if index == 5 else "tes-a")
+    aggregate = aggregate_totals(usage, min_tasks=5)
+    assert aggregate["transfer_tasks"] == 5 + unknown
+    assert aggregate["transfer_site_tasks"] == 5
+    assert aggregate["input_bytes"] == (5 + unknown) * 1000
+    if withheld:
+        assert aggregate["local_input_bytes"] is None
+        assert aggregate["cross_site_input_bytes"] is None
+    else:
+        assert aggregate["local_input_bytes"] == 3000
+        assert aggregate["cross_site_input_bytes"] == 2000

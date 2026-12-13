@@ -28,18 +28,23 @@ These are estimates: sizes are what the servers of the inputs say (which
 clients choose, so they can be inflated), "near" is within the plugin's
 `local_distance_km` of locations from a GeoIP database (to a city, at best),
 and inputs without a size are only counted. The site of the task is unknown
-(`local_input_bytes` and `cross_site_input_bytes` are `None`) if no input
-has a size, if the backend that ran it is no candidate the plugin listed
-(e.g., ranked 17th or later), has no location, if a later call of the route
-phase or the client's backend selection may have changed the order. Tasks
-that the plugin didn't measure (other pipelines, measurement off, the plugin
-didn't apply) have no estimate (`None`), not zeros.
+(`local_input_bytes` and `cross_site_input_bytes` are `None`) if:
+
+- no input has a size;
+- the backend that ran it is no candidate the plugin listed (e.g., ranked
+  17th or later) or has no location;
+- a later call of the route phase ordered the backends again;
+- the client chose backends, which may change the order after routing.
+
+Tasks that the plugin didn't measure (other pipelines, measurement off, the
+plugin didn't apply) have no estimate (`None`), not zeros.
 
 The estimate holds counts and bytes only: no hosts, URLs, locations or
 backends.
 """
 
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Any
 
 # Largest number that annotations hold exactly (I-JSON), which the plugin
@@ -62,7 +67,7 @@ COUNTS = ("sized_inputs", "unsized_inputs", "input_bytes", "located_input_bytes"
 # Annotation of the plugin with the bytes near each candidate
 LOCAL = "local_input_bytes"
 # Fields of the estimate that are known only where the site is
-SITE_FIELDS = ("local_input_bytes", "cross_site_input_bytes")
+SITE_FIELDS = (LOCAL, "cross_site_input_bytes")
 
 # Field of the usage records with the estimate
 ESTIMATE = "input_transfer_estimate"
@@ -80,10 +85,12 @@ PROVENANCE_FIELDS = (
 # whose site is known, and the fields of the estimates summed over them
 TRANSFER_TASKS = "transfer_tasks"
 TRANSFER_SITE_TASKS = "transfer_site_tasks"
-TRANSFER_SUMMED: dict[str, tuple[str, ...]] = {
-    TRANSFER_TASKS: COUNTS,
-    TRANSFER_SITE_TASKS: SITE_FIELDS,
-}
+TRANSFER_SUMMED: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        TRANSFER_TASKS: COUNTS,
+        TRANSFER_SITE_TASKS: SITE_FIELDS,
+    }
+)
 
 
 def _count(value: Any) -> int | None:

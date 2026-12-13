@@ -1,14 +1,22 @@
 """Totals of the resources that tasks used: per owner, or anonymous."""
 
+from collections.abc import Mapping
 from datetime import datetime
 import math
 import sys
+from types import MappingProxyType
 from typing import Any
 
 from pymongo.collection import Collection
 
 from pro_tes.accounting.record import RESOURCES
-from pro_tes.accounting.transfer import TRANSFER_SUMMED, transfer_sums
+from pro_tes.accounting.transfer import (
+    SITE_FIELDS,
+    TRANSFER_SITE_TASKS,
+    TRANSFER_SUMMED,
+    TRANSFER_TASKS,
+    transfer_sums,
+)
 
 # Fields of the records that are summed up in totals
 SUMMED = ("wall_seconds", *RESOURCES.values())
@@ -18,7 +26,17 @@ SUMMED = ("wall_seconds", *RESOURCES.values())
 # :py:func:`aggregate_totals`, as they cover a subset of the tasks: the sums
 # of the estimates of moved input data (cf.
 # :py:mod:`pro_tes.accounting.transfer`)
-WITHHELD_BELOW: dict[str, tuple[str, ...]] = {**TRANSFER_SUMMED}
+WITHHELD_BELOW: Mapping[str, tuple[str, ...]] = MappingProxyType({**TRANSFER_SUMMED})
+
+# Fields of anonymous totals over a subset of tasks that are withheld if the
+# rest of a larger set has fewer tasks than the minimum (but some), by the
+# fields of the numbers of tasks of the set and of the subset: the sums over
+# the set minus those over the subset would tell what those few tasks did
+# (e.g., `input_bytes` minus the site sums give the bytes of the tasks whose
+# site is unknown)
+WITHHELD_COMPLEMENTS: Mapping[tuple[str, str], tuple[str, ...]] = MappingProxyType(
+    {(TRANSFER_TASKS, TRANSFER_SITE_TASKS): SITE_FIELDS}
+)
 
 # Groupings of the totals (`group_by` of :py:func:`usage_totals`), by the
 # fields of the records that they group by: per owner, or per owner and the
@@ -256,24 +274,32 @@ def aggregate_totals(
 
 
 def withhold_below(
-    total: dict[str, Any],
+    total: Mapping[str, Any],
     min_tasks: int,
-    subsets: dict[str, tuple[str, ...]] = WITHHELD_BELOW,
+    subsets: Mapping[str, tuple[str, ...]] = WITHHELD_BELOW,
+    complements: Mapping[tuple[str, str], tuple[str, ...]] = WITHHELD_COMPLEMENTS,
 ) -> dict[str, Any]:
     """Withhold the sums of anonymous totals over too few tasks of a subset.
 
     Sums over a subset of the tasks (e.g., those with an estimate) could
-    tell what single tasks did, also when the totals cover enough tasks.
+    tell what single tasks did, also when the totals cover enough tasks; so
+    could the difference between the sums over a set and over a subset of
+    it, if few tasks of the set are not in the subset.
 
     Args:
         total: Anonymous totals.
         min_tasks: The minimum number of tasks of sums that are given.
         subsets: Fields of the sums, by the field of the number of tasks of
             their subset (cf. :py:data:`WITHHELD_BELOW`).
+        complements: Fields of the sums over a subset, by the fields of the
+            numbers of tasks of the set and of the subset (cf.
+            :py:data:`WITHHELD_COMPLEMENTS`).
 
     Returns:
         A copy of the totals, with the sums of subsets of fewer than
-        `min_tasks` tasks as `None`; the numbers of tasks are kept.
+        `min_tasks` tasks, and those of subsets whose set has between 1 and
+        `min_tasks - 1` tasks more, as `None`; the numbers of tasks are
+        kept.
     """
     withheld = {
         field
@@ -281,4 +307,10 @@ def withhold_below(
         if total.get(count, 0) < min_tasks
         for field in fields
     }
+    withheld.update(
+        field
+        for (whole, part), fields in complements.items()
+        if 0 < total.get(whole, 0) - total.get(part, 0) < min_tasks
+        for field in fields
+    )
     return {key: None if key in withheld else value for key, value in total.items()}

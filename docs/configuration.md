@@ -967,6 +967,7 @@ plugins:
     tes.routing.distance:
       distribution: foca-plugin-tes-routing-distance
       config:
+        provider: offline
         database: /opt/geoip/dbip-city-lite.mmdb
         measure_input_bytes: true
 ```
@@ -1015,13 +1016,15 @@ These are estimates, not measurements of transfers:
   give one) are only counted;
 - the TES instance may fetch inputs from elsewhere (for example, a cache).
 
-Totals hold the sums (see [Usage](api.md#usage)): the number of tasks with
-an estimate (`transfer_tasks`) and the sums of their counts and bytes, and
-the number of those whose site is known (`transfer_site_tasks`) and the
-sums of their `local_input_bytes` and `cross_site_input_bytes`, all 0
-without estimates. In the anonymous totals of admins, the sums are `null`
-if fewer than `min_aggregate_tasks` tasks have an estimate, or a known site
-for the site sums.
+Totals hold the sums (see [Usage](api.md#usage)): the number of tasks
+with an estimate (`transfer_tasks`) and the sums of their counts and
+bytes, and the number of those whose site is known
+(`transfer_site_tasks`) and the sums of their `local_input_bytes` and
+`cross_site_input_bytes`, all 0 without estimates. In the anonymous totals
+of admins, the sums are `null` if fewer than `min_aggregate_tasks` tasks
+have an estimate; the site sums also if fewer have a known site, or if
+between 1 and `min_aggregate_tasks - 1` tasks with an estimate have no
+known site.
 
 ### Execution reports
 

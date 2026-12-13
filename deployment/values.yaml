@@ -217,6 +217,10 @@ plugins:
   #       provider: dbip
   #       # provider: offline
   #       # database: /opt/geoip/dbip-city-lite.mmdb
+  #       # sizes of inputs for the estimated input data transfers of usage
+  #       # records, with HEAD requests to the servers of inputs (needs a
+  #       # release of the plugin after 0.2.0)
+  #       # measure_input_bytes: true
   #     store:
   #       maxTtl: 86400
   # Steps that process each new task, in order, each with alternatives

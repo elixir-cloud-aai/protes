@@ -187,7 +187,12 @@ with `HEAD` requests to the servers of the inputs; with [accounting of
 resource usage](configuration.md#accounting-of-resource-usage), proTES then
 records an estimate of the input data that each task moved between sites
 (see [Estimated input data
-transfers](configuration.md#estimated-input-data-transfers)).
+transfers](configuration.md#estimated-input-data-transfers)). The gateway
+then sends one `HEAD` request per input URL, to public hosts only, through
+FOCA's guarded HTTP client, and measures nothing where private addresses
+are allowed (see [Input bytes per
+location](https://github.com/elixir-cloud-aai/foca-plugins/tree/dev/plugins/tes/routing/distance#input-bytes-per-location-opt-in)
+in the plugin's README).
 
 ### Routing by order
 
