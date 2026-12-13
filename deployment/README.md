@@ -390,7 +390,10 @@ notes](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.6.0/docs/helm-char
 of the library chart). The checksum is an unsalted hash of the Secrets'
 data in an annotation of the pods, which those who can read Deployments can
 test guesses against: use it for Secrets with long random values, not for
-weak passwords.
+weak passwords. Helm reads the Secrets when it renders: a Secret changed
+during a `helm upgrade` that changes nothing else may be missed, so the pods
+keep the old values; change Secrets between upgrades, or run another
+upgrade after a change that overlapped one.
 
 `protes.extraEnvFrom` (Kubernetes `EnvFromSource`s) takes all keys of a
 Secret or ConfigMap as environment variables of the app and the worker;
@@ -456,15 +459,16 @@ plugins:
 
 The app refuses to start if the file is missing (the plugin checks the path
 of `database`). Every pod that mounts the claim must be able to: with one
-app pod (`protes.replicas: 1`, the default), any access mode works,
-`ReadWriteOnce` included; with several app pods (`protes.replicas` or
+app pod (`protes.replicas: 1`, the default) and `worker.extraVolumes: []`,
+`ReadWriteOnce` works; with several app pods (`protes.replicas` or
 `protes.autoscaling`) on different nodes, the claim needs `ReadOnlyMany`
 (or `ReadWriteMany`), or `ReadWriteOnce` with all of them on one node.
 Without `worker.extraVolumes: []`, the worker mounts the claim too, so a
 `ReadWriteOnce` claim then needs the app and the worker on one node, which
-the chart doesn't arrange. Fill the claim before installing, e.g., with a
-pod of your own that mounts it writable, and restart the app's pods after
-replacing the file.
+the chart doesn't arrange. Don't use `ReadWriteOncePod`: a rolling update
+starts the new app pod while the old one still holds the claim. Fill the
+claim before installing, e.g., with a pod of your own that mounts it
+writable, and restart the app's pods after replacing the file.
 
 ## Names and labels
 
