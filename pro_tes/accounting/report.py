@@ -1,16 +1,42 @@
 """Totals of the resources that tasks used: per owner, or anonymous."""
 
+from collections.abc import Mapping
 from datetime import datetime
 import math
 import sys
+from types import MappingProxyType
 from typing import Any
 
 from pymongo.collection import Collection
 
 from pro_tes.accounting.record import RESOURCES
+from pro_tes.accounting.transfer import (
+    SITE_FIELDS,
+    TRANSFER_SITE_TASKS,
+    TRANSFER_SUMMED,
+    TRANSFER_TASKS,
+    transfer_sums,
+)
 
 # Fields of the records that are summed up in totals
 SUMMED = ("wall_seconds", *RESOURCES.values())
+
+# Fields of anonymous totals that are withheld (`None`) if the number of
+# tasks in the field of the key is below the minimum of
+# :py:func:`aggregate_totals`, as they cover a subset of the tasks: the sums
+# of the estimates of moved input data (cf.
+# :py:mod:`pro_tes.accounting.transfer`)
+WITHHELD_BELOW: Mapping[str, tuple[str, ...]] = MappingProxyType({**TRANSFER_SUMMED})
+
+# Fields of anonymous totals over a subset of tasks that are withheld if the
+# rest of a larger set has fewer tasks than the minimum (but some), by the
+# fields of the numbers of tasks of the set and of the subset: the sums over
+# the set minus those over the subset would tell what those few tasks did
+# (e.g., `input_bytes` minus the site sums give the bytes of the tasks whose
+# site is unknown)
+WITHHELD_COMPLEMENTS: Mapping[tuple[str, str], tuple[str, ...]] = MappingProxyType(
+    {(TRANSFER_TASKS, TRANSFER_SITE_TASKS): SITE_FIELDS}
+)
 
 # Groupings of the totals (`group_by` of :py:func:`usage_totals`), by the
 # fields of the records that they group by: per owner, or per owner and the
@@ -41,8 +67,10 @@ def _sums() -> dict[str, Any]:
 
     Returns:
         The number of tasks (`tasks`), of those whose run time is unknown
-        (`untimed_tasks`), and the sums of the fields of
-        :py:data:`SUMMED`.
+        (`untimed_tasks`), the sums of the fields of :py:data:`SUMMED`, and
+        the numbers of tasks with estimates of moved input data and the
+        sums of the estimates (cf.
+        :py:func:`pro_tes.accounting.transfer.transfer_sums`).
     """
     sums: dict[str, Any] = {
         "tasks": {"$sum": 1},
@@ -50,6 +78,7 @@ def _sums() -> dict[str, Any]:
     }
     for field in SUMMED:
         sums[field] = {"$sum": f"${field}"}
+    sums.update(transfer_sums())
     return sums
 
 
@@ -103,7 +132,13 @@ def usage_totals(
         number of tasks (`tasks`), of those whose run time is unknown
         (`untimed_tasks`), and the sums of their run times (`wall_seconds`)
         and resource-seconds; sums too large for a float are the largest
-        float.
+        float (byte sums too). Also the number of tasks with an estimate of
+        moved input data (`transfer_tasks`) and the sums of their
+        `sized_inputs`, `unsized_inputs`, `input_bytes` and
+        `located_input_bytes`, and the number of those whose site is known
+        (`transfer_site_tasks`) and the sums of their `local_input_bytes`
+        and `cross_site_input_bytes` (cf.
+        :py:mod:`pro_tes.accounting.transfer`); all 0 without estimates.
 
     Raises:
         ValueError: `group_by` is no grouping of :py:data:`GROUPINGS`.
@@ -221,7 +256,9 @@ def aggregate_totals(
         tasks than `min_tasks`; if not, the number of tasks (`tasks`), of
         those whose run time is unknown (`untimed_tasks`), and the sums of
         their run times (`wall_seconds`) and resource-seconds, as in
-        :py:func:`usage_totals`, without user identifiers.
+        :py:func:`usage_totals`, without user identifiers; sums over a
+        subset of the tasks are `None` if it has fewer than `min_tasks`
+        tasks (cf. :py:func:`withhold_below`).
     """
     group: dict[str, Any] = {"_id": None, **_sums()}
     totals = list(
@@ -231,4 +268,49 @@ def aggregate_totals(
         return {"withheld": True}
     total = totals[0]
     total.pop("_id")
-    return {"withheld": False, **{k: _cap(v) for k, v in total.items()}}
+    return withhold_below(
+        {"withheld": False, **{k: _cap(v) for k, v in total.items()}}, min_tasks
+    )
+
+
+def withhold_below(
+    total: Mapping[str, Any],
+    min_tasks: int,
+    subsets: Mapping[str, tuple[str, ...]] = WITHHELD_BELOW,
+    complements: Mapping[tuple[str, str], tuple[str, ...]] = WITHHELD_COMPLEMENTS,
+) -> dict[str, Any]:
+    """Withhold the sums of anonymous totals over too few tasks of a subset.
+
+    Sums over a subset of the tasks (e.g., those with an estimate) could
+    tell what single tasks did, also when the totals cover enough tasks; so
+    could the difference between the sums over a set and over a subset of
+    it, if few tasks of the set are not in the subset.
+
+    Args:
+        total: Anonymous totals.
+        min_tasks: The minimum number of tasks of sums that are given.
+        subsets: Fields of the sums, by the field of the number of tasks of
+            their subset (cf. :py:data:`WITHHELD_BELOW`).
+        complements: Fields of the sums over a subset, by the fields of the
+            numbers of tasks of the set and of the subset (cf.
+            :py:data:`WITHHELD_COMPLEMENTS`).
+
+    Returns:
+        A copy of the totals, with the sums of subsets of fewer than
+        `min_tasks` tasks, and those of subsets whose set has between 1 and
+        `min_tasks - 1` tasks more, as `None`; the numbers of tasks are
+        kept.
+    """
+    withheld = {
+        field
+        for count, fields in subsets.items()
+        if total.get(count, 0) < min_tasks
+        for field in fields
+    }
+    withheld.update(
+        field
+        for (whole, part), fields in complements.items()
+        if 0 < total.get(whole, 0) - total.get(part, 0) < min_tasks
+        for field in fields
+    )
+    return {key: None if key in withheld else value for key, value in total.items()}

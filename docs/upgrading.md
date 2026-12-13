@@ -2,7 +2,8 @@
 
 The [release notes](changelog.md) list the breaking changes of each release.
 This page describes how existing setups and data are affected, and what to
-change: first for upgrades from 0.9.0 ([To version
+change: first for upgrades from 0.10.0 ([To version
+0.11.0](#to-version-0110)), then from 0.9.0 ([To version
 0.10.0](#to-version-0100)), then from 0.8.0 ([To version
 0.9.0](#to-version-090)), then from 0.7.0 ([To version
 0.8.0](#to-version-080)), then from 0.6.0 ([To version
@@ -12,6 +13,24 @@ change: first for upgrades from 0.9.0 ([To version
 0.4.0](#to-version-040)), then for deployments from before 0.3.0, i.e.,
 images tagged by date, on FOCA 0.12 ([From versions before
 0.3.0](#from-versions-before-030)), which apply the steps of both parts.
+
+## To version 0.11.0
+
+**Estimated input data transfers in usage records (new fields):** usage
+records of finishing tasks hold `input_transfer_estimate`, an estimate of
+the input data that the task moved between sites, if the distance routing
+plugin measured the sizes of its inputs (`measure_input_bytes` of
+`tes.routing.distance`, in a release of the plugin after 0.2.0; see
+[Estimated input data
+transfers](configuration.md#estimated-input-data-transfers)); `null`
+otherwise, and absent in earlier records. Every total of `GET /usage` also
+holds `transfer_tasks`, `sized_inputs`, `unsized_inputs`, `input_bytes`,
+`located_input_bytes`, `transfer_site_tasks`, `local_input_bytes` and
+`cross_site_input_bytes` (0 without estimates; in the anonymous totals of
+admins, the sums are `null` over fewer tasks than `min_aggregate_tasks`).
+Clients that refuse unknown fields need an update. Instances of 0.10.0
+that still run during a rolling update ignore the new field of records and
+leave the new fields out of their totals.
 
 ## To version 0.10.0
 

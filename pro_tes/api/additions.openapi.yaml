@@ -317,6 +317,63 @@ components:
         disk_gb_seconds:
           type: number
           description: Requested disk (GB) times run time.
+        transfer_tasks:
+          type: integer
+          description: >-
+            Number of the tasks with an estimate of the input data they moved
+            between sites (from the sizes of their inputs that the distance
+            routing plugin measured, `measure_input_bytes`); 0 if none.
+        sized_inputs:
+          type: integer
+          nullable: true
+          description: >-
+            Estimate: number of input URLs with a size, of the tasks with an
+            estimate (null in anonymous totals if fewer than
+            `custom.accounting.min_aggregate_tasks` tasks have an estimate).
+        unsized_inputs:
+          type: integer
+          nullable: true
+          description: >-
+            Estimate: number of input URLs without a size (for example,
+            `s3://` URLs, or servers that gave none), whose bytes count in no
+            sum (null in anonymous totals if fewer than
+            `custom.accounting.min_aggregate_tasks` tasks have an estimate).
+        input_bytes:
+          type: number
+          nullable: true
+          description: >-
+            Estimate: bytes of the inputs with a size, as their servers
+            report them (null in anonymous totals if fewer than
+            `custom.accounting.min_aggregate_tasks` tasks have an estimate).
+        located_input_bytes:
+          type: number
+          nullable: true
+          description: >-
+            Estimate: bytes of the inputs with a size whose host was
+            located (null in anonymous totals if fewer than
+            `custom.accounting.min_aggregate_tasks` tasks have an estimate).
+        transfer_site_tasks:
+          type: integer
+          description: >-
+            Number of the tasks with an estimate whose site is known (the
+            bytes near the TES instance that ran them); the site sums cover
+            only these, and are 0 if there are none.
+        local_input_bytes:
+          type: number
+          nullable: true
+          description: >-
+            Estimate: bytes of the located inputs near the TES instance that
+            ran the task, over the tasks whose site is known (null in
+            anonymous totals if fewer than
+            `custom.accounting.min_aggregate_tasks` tasks have a known site).
+        cross_site_input_bytes:
+          type: number
+          nullable: true
+          description: >-
+            Estimate: bytes of the inputs that moved to the TES instance that
+            ran the task (with a size, not near it, located or not), over the
+            tasks whose site is known (null in anonymous totals if fewer than
+            `custom.accounting.min_aggregate_tasks` tasks have a known site).
     UserUsage:
       description: >-
         The resources that the tasks of a user used: allocations (the
@@ -331,6 +388,14 @@ components:
       - cpu_core_seconds
       - ram_gb_seconds
       - disk_gb_seconds
+      - transfer_tasks
+      - sized_inputs
+      - unsized_inputs
+      - input_bytes
+      - located_input_bytes
+      - transfer_site_tasks
+      - local_input_bytes
+      - cross_site_input_bytes
       properties:
         user_id:
           type: string
@@ -366,6 +431,50 @@ components:
         disk_gb_seconds:
           type: number
           description: Requested disk (GB) times run time.
+        transfer_tasks:
+          type: integer
+          description: >-
+            Number of the tasks with an estimate of the input data they moved
+            between sites (from the sizes of their inputs that the distance
+            routing plugin measured, `measure_input_bytes`); 0 if none.
+        sized_inputs:
+          type: integer
+          description: >-
+            Estimate: number of input URLs with a size, of the tasks with an
+            estimate.
+        unsized_inputs:
+          type: integer
+          description: >-
+            Estimate: number of input URLs without a size (for example,
+            `s3://` URLs, or servers that gave none), whose bytes count in no
+            sum.
+        input_bytes:
+          type: number
+          description: >-
+            Estimate: bytes of the inputs with a size, as their servers
+            report them.
+        located_input_bytes:
+          type: number
+          description: >-
+            Estimate: bytes of the inputs with a size whose host was
+            located.
+        transfer_site_tasks:
+          type: integer
+          description: >-
+            Number of the tasks with an estimate whose site is known (the
+            bytes near the TES instance that ran them); the site sums cover
+            only these, and are 0 if there are none.
+        local_input_bytes:
+          type: number
+          description: >-
+            Estimate: bytes of the located inputs near the TES instance that
+            ran the task, over the tasks whose site is known.
+        cross_site_input_bytes:
+          type: number
+          description: >-
+            Estimate: bytes of the inputs that moved to the TES instance that
+            ran the task (with a size, not near it, located or not), over the
+            tasks whose site is known.
     ExecutionReport:
       description: >-
         Report of an attempt of a task, in the Tool Execution Report format of

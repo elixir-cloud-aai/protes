@@ -292,6 +292,58 @@ single users did: `aggregate` then holds only `"withheld": true`.
 }
 ```
 
+Totals also hold the sums of the **estimates** of the input data that the
+tasks moved between sites (see [Estimated input data
+transfers](configuration.md#estimated-input-data-transfers); no task has
+one until the image has a release of the distance routing plugin with
+`measure_input_bytes`). All are 0 for totals without such tasks; the
+numbers of tasks tell which sums cover how many tasks:
+
+```json
+{"user_id": "alice", "tasks": 12, ...,
+ "transfer_tasks": 10, "sized_inputs": 25, "unsized_inputs": 3,
+ "input_bytes": 52000000000, "located_input_bytes": 50000000000,
+ "transfer_site_tasks": 9,
+ "local_input_bytes": 41000000000, "cross_site_input_bytes": 6000000000}
+```
+
+- `transfer_tasks`: the number of tasks with an estimate (of `tasks`);
+- `sized_inputs`, `unsized_inputs`: the numbers of input URLs with and
+  without a size, summed over these tasks;
+- `input_bytes`, `located_input_bytes`: the bytes of the inputs with a
+  size, and of those whose host was located, summed over these tasks;
+- `transfer_site_tasks`: the number of those tasks whose site is known (the
+  bytes near the TES instance that ran them);
+- `local_input_bytes`, `cross_site_input_bytes`: the bytes of the located
+  inputs near the TES instance that ran the task, and the bytes with a size
+  that moved to it (not near it, located or not), summed over the tasks
+  whose site is known only, so 0 if `transfer_site_tasks` is 0.
+
+The sums are 0 in the totals of a caller's own tasks without estimates. In
+`aggregate`, sums over a subset of the tasks are `null` below
+`min_aggregate_tasks`, also when the other totals are given; the numbers
+of tasks are always given:
+
+- all sums of estimates, if fewer tasks than the minimum have an estimate
+  (`transfer_tasks`);
+- `local_input_bytes` and `cross_site_input_bytes`, also if fewer tasks
+  than the minimum have a known site (`transfer_site_tasks`), or if between
+  1 and the minimum minus 1 tasks with an estimate have no known site
+  (`transfer_tasks - transfer_site_tasks`): otherwise `input_bytes` minus
+  the site sums would give the bytes of those few tasks.
+
+The other sums cover all tasks with an estimate, so no difference of them
+singles out fewer tasks. For example, at the default minimum of 5, with 6
+tasks with an estimate, 5 of them with a known site:
+
+```json
+"aggregate": {"withheld": false, "tasks": 132, ...,
+              "transfer_tasks": 6, "sized_inputs": 14, "unsized_inputs": 2,
+              "input_bytes": 31000000000, "located_input_bytes": 30000000000,
+              "transfer_site_tasks": 5,
+              "local_input_bytes": null, "cross_site_input_bytes": null}
+```
+
 The minimum is no privacy guarantee: it counts tasks, not users (one
 user's five tasks in a time range are given), and an admin can compare the
 totals of overlapping time ranges (differencing), e.g., two ranges that

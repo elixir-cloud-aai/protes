@@ -11,6 +11,11 @@ from pymongo.collection import Collection
 from pymongo.errors import DuplicateKeyError
 
 from pro_tes.accounting.tool import TAG_KEYS, task_tool
+from pro_tes.accounting.transfer import (
+    ESTIMATE,
+    PROVENANCE_FIELDS,
+    input_transfer_estimate,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -186,12 +191,21 @@ def usage_record(
     logs), and the version of proTES (`protes_version`); nothing else of the
     task.
 
+    The record also holds the estimate of the input data that the task moved
+    between sites (`input_transfer_estimate`, cf.
+    :py:func:`pro_tes.accounting.transfer.input_transfer_estimate`), from
+    the annotations of the distance routing plugin in its provenance;
+    `None` if its inputs were not measured.
+
     Args:
         document: Stored task, with its owner (`user_id`), the user that the
             service client owning it ran it for (`acting_for`, if any),
             identifier (`task.id`), requested resources (`task.resources`),
             and the images of its executors (`task.executors[].image`) and
-            its tags with tool identifiers (`task.tags`), if any.
+            its tags with tool identifiers (`task.tags`), if any, and the
+            parts of its provenance that the estimate of moved input data
+            needs (`provenance`, cf.
+            :py:data:`pro_tes.accounting.transfer.PROVENANCE_FIELDS`).
         logs: Task logs of the TES instance (`tes.TaskLog`).
         backend: URL of the TES instance.
         state: Final state of the task at its TES instance.
@@ -230,6 +244,8 @@ def usage_record(
             amount, product = None, 0.0
         record[name] = amount
         record[field] = product
+    # estimated, from the provenance (cf. :py:mod:`pro_tes.accounting.transfer`)
+    record[ESTIMATE] = input_transfer_estimate(document.get("provenance"))
     # for execution reports (cf. :py:mod:`pro_tes.accounting.reports`)
     record["tool"] = task_tool(task)
     record["attempts"] = [_attempt(log) for log in logs]
@@ -270,6 +286,8 @@ def record_usage(
             # for the tool of execution reports only
             "task.executors.image": True,
             **{f"task.tags.{key}": True for key in TAG_KEYS},
+            # for the estimate of moved input data only
+            **dict.fromkeys(PROVENANCE_FIELDS, True),
         },
     )
     if document is None or not isinstance((document.get("task") or {}).get("id"), str):

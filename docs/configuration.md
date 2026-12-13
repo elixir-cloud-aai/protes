@@ -911,7 +911,9 @@ owners](operations.md#task-owners)), the user that a service client ran the
 task for (`acting_for`, as in the task document, see [Acting for
 users](access-control.md#acting-for-users); `null` for other tasks), the
 task identifier, the URL of the TES instance, the final state, the times,
-the requested resources and the products above, and, for [execution reports](#execution-reports), the tool
+the requested resources and the products above, the estimate of the input
+data that the task moved between sites, if measured (see [Estimated input
+data transfers](#estimated-input-data-transfers)), and, for [execution reports](#execution-reports), the tool
 (name, version and identifiers, from the image of the first executor, with
 no version if it is given with a digest, and the tags `biotools_id` and
 `rrid` of the task), the start, end and total size of
@@ -941,6 +943,88 @@ custom:
     enabled: true
     min_aggregate_tasks: 20
 ```
+
+### Estimated input data transfers
+
+!!! note "Needs a newer distance routing plugin"
+
+    The estimate is filled only once the image has a release of the
+    distance routing plugin with the setting `measure_input_bytes`. The
+    image has `foca-plugin-tes-routing-distance` 0.2.0, which hasn't got
+    it, so until then no task has an estimate and the sums of `GET /usage`
+    stay 0.
+
+Records also hold an **estimate** of the input data that each task moved
+between sites (`input_transfer_estimate`), if the [distance routing
+plugin](plugins.md#routing-by-distance-to-the-data-opt-in) measured the
+sizes of its inputs when it routed the task: the plugin's setting
+`measure_input_bytes` must be on, in the pipeline that routed the task
+(the default pipeline or a preset):
+
+```yaml
+plugins:
+  available:
+    tes.routing.distance:
+      distribution: foca-plugin-tes-routing-distance
+      config:
+        provider: offline
+        database: /opt/geoip/dbip-city-lite.mmdb
+        measure_input_bytes: true
+```
+
+The plugin then asks the servers of the task's `http(s)` inputs for their
+sizes and records, in the provenance of the task, the bytes of the inputs
+in total, of those whose host it located, and of the located ones near
+each TES instance it ranked (within its `local_distance_km`, by default
+50 km; see the [plugin's
+README](https://github.com/elixir-cloud-aai/foca-plugins/tree/dev/plugins/tes/routing/distance#input-bytes-per-location-opt-in)).
+When the task finishes, proTES takes the TES instance that accepted it from
+the provenance and records, as the plugin's README defines them:
+
+- `local_input_bytes`: the bytes of the located inputs near that TES
+  instance;
+- `cross_site_input_bytes`: the bytes that had to move to it, that is, of
+  the inputs with a size that are not near it, located or not
+  (`input_bytes - local_input_bytes`);
+- `input_bytes`, `located_input_bytes`, `sized_inputs` and
+  `unsized_inputs`: the bytes of the inputs with a size and of the located
+  ones, and the numbers of input URLs with and without a size.
+
+The site of a task (`local_input_bytes` and `cross_site_input_bytes`) is
+unknown (`null`) if:
+
+- no input has a size;
+- the TES instance that ran it is no TES instance that the plugin listed
+  (only the first 16 candidates are) or has no location;
+- a later call of the `route` phase ordered the TES instances again;
+- the client chose TES instances (`gateway.backends`), which may change the
+  order after routing.
+
+Tasks that the plugin didn't measure (other pipelines, the measurement
+off, or the plugin didn't apply, for example, as no input could be
+located) have no estimate (`null`), not zeros; so do tasks whose
+provenance is missing or too large to keep the annotations. The estimate
+holds counts and bytes only: no hosts, URLs, locations of inputs or TES
+instances.
+
+These are estimates, not measurements of transfers:
+
+- sizes are what the servers of the inputs say, and clients choose those
+  servers, so sizes can be inflated (the estimates can be gamed);
+- locations come from a GeoIP database (to a city, at best);
+- inputs without a size (for example, `s3://` URLs, or servers that don't
+  give one) are only counted;
+- the TES instance may fetch inputs from elsewhere (for example, a cache).
+
+Totals hold the sums (see [Usage](api.md#usage)): the number of tasks
+with an estimate (`transfer_tasks`) and the sums of their counts and
+bytes, and the number of those whose site is known
+(`transfer_site_tasks`) and the sums of their `local_input_bytes` and
+`cross_site_input_bytes`, all 0 without estimates. In the anonymous totals
+of admins, the sums are `null` if fewer than `min_aggregate_tasks` tasks
+have an estimate; the site sums also if fewer have a known site, or if
+between 1 and `min_aggregate_tasks - 1` tasks with an estimate have no
+known site.
 
 ### Execution reports
 
