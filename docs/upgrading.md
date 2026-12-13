@@ -44,6 +44,34 @@ upgrade to 0.9.0), set it to `3` for this upgrade instead, as equal
 revisions replace the stored rules, and drop it with the next release that
 raises the base config's revision.
 
+**Helm chart on foca-common 0.6.0 (was 0.4.0; two new checks):** the
+chart's defaults render as before, except that the app's container gets
+the variable `PORT` (`8080`), which `protes.extraEnv` therefore must not
+set anymore. Values that override these defaults may fail to render now,
+each with an error that says what to change:
+
+- A probe of the worker (`worker.readinessProbe`, `worker.livenessProbe`)
+  must have exactly one handler (as before), and each handler must be a map
+  or `null`; `worker.startupProbe` is checked the same way, and values of a
+  disabled worker too. Helm merges the values into the default `exec`
+  probes, so set `exec: null` next to a handler of another type (e.g.,
+  `tcpSocket`), or the probe to `null` for none.
+- The Ingress fails to render if `protes.ingress.annotations` sets
+  ingress-nginx's `nginx.ingress.kubernetes.io/proxy-body-size` below the
+  app's limit (`config.server.max_content_length`, 1 MiB by default) or to
+  no size of ingress-nginx: raise the annotation (e.g., `8m` for
+  `max_content_length: 8388608`), or set `0` for no limit. Without the
+  annotation, nothing is checked.
+
+New values (see the [chart's README](deployment.md#volumes-of-your-own)):
+`protes.extraVolumes` and `protes.extraVolumeMounts` mount volumes of your
+own into the app and, unless `worker.extraVolumes` or
+`worker.extraVolumeMounts` is set, the worker (e.g., a GeoIP database for
+routing by distance, which the worker doesn't need); `protes.extraEnvFrom`,
+`protes.rolloutOnSecrets`, `protes.autoscaling`,
+`protes.topologySpreadConstraints`, `protes.ingress.https.issuerKind` and
+`worker.startupProbe`.
+
 ## To version 0.10.0
 
 **`503` from a TES instance sends the task to the next one (behaviour

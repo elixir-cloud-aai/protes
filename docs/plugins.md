@@ -163,8 +163,12 @@ database in MaxMind DB format (e.g., DB-IP's free IP to City Lite; see the
 [plugin's
 README](https://github.com/elixir-cloud-aai/foca-plugins/tree/dev/plugins/tes/routing/distance)),
 which the image doesn't contain: add it in an image derived from that of
-proTES (see [Plugin images](plugin-images.md)), and set it in the overlay
-(`offline` is the default provider of the plugin; it needs the database):
+proTES (see [Plugin images](plugin-images.md)), or, with the Helm chart,
+mount it read-only from a volume of your own into the app (see [Volumes of
+your own](deployment.md#volumes-of-your-own); the Celery worker runs no
+plugins and needs no copy), and set it in the overlay (`offline` is the
+default provider of the plugin; it needs the database, and the app doesn't
+start without the file):
 
 ```yaml
 plugins:
