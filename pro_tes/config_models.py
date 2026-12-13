@@ -19,6 +19,7 @@ from pydantic import (
 )
 
 from pro_tes.accounting.config import Accounting
+from pro_tes.accounting.footprint import check_labels
 from pro_tes.ga4gh.tes.versions import SUPPORTED, TesVersion
 from pro_tes.limits.config import TaskLimits
 from pro_tes.retention.config import Retention
@@ -946,6 +947,30 @@ class CustomConfig(ConfigModel):
     service_info: ServiceInfo = ServiceInfo()
     retention: Retention = Retention()
     accounting: Accounting = Accounting()
+
+    @model_validator(mode="after")
+    def check_footprint_labels(self) -> Self:
+        """Check the labels `carbon.*` and `energy.*` of TES instances.
+
+        Only with estimates of energy and emissions
+        (`accounting.footprint.enabled`), which read them (cf.
+        :py:mod:`pro_tes.accounting.footprint`); carbon routing plugins
+        check them on their own.
+
+        Returns:
+            The configuration.
+
+        Raises:
+            ValueError: An entry has such a label with an invalid value.
+        """
+        if not self.accounting.footprint.enabled:
+            return self
+        for entry in self.tes.backends.root:
+            try:
+                check_labels(entry.labels)
+            except ValueError as exc:
+                raise ValueError(f"Labels of {entry.url}: {exc}") from None
+        return self
 
     @model_validator(mode="before")
     @classmethod

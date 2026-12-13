@@ -78,6 +78,9 @@ def test_record_from_task_log() -> None:
         "ram_gb_seconds": 14400.0,
         "disk_gb": 10.0,
         "disk_gb_seconds": 36000.0,
+        "footprint": None,
+        "energy_kwh": None,
+        "g_co2e": None,
         "tool": None,
         "attempts": [
             {

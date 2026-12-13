@@ -215,11 +215,20 @@ the run time in seconds, and the requested resources times the run time:
   "users": [
     {"user_id": "alice", "tasks": 12, "untimed_tasks": 0,
      "wall_seconds": 5400.0, "cpu_core_seconds": 10800.0,
-     "ram_gb_seconds": 21600.0, "disk_gb_seconds": 54000.0},
+     "ram_gb_seconds": 21600.0, "disk_gb_seconds": 54000.0,
+     "energy_kwh": 0.35, "g_co2e": 26.5, "energy_tasks": 12,
+     "g_co2e_tasks": 12},
     {"user_id": "client:engine", "acting_for": "alice", "tasks": 3, ...}
   ]
 }
 ```
+
+Each total also holds the sums of the allocation-based estimates of energy
+(`energy_kwh`, kWh) and emissions (`g_co2e`, gCO2e) of the tasks, and the
+numbers of tasks with such estimates (`energy_tasks`, `g_co2e_tasks`; see
+[Energy and emissions](configuration.md#energy-and-emissions)); tasks
+without an estimate count 0, so the sums are 0 without estimates. These
+are estimates from the requested resources, not measurements.
 
 `recording` tells whether finishing tasks are recorded
 (`custom.accounting.enabled`); stored records are served either way. A total
@@ -280,7 +289,10 @@ identifiers. Totals over fewer tasks than
 `custom.accounting.min_aggregate_tasks` (default `5`, see [Accounting of
 resource usage](configuration.md#accounting-of-resource-usage)) are
 withheld, so that a narrow time range with few tasks doesn't tell what
-single users did: `aggregate` then holds only `"withheld": true`.
+single users did: `aggregate` then holds only `"withheld": true`. Likewise,
+the sums of estimates (`energy_kwh`, `g_co2e`) are `null` if fewer tasks
+than the minimum have such estimates, also when the totals cover enough
+tasks.
 
 ```json
 {
@@ -303,6 +315,44 @@ without user identifiers.
 Every authenticated caller may get it (rule `authenticated-get-usage`);
 requests without a valid access token get `401 Unauthorized` (see [Access
 control](access-control.md#roles)).
+
+### Usage of a task
+
+`GET /tasks/{id}/usage` (a proTES extension) returns the record of a single
+task, for its owner only, not for admins either (rule
+`owners-get-task-usage`; everyone else gets `403 Forbidden`, also for
+unknown tasks, as for `GET /tasks/{id}`). Tasks without a record (not
+finished, finished while accounting was off, or not recorded, see
+[Accounting of resource usage](configuration.md#accounting-of-resource-usage))
+give `404 Not Found`. Times are date-times of RFC 3339, in UTC:
+
+```json
+{
+  "task_id": "ABC123", "user_id": "alice", "acting_for": null,
+  "backend": "https://tes.example.org", "state": "COMPLETE",
+  "start_time": "2026-11-13T10:00:00Z", "end_time": "2026-11-13T11:00:00Z",
+  "finished_at": "2026-11-13T11:00:00Z", "timed": true,
+  "wall_seconds": 3600.0, "preemptible": false,
+  "cpu_cores": 2.0, "ram_gb": 4.0, "disk_gb": null,
+  "cpu_core_seconds": 7200.0, "ram_gb_seconds": 14400.0,
+  "disk_gb_seconds": 0.0,
+  "footprint": {
+    "estimate": "allocation-based",
+    "method": "allocation-based estimate: requested CPU cores and RAM times run time, ...",
+    "parameters": {"zone": "SE", "carbon_intensity": 22.6, "pue": 1.56,
+                   "power_per_core": 12.0, "power_per_gb": 0.3725},
+    "energy_kwh": 0.0397644,
+    "g_co2e": 0.89867544
+  }
+}
+```
+
+`footprint` is the [estimate of energy and
+emissions](configuration.md#energy-and-emissions), with the values of the
+TES instance that it used; `null` if none was made (estimates off, unknown
+run time or no valid requested CPU cores, invalid labels of a discovered
+TES instance, or recorded by an earlier version of proTES). `g_co2e` is `null` if the carbon intensity of the TES instance is
+unknown.
 
 ### Execution reports
 

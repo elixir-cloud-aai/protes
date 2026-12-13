@@ -675,6 +675,16 @@ POLICIES_BY_REVISION: dict[int, dict[str, list[str]]] = {
         ],
     },
 }
+# 0.11.0: the usage record of a task, for its owner (#593)
+POLICIES_BY_REVISION[2] = {
+    **POLICIES_BY_REVISION[1],
+    "owners-get-task-usage": [
+        "p",
+        "owner",
+        "/ga4gh/tes/v1/tasks/:id/usage",
+        "(GET)|(HEAD)",
+    ],
+}
 PROVENANCE_RULE = ["p", "admin", "/ga4gh/tes/v1/tasks/:id/provenance", "(GET)|(HEAD)"]
 
 

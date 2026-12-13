@@ -76,6 +76,14 @@ config:
     # resource usage)
     # accounting:
     #   enabled: true
+    #   # Example: allocation-based estimates of the energy and emissions
+    #   # of tasks, with the carbon intensity of each grid zone (gCO2e/kWh)
+    #   # that TES instances name in their label `carbon.zone` (see
+    #   # docs/configuration.md, Energy and emissions)
+    #   footprint:
+    #     enabled: true
+    #     intensities:
+    #       SE: 22.6
     # Examples:
     # tes:
     #   # Identity provider of the client of proTES (credentials from

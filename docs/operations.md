@@ -371,7 +371,10 @@ service client ran for a user it named (see [Acting for
 users](access-control.md#acting-for-users)), that user (`acting_for`, in
 the form of owners; `null` otherwise); each caller gets the totals of
 their own tasks at [`GET /usage`](api.md#usage), admins also anonymous
-totals over all tasks. The records hold the
+totals over all tasks, and owners the record of a task at [`GET
+/tasks/{id}/usage`](api.md#usage-of-a-task), with its estimate of energy
+and emissions, if [estimated](configuration.md#energy-and-emissions). The
+records hold the
 subject identifiers of the owner and the named user, which are personal
 data: they are kept until you delete them, also after their tasks are
 deleted (by the [retention of finished

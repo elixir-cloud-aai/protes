@@ -24,9 +24,15 @@ from pro_tes.accounting import (
     aggregate_totals,
     execution_reports,
     own_usage_totals,
+    task_usage,
 )
 from pro_tes.config_models import CustomConfig
-from pro_tes.exceptions import InvalidUsageTime, TooManyUsageRecords, UsageOfOthers
+from pro_tes.exceptions import (
+    InvalidUsageTime,
+    TooManyUsageRecords,
+    UsageNotFound,
+    UsageOfOthers,
+)
 from pro_tes.ga4gh.tes.ownership import get_owner
 from pro_tes.ga4gh.tes.task_runs import TaskRuns
 from pro_tes.utils.db import TASK_DB, USAGE_COLLECTION
@@ -129,6 +135,34 @@ def GetTaskProvenance(id: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
     """
     task_runs = TaskRuns()
     return task_runs.get_task_provenance(id=id)
+
+
+# GET /tasks/{id}/usage
+@log_traffic
+def GetTaskUsage(id: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+    """Get the resources that a task used (proTES extension).
+
+    For the owner of the task only, not for admins either (enforced by the
+    policies, and checked against the owner of the record, so that rules
+    that give others the path don't give them the record).
+
+    Args:
+        id: Task identifier.
+        *args: Variable length argument list.
+        **kwargs: Arbitrary keyword arguments.
+
+    Returns:
+        The record of the task, with the estimate of its energy and
+        emissions, if any (cf. :py:func:`pro_tes.accounting.task_usage`).
+
+    Raises:
+        pro_tes.exceptions.UsageNotFound: The task has no record, or the
+            caller doesn't own it.
+    """
+    record = task_usage(get_collection(TASK_DB, USAGE_COLLECTION), id)
+    if record is None or record["user_id"] != get_owner():
+        raise UsageNotFound(f"No usage recorded for task '{id}'")
+    return record
 
 
 # GET /usage
