@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
-  "$comment": "Schema of the values of the proTES chart: app-values.schema.json of the library chart foca-common 0.6.0 (for apps on FOCA 0.23; scripts/check_release_pins.py checks that Chart.yaml and Chart.lock pin it), with the app's key (protes) and the TES backends (tes) added, and stricter schemas of Flower (flower), the public URL (publicUrl) and the plugins (plugins), which the app renders itself; update it with the library chart",
+  "$comment": "Schema of the values of the proTES chart: app-values.schema.json of the library chart foca-common 0.6.0 (for apps on FOCA 0.23; scripts/check_release_pins.py checks that Chart.yaml and Chart.lock pin it), with the app's key (protes, with the types of value and valueFrom of extraEnv, which the library leaves open) and the TES backends (tes) added, and stricter schemas of Flower (flower), the public URL (publicUrl) and the plugins (plugins), which the app renders itself; update it with the library chart",
   "$defs": {
     "extraVolumes": {
       "type": [
@@ -1435,7 +1435,27 @@
       }
     },
     "protes": {
-      "$ref": "#/$defs/app"
+      "allOf": [
+        {
+          "$ref": "#/$defs/app"
+        },
+        {
+          "properties": {
+            "extraEnv": {
+              "items": {
+                "properties": {
+                  "value": {
+                    "type": "string"
+                  },
+                  "valueFrom": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "flower": {
       "type": "object",

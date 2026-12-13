@@ -322,16 +322,31 @@ def test_schema_of_library() -> None:
     """The values schema is that of the library chart, with the app's values.
 
     That is the library's `app-values.schema.json`, with the app's key
-    (`protes`, the library's app values), the TES backends (`tes`), and
-    stricter schemas of the library's Flower (`flower`), public URL
-    (`publicUrl`) and plugins (`plugins`), which the app renders itself.
+    (`protes`, the library's app values, with the types of `value` and
+    `valueFrom` of `extraEnv`, which the library leaves open), the TES
+    backends (`tes`), and stricter schemas of the library's Flower
+    (`flower`), public URL (`publicUrl`) and plugins (`plugins`), which the
+    app renders itself.
     """
     library = json.loads(_library_file("app-values.schema.json"))
     schema = json.loads((CHART / "values.schema.json").read_text())
     assert schema["$defs"] == library["$defs"]
     properties = dict(schema["properties"])
     library_properties = dict(library["properties"])
-    assert properties.pop("protes") == {"$ref": "#/$defs/app"}
+    app = properties.pop("protes")
+    assert app["allOf"][0] == {"$ref": "#/$defs/app"}
+    assert app["allOf"][1] == {
+        "properties": {
+            "extraEnv": {
+                "items": {
+                    "properties": {
+                        "value": {"type": "string"},
+                        "valueFrom": {"type": "object"},
+                    }
+                }
+            }
+        }
+    }
     values = yaml.safe_load((CHART / "values.yaml").read_text())
     flower = properties.pop("flower")["properties"]
     assert set(flower) == set(values["flower"])
@@ -637,6 +652,12 @@ def test_extra_env_worker_disabled() -> None:
             "protes.extraEnv must not set MONGO_DBNAME",
         ),
         (
+            [{"name": "PORT", "value": "8081"}],
+            "protes.extraEnv must not set PORT",
+        ),
+        ([{"name": "A", "value": 8080}], "/protes/extraEnv/0/value"),
+        ([{"name": "A", "valueFrom": "x"}], "/protes/extraEnv/0/valueFrom"),
+        (
             [{"name": "FOCA_PLUGINS_STORE_KEY_SECRET", "value": "x"}],
             "protes.extraEnv must not set FOCA_PLUGINS_STORE_KEY_SECRET",
         ),
@@ -726,18 +747,27 @@ def test_geoip_volume_values(tmp_path: Path) -> None:
         tmp_path: Directory for the values file.
     """
     readme = (CHART / "README.md").read_text()
-    heading = "For example, to locate inputs with a GeoIP database"
+    heading = "\n## Volumes of your own\n"
     _, found, section = readme.partition(heading)
-    assert found, f"No paragraph '{heading}' in deployment/README.md"
+    assert found, f"No section {heading.strip()!r} in deployment/README.md"
+    section = section.split("\n## ", 1)[0]
     match = re.search(r"```yaml\n(.*?)```", section, re.DOTALL)
     assert match, "No values for a GeoIP database in deployment/README.md"
     values = tmp_path / "geoip.yaml"
     values.write_text(match.group(1))
     docs = _render("--values", str(values))
-    (volume,) = _pod(docs, "Deployment", APP)["volumes"][2:]
+    (volume,) = [
+        volume
+        for volume in _pod(docs, "Deployment", APP)["volumes"]
+        if volume["name"] == "geoip"
+    ]
     assert volume["persistentVolumeClaim"]["readOnly"] is True
-    (mount,) = _container(docs, APP)["volumeMounts"][2:]
-    assert (mount["name"], mount["readOnly"]) == (volume["name"], True)
+    (mount,) = [
+        mount
+        for mount in _container(docs, APP)["volumeMounts"]
+        if mount["name"] == "geoip"
+    ]
+    assert mount["readOnly"] is True
     assert _pod(docs, "Deployment", WORKER) == _pod(_render(), "Deployment", WORKER)
     distance = _overlay(docs)["plugins"]["available"]["tes.routing.distance"]
     assert distance["config"]["provider"] == "offline"
@@ -796,6 +826,88 @@ def test_autoscaling() -> None:
     hpa = docs[("HorizontalPodAutoscaler", APP)]
     assert hpa["spec"]["scaleTargetRef"]["name"] == APP
     assert "replicas" not in docs[("Deployment", APP)]["spec"]
+
+
+def test_extra_env_from() -> None:
+    """`protes.extraEnvFrom` goes to the app's and the worker's containers."""
+    source = {"secretRef": {"name": "tes-credentials"}}
+    docs = _render("--set-json", f"protes.extraEnvFrom={json.dumps([source])}")
+    for name in (APP, WORKER):
+        assert _container(docs, name)["envFrom"] == [source]
+    assert "envFrom" not in _container(_render(), APP)
+
+
+def test_rollout_on_secrets() -> None:
+    """`protes.rolloutOnSecrets` renders nothing without a cluster to read.
+
+    `helm template` can't read Secrets (Helm's `lookup`), so no checksum
+    annotation is rendered and nothing fails; with a cluster, the library
+    adds `checksum/secrets` (tested in foca-common).
+    """
+    docs = _render("--set-json", 'protes.rolloutOnSecrets=["tes-credentials"]')
+    for name in (APP, WORKER):
+        annotations = docs[("Deployment", name)]["spec"]["template"]["metadata"][
+            "annotations"
+        ]
+        assert "checksum/secrets" not in annotations
+    assert "rolloutOnSecrets" in _render_error(
+        "--set-json", 'protes.rolloutOnSecrets="x"'
+    )
+
+
+def test_topology_spread_constraints() -> None:
+    """`protes.topologySpreadConstraints` spread the app's pods.
+
+    Their `labelSelector` defaults to the app's pods; none by default.
+    """
+    constraint = {
+        "maxSkew": 1,
+        "topologyKey": "topology.kubernetes.io/zone",
+        "whenUnsatisfiable": "ScheduleAnyway",
+    }
+    docs = _render(
+        "--set-json", f"protes.topologySpreadConstraints={json.dumps([constraint])}"
+    )
+    (rendered,) = _pod(docs, "Deployment", APP)["topologySpreadConstraints"]
+    assert rendered == {
+        **constraint,
+        "labelSelector": {"matchLabels": _labels(docs, "Deployment", APP)},
+    }
+    assert "topologySpreadConstraints" not in _pod(_render(), "Deployment", APP)
+
+
+@pytest.mark.parametrize(
+    ("kind", "annotation"),
+    [
+        (None, "cert-manager.io/cluster-issuer"),
+        ("ClusterIssuer", "cert-manager.io/cluster-issuer"),
+        ("Issuer", "cert-manager.io/issuer"),
+    ],
+)
+def test_ingress_issuer_kind(kind: str | None, annotation: str) -> None:
+    """`protes.ingress.https.issuerKind` chooses cert-manager's issuer kind."""
+    args = ["--set", "protes.ingress.https.enabled=true"]
+    if kind is not None:
+        args += ["--set", f"protes.ingress.https.issuerKind={kind}"]
+    annotations = _render(*args)[("Ingress", APP)]["metadata"]["annotations"]
+    issuers = {
+        key for key in annotations if key.startswith("cert-manager.io/") and "issuer" in key
+    }
+    assert issuers == {annotation}
+    assert annotations[annotation] == "letsencrypt-prod"
+
+
+def test_worker_startup_probe() -> None:
+    """`worker.startupProbe` adds a startup probe; none by default."""
+    assert "startupProbe" not in _container(_render(), WORKER)
+    probe = {"exec": {"command": ["true"]}, "failureThreshold": 30}
+    docs = _render("--set-json", f"worker.startupProbe={json.dumps(probe)}")
+    assert _container(docs, WORKER)["startupProbe"] == probe
+    error = _render_error(
+        "--set-json",
+        'worker.startupProbe={"exec": {"command": ["true"]}, "tcpSocket": {"port": 1}}',
+    )
+    assert "worker.startupProbe has more than one handler" in error
 
 
 BODY_SIZE = "nginx.ingress.kubernetes.io/proxy-body-size"

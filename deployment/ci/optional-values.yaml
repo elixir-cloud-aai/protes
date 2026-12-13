@@ -1,19 +1,33 @@
 # Values for rendering the chart in CI with its optional parts: Flower, TES
 # backends (`tes.backends`), credentials for TES instances from a Secret
-# (`protes.extraEnv`), plugins (`plugins`), the secret of the plugin store
-# (`pluginStore`), several replicas (`protes.replicas`) and a volume of the
-# app's (`protes.extraVolumes`, not mounted in the worker); used together
-# with `test-values.yaml` (see `.github/workflows/ci.yml`)
+# (`protes.extraEnv`, `protes.extraEnvFrom`), rollouts on changes of the
+# Secret (`protes.rolloutOnSecrets`), plugins (`plugins`), the secret of the
+# plugin store (`pluginStore`), several replicas (`protes.replicas`) spread
+# across zones (`protes.topologySpreadConstraints`), HTTPS with a namespaced
+# cert-manager Issuer (`protes.ingress.https`), a volume of the app's
+# (`protes.extraVolumes`, not mounted in the worker) and a startup probe of
+# the worker (`worker.startupProbe`); used together with `test-values.yaml`
+# (see `.github/workflows/ci.yml`)
 pluginStore:
   existingSecret: plugin-store
 protes:
   replicas: 2
+  topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
   extraEnv:
   - name: TES_PASSWORD
     valueFrom:
       secretKeyRef:
         name: tes-credentials
         key: password
+  extraEnvFrom:
+  - secretRef:
+      name: tes-api-keys
+  rolloutOnSecrets:
+  - tes-credentials
+  - tes-api-keys
   extraVolumes:
   - name: geoip
     persistentVolumeClaim:
@@ -23,8 +37,22 @@ protes:
   - name: geoip
     mountPath: /data/geoip
     readOnly: true
+  ingress:
+    https:
+      enabled: true
+      issuer: letsencrypt
+      issuerKind: Issuer
 worker:
   extraVolumes: []
+  startupProbe:
+    exec:
+      command:
+      - sh
+      - -c
+      - exec celery inspect ping --destination "celery@${HOSTNAME}" --timeout 10
+    periodSeconds: 30
+    timeoutSeconds: 30
+    failureThreshold: 10
 flower:
   enabled: true
   existingSecret: flower

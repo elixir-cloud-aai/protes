@@ -385,10 +385,11 @@ its templates are one-line includes of the library's templates, with the
 app's settings and checks in `templates/_helpers.tpl` (`protes.settings`,
 `protes.validate`), and templates of its own for Flower. `values.yaml` has
 all values of the library chart, and `values.schema.json` is the library's
-`app-values.schema.json` with the app's key (`protes`) and the TES backends
-(`tes`) added, and the app's stricter schemas of `flower`, `publicUrl` and
-`plugins`, which the app's templates render (not the library's); update both
-with the library chart (the schema's
+`app-values.schema.json` with the app's key (`protes`, with the types of
+`value` and `valueFrom` of `extraEnv`, which the library leaves open) and the
+TES backends (`tes`) added, and the app's stricter schemas of `flower`,
+`publicUrl` and `plugins`, which the app's templates render (not the
+library's); update both with the library chart (the schema's
 `$comment` names its version, `foca-common X.Y.Z`, as the release pin check
 requires, see [Versioning and releases](#versioning-and-releases)). The
 tests in `tests/test_chart.py` render the chart with `helm template` and need
