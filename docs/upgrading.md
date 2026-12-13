@@ -44,6 +44,45 @@ upgrade to 0.9.0), set it to `3` for this upgrade instead, as equal
 revisions replace the stored rules, and drop it with the next release that
 raises the base config's revision.
 
+**Helm chart on foca-common 0.6.0 (was 0.4.0; stricter checks):** the
+chart's defaults render as before, except that the app's container gets
+the variable `PORT` (`8080`). Values that override the defaults may fail
+to render now, each with an error that says what to change, for example:
+
+- `protes.extraEnv` must not set `PORT`, which the chart sets now, and must
+  take credentials from Secrets (`valueFrom`): a literal `MONGO_URI` with
+  credentials (an `@` in its value) is refused (`MONGO_PASSWORD`,
+  `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND` and
+  `FOCA_PLUGINS_STORE_KEY_SECRET` were refused before, as the chart sets
+  them).
+- A probe of the worker (`worker.readinessProbe`, `worker.livenessProbe`)
+  must have exactly one handler (as before), and each handler must be a map
+  or `null`; `worker.startupProbe` is checked the same way, and values of a
+  disabled worker too. Helm merges the values into the default `exec`
+  probes, so set `exec: null` next to a handler of another type (e.g.,
+  `tcpSocket`), or the probe to `null` for none.
+- The Ingress fails to render if `protes.ingress.annotations` sets
+  ingress-nginx's `nginx.ingress.kubernetes.io/proxy-body-size` below the
+  app's limit (`config.server.max_content_length`, 1 MiB by default) or to
+  no size of ingress-nginx: raise the annotation (e.g., `8m` for
+  `max_content_length: 8388608`), or set `0` for no limit. Without the
+  annotation, nothing is checked.
+
+Other checks that foca-common added since 0.4.0 (e.g., of the values of
+the new settings below, or of `ingress.https` annotations naming both
+issuer kinds) also fail with an error that names the value to change; see
+the library's release notes ([0.5.0](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.6.0/docs/releases/chart/0.5.0.md),
+[0.6.0](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.6.0/docs/releases/chart/0.6.0.md)).
+
+New values (see the [chart's README](deployment.md#volumes-of-your-own)):
+`protes.extraVolumes` and `protes.extraVolumeMounts` mount volumes of your
+own into the app and, unless `worker.extraVolumes` or
+`worker.extraVolumeMounts` is set, the worker (e.g., a GeoIP database for
+routing by distance, which the worker doesn't need); `protes.extraEnvFrom`,
+`protes.rolloutOnSecrets`, `protes.autoscaling`,
+`protes.topologySpreadConstraints`, `protes.ingress.https.issuerKind` and
+`worker.startupProbe`.
+
 ## To version 0.10.0
 
 **`503` from a TES instance sends the task to the next one (behaviour

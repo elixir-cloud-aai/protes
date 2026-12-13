@@ -218,36 +218,6 @@ consequences (e.g., a missing `hostName` for `applicationDomain`).
 {{- include "protes.checkSecurity" . -}}
 {{- include "protes.checkExtraEnv" . -}}
 {{- include "protes.checkFlower" . -}}
-{{- include "protes.checkWorkerProbes" . -}}
-{{- end -}}
-
-{{/*
-Fails if a probe of the worker (`worker.readinessProbe`,
-`worker.livenessProbe`) has more than one handler, or none (e.g., only
-`exec: null`), which Kubernetes refuses; checked also if the worker is
-disabled, so that its values stay valid:
-Helm merges the values into the default probes, so a handler of another type
-(e.g., `tcpSocket`) is added to their `exec` unless that is set to `null`;
-renders nothing.
-*/}}
-{{- define "protes.checkWorkerProbes" -}}
-{{- $worker := .Values.worker | default dict -}}
-{{- range $probe := list "readinessProbe" "livenessProbe" -}}
-{{- $spec := get $worker $probe -}}
-{{- if kindIs "map" $spec -}}
-{{- $handlers := list -}}
-{{- range $handler := list "exec" "httpGet" "tcpSocket" "grpc" -}}
-{{- if get $spec $handler -}}
-{{- $handlers = append $handlers $handler -}}
-{{- end -}}
-{{- end -}}
-{{- if gt (len $handlers) 1 -}}
-{{- fail (printf "worker.%s has more than one handler (%s): Helm merges the values into the default probe, so set worker.%s.exec to null for another type of probe" $probe (join ", " $handlers) $probe) -}}
-{{- else if not $handlers -}}
-{{- fail (printf "worker.%s has no handler (exec, httpGet, tcpSocket or grpc): set worker.%s to null for no probe" $probe $probe) -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
 {{- end -}}
 
 {{/*
@@ -524,12 +494,16 @@ containers, which `protes.extraEnv` must not set again, and `MONGO_DBNAME`,
 which would move the app to a database that the chart does not provision.
 */}}
 {{- define "protes.reservedEnv" -}}
-{{- list "FOCA_CONFIG_OVERLAY" "GUNICORN_CMD_ARGS" "MONGO_USERNAME" "MONGO_PASSWORD" "CELERY_BROKER_URL" "CELERY_RESULT_BACKEND" "MONGO_DBNAME" "FOCA_PLUGINS_STORE_KEY_SECRET" | toJson -}}
+{{- list "FOCA_CONFIG_OVERLAY" "PORT" "GUNICORN_CMD_ARGS" "MONGO_USERNAME" "MONGO_PASSWORD" "CELERY_BROKER_URL" "CELERY_RESULT_BACKEND" "MONGO_DBNAME" "FOCA_PLUGINS_STORE_KEY_SECRET" | toJson -}}
 {{- end -}}
 
 {{/*
 Fails unless `protes.extraEnv` is a list of environment variables (each with
-a `name`, set once) that the chart does not set itself; renders nothing.
+a `name`, set once) that the chart does not set itself; renders nothing. The
+library renders them into the app's and the worker's containers
+(`foca-common.extraEnv`) and checks them too, but reserves only the
+variables that the chart sets with the given values (e.g., `MONGO_PASSWORD`
+only with MongoDB authentication); this check reserves them always.
 */}}
 {{- define "protes.checkExtraEnv" -}}
 {{- $env := dig "extraEnv" nil (.Values.protes | default dict) -}}
@@ -552,28 +526,6 @@ a `name`, set once) that the chart does not set itself; renders nothing.
 {{- end -}}
 {{- $names = append $names $name -}}
 {{- end -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
-A Deployment rendered by the library (`manifest`, YAML; empty if disabled),
-with the environment variables of `protes.extraEnv` added to its containers,
-e.g., credentials from Secrets for TES backends; unchanged without them.
-Call with a dict of the root context (`root`) and the manifest.
-*/}}
-{{- define "protes.withExtraEnv" -}}
-{{- $env := dig "extraEnv" nil (.root.Values.protes | default dict) | default list -}}
-{{- if and $env (trim .manifest) -}}
-{{- $manifest := .manifest | fromYaml -}}
-{{- if hasKey $manifest "Error" -}}
-{{- fail (printf "protes: could not add protes.extraEnv to a Deployment of the library chart: %s" $manifest.Error) -}}
-{{- end -}}
-{{- range $container := $manifest.spec.template.spec.containers -}}
-{{- $_ := set $container "env" (concat ($container.env | default list) $env) -}}
-{{- end -}}
-{{- toYaml $manifest -}}
-{{- else -}}
-{{- .manifest -}}
 {{- end -}}
 {{- end -}}
 
