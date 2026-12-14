@@ -48,8 +48,10 @@ phases:
 
 Plugins are passed the task, the request path, query and headers (without
 `Authorization`, `Cookie` and `Proxy-Authorization`) and the caller (its
-identity, roles, token claims and its validated access token), but not the
-credentials of TES instances.
+identity, roles, token claims and its validated access token, and the user
+that a service client names, see [Acting for
+users](access-control.md#acting-for-users)), but not the credentials of TES
+instances.
 
 !!! warning "Plugins are fully trusted code"
 

@@ -679,9 +679,9 @@ plugins:
 - `post_task.on_behalf_of_header`: the header in which service clients
   allowed to act for users (`on_behalf_of`) name the user that a task is for,
   e.g., `X-On-Behalf-Of` (default: none, off; names with `_` are refused, as
-  many proxies drop such headers); for accounting and audit only,
-  the client stays the owner (see [Acting for
-  users](access-control.md#acting-for-users));
+  many proxies drop such headers); for accounting, audit and plugins
+  (as `Principal.acting_for`) only, the client stays the owner (see
+  [Acting for users](access-control.md#acting-for-users));
 - `post_task.max_inline_content`: the maximum size of the inline content
   of each input of a task (`inputs[].content`), in bytes of UTF-8 (default
   131072, i.e., 128 KiB, the minimum that the TES specification recommends

@@ -327,7 +327,8 @@ class TaskRuns:
         The user of the request becomes the owner of the task (cf.
         :py:mod:`pro_tes.ga4gh.tes.ownership`); a user that a service client
         names (cf. :py:func:`pro_tes.identity.get_acting_for`) is stored
-        with the task (`acting_for`), but doesn't own it. The task is
+        with the task (`acting_for`), and passed to the plugins as the
+        caller's `acting_for`, but doesn't own it. The task is
         checked, then the plugin pipeline of the request runs (cf.
         :py:mod:`pro_tes.gateway`): its `request` phase may change the task,
         and its `route` phase chooses the TES backends, in order, from those
@@ -363,7 +364,9 @@ class TaskRuns:
                 :py:func:`foca.plugins.adapter.inbound_from_request`); its
                 payload is replaced by the checked task.
             principal: Caller of the request (cf.
-                :py:func:`foca.plugins.adapter.current_principal`).
+                :py:func:`foca.plugins.adapter.current_principal`); its
+                `acting_for` is replaced by the user that a service client
+                names, if any.
             request_id: Identifier of the request, for logs.
             **kwargs: Additional keyword arguments passed along with request.
 
@@ -409,6 +412,10 @@ class TaskRuns:
         identity = identity_tags(principal, acting_for)
         if acting_for is not None:
             db_document.acting_for = acting_for.user
+            # plugins get the user as stored (FOCA fills `acting_for` from
+            # its own header only, which proTES refuses); information for
+            # them, not an access grant: the client stays the owner
+            principal = replace(principal, acting_for=acting_for.user)
         payload_original: dict[str, Any] = deepcopy(task)
         # credentials in URLs are neither stored nor forwarded; removed before
         # the plugins, so that they don't get them either

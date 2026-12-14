@@ -394,7 +394,12 @@ issuer in that header with `POST /tasks`, e.g., `X-On-Behalf-Of:
   [Task owners](operations.md#task-owners)), and in its usage record
   (see below); FOCA logs the client and the user on level `DEBUG`;
 - sends it as `submitter.sub`, with `submitter.sub_source: service_client`,
-  to the TES instances that get the identity of submitters.
+  to the TES instances that get the identity of submitters;
+- passes it to [plugins](plugins.md) as the user the caller acts for
+  (`Principal.acting_for`, as stored with the task), so that plugins that
+  keep state per user (e.g., a cache of jobs) can tell apart the users
+  behind one client; plugins get it as information only, as for proTES
+  the client stays the owner.
 
 The client stays the owner of the task: it lists, reads and cancels it,
 the task counts against its limits and is accounted to it; the named user
