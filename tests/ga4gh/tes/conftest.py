@@ -326,13 +326,15 @@ def with_plugins(
             conf["plugins"]["pipeline"] = pipeline
         if server is not None:
             conf["server"] = server
-        overlays = []
+        overlays: list[Path] = []
         if config_overlay is not None:
-            overlays.append(tmp_path / "config.yaml")
-            overlays[-1].write_text(yaml.safe_dump(config_overlay))
-        overlays.append(tmp_path / "plugins.yaml")
-        overlays[-1].write_text(yaml.safe_dump(conf))
-        set_overlays(monkeypatch, *overlays)
+            extra = tmp_path / "config.yaml"
+            extra.write_text(yaml.safe_dump(config_overlay))
+            overlays.append(extra)
+        # the settings of the plugins last, after the extra overlay
+        overlay = tmp_path / "plugins.yaml"
+        overlay.write_text(yaml.safe_dump(conf))
+        set_overlays(monkeypatch, *overlays, overlay)
         reset_gateway()
         app = init_app()
         client = app.app.test_client()

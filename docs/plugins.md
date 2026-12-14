@@ -48,10 +48,14 @@ phases:
 
 Plugins are passed the task, the request path, query and headers (without
 `Authorization`, `Cookie` and `Proxy-Authorization`) and the caller (its
-identity, roles, token claims and its validated access token, and the user
-that a service client names, see [Acting for
-users](access-control.md#acting-for-users)), but not the credentials of TES
-instances.
+identity, roles, token claims and its validated access token), but not the
+credentials of TES instances. For service clients that name the user they
+act for, the caller's `acting_for` (`Principal.acting_for`) is that user, as
+stored with the task (see [Acting for
+users](access-control.md#acting-for-users)); otherwise, it is empty. Unlike
+in FOCA's description of the field, that user doesn't own the task: the
+client does. Plugins must not grant the user access based on it (for
+example, to the task or to results they keep).
 
 !!! warning "Plugins are fully trusted code"
 

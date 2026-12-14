@@ -214,22 +214,41 @@ def test_request_plugin(
     assert document["task_original"]["name"] == TASK["name"]
 
 
+def caller_headers(caller: str) -> dict[str, str]:
+    """Get the request headers of a caller of `test_request_plugin_acting_for`.
+
+    Built in the test, not when tests are collected, as the tokens expire.
+
+    Args:
+        caller: `client naming user`, `client naming nobody`, `user`, or
+            `user naming user`.
+
+    Returns:
+        Request headers, with the caller's token and, if it names a user,
+        proTES' header naming `USER`.
+    """
+    headers = make_headers() if caller.startswith("user") else client_headers()
+    if caller.endswith("naming user"):
+        headers[HEADER] = USER
+    return headers
+
+
 @pytest.mark.parametrize(
-    ("headers", "subject_type", "acting_for"),
+    ("caller", "status", "acting_for"),
     [
-        ({**client_headers(), HEADER: USER}, "client", subject(USER)),
-        (client_headers(), "client", None),
-        (make_headers(), "user", None),
+        ("client naming user", 200, subject(USER)),
+        ("client naming nobody", 200, None),
+        ("user", 200, None),
+        ("user naming user", 403, None),
     ],
-    ids=["client naming user", "client naming nobody", "user"],
 )
 def test_request_plugin_acting_for(
     with_plugins: PluginClient,
     backend: type[FakeBackend],
     mongo_client: MongoClient[dict[str, Any]],
     calls: list[Any],
-    headers: dict[str, str],
-    subject_type: str,
+    caller: str,
+    status: int,
     acting_for: str | None,
 ) -> None:
     """Plugins get the user that a service client names (#600).
@@ -237,23 +256,30 @@ def test_request_plugin_acting_for(
     The user named in proTES' header (`on_behalf_of_header`) is the
     caller's `acting_for`, namespaced as stored with the task; the client
     stays the caller and the owner of the task. Callers that name nobody,
-    and users, act for nobody.
+    and users, act for nobody; users that name a user are refused before
+    any plugin runs.
     """
     client = with_plugins(
         {"test.recorder": Recorder},
         pipeline=[step("test.recorder")],
         config_overlay=on_behalf_overlay(),
     )
-    response = client.post(f"{BASE_PATH}/tasks", json=TASK, headers=headers)
-    assert response.status_code == 200, response.get_json()
+    response = client.post(
+        f"{BASE_PATH}/tasks", json=TASK, headers=caller_headers(caller)
+    )
+    assert response.status_code == status, response.get_json()
+    if status != 200:
+        assert calls == []
+        return
     ((_, principal),) = calls
-    assert principal.subject_type == subject_type
     assert principal.acting_for == acting_for
     document = stored(mongo_client, response.get_json()["id"])
     assert document.get("acting_for") == acting_for
-    if subject_type == "client":
-        assert principal.subject == CLIENT
+    if caller.startswith("client"):
+        assert (principal.subject, principal.subject_type) == (CLIENT, "client")
         assert document["user_id"] == CLIENT_OWNER
+    else:
+        assert (principal.subject, principal.subject_type) == (subject(USER), "user")
 
 
 def test_failed_alternative(
