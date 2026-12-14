@@ -29,7 +29,7 @@ import yaml
 
 from pro_tes.app import init_app
 from pro_tes.config_models import CustomConfig
-from tests.conftest import DB, USER, set_overlays, subject
+from tests.conftest import DB, USER, make_headers, set_overlays, subject
 from tests.ga4gh.tes.conftest import (
     BACKENDS,
     BASE_PATH,
@@ -40,6 +40,8 @@ from tests.ga4gh.tes.conftest import (
     relayed,
     stored,
 )
+from tests.ga4gh.tes.test_identity import HEADER, on_behalf_overlay
+from tests.ga4gh.tes.test_service_clients import CLIENT, CLIENT_OWNER, client_headers
 
 # Public URL of proTES in the tests with `Via` headers
 PUBLIC_URL = "https://protes.example.org"
@@ -210,6 +212,74 @@ def test_request_plugin(
     document = stored(mongo_client, response.get_json()["id"])
     assert document["task"]["name"] == "renamed"
     assert document["task_original"]["name"] == TASK["name"]
+
+
+def caller_headers(caller: str) -> dict[str, str]:
+    """Get the request headers of a caller of `test_request_plugin_acting_for`.
+
+    Built in the test, not when tests are collected, as the tokens expire.
+
+    Args:
+        caller: `client naming user`, `client naming nobody`, `user`, or
+            `user naming user`.
+
+    Returns:
+        Request headers, with the caller's token and, if it names a user,
+        proTES' header naming `USER`.
+    """
+    headers = make_headers() if caller.startswith("user") else client_headers()
+    if caller.endswith("naming user"):
+        headers[HEADER] = USER
+    return headers
+
+
+@pytest.mark.parametrize(
+    ("caller", "status", "acting_for"),
+    [
+        ("client naming user", 200, subject(USER)),
+        ("client naming nobody", 200, None),
+        ("user", 200, None),
+        ("user naming user", 403, None),
+    ],
+)
+def test_request_plugin_acting_for(
+    with_plugins: PluginClient,
+    backend: type[FakeBackend],
+    mongo_client: MongoClient[dict[str, Any]],
+    calls: list[Any],
+    caller: str,
+    status: int,
+    acting_for: str | None,
+) -> None:
+    """Plugins get the user that a service client names (#600).
+
+    The user named in proTES' header (`on_behalf_of_header`) is the
+    caller's `acting_for`, namespaced as stored with the task; the client
+    stays the caller and the owner of the task. Callers that name nobody,
+    and users, act for nobody; users that name a user are refused before
+    any plugin runs.
+    """
+    client = with_plugins(
+        {"test.recorder": Recorder},
+        pipeline=[step("test.recorder")],
+        config_overlay=on_behalf_overlay(),
+    )
+    response = client.post(
+        f"{BASE_PATH}/tasks", json=TASK, headers=caller_headers(caller)
+    )
+    assert response.status_code == status, response.get_json()
+    if status != 200:
+        assert calls == []
+        return
+    ((_, principal),) = calls
+    assert principal.acting_for == acting_for
+    document = stored(mongo_client, response.get_json()["id"])
+    assert document.get("acting_for") == acting_for
+    if caller.startswith("client"):
+        assert (principal.subject, principal.subject_type) == (CLIENT, "client")
+        assert document["user_id"] == CLIENT_OWNER
+    else:
+        assert (principal.subject, principal.subject_type) == (subject(USER), "user")
 
 
 def test_failed_alternative(

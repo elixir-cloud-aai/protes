@@ -25,7 +25,9 @@ Service clients allowed to act for users (`on_behalf_of` of
 `security.auth.service_clients`) name the user in the header
 `custom.controllers.post_task.on_behalf_of_header` of requests that create
 tasks (cf. :py:func:`get_acting_for`). The user is recorded with the task
-(`acting_for`) and passed on; the client stays the owner of the task.
+(`acting_for`), passed on, and passed to the plugins as the caller's
+`acting_for` (cf. :py:class:`foca.plugins.Principal`); the client stays the
+owner of the task.
 """
 
 from collections.abc import Mapping
