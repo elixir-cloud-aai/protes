@@ -29,7 +29,7 @@ import yaml
 
 from pro_tes.app import init_app
 from pro_tes.config_models import CustomConfig
-from tests.conftest import DB, USER, set_overlays, subject
+from tests.conftest import DB, USER, make_headers, set_overlays, subject
 from tests.ga4gh.tes.conftest import (
     BACKENDS,
     BASE_PATH,
@@ -40,6 +40,8 @@ from tests.ga4gh.tes.conftest import (
     relayed,
     stored,
 )
+from tests.ga4gh.tes.test_identity import HEADER, on_behalf_overlay
+from tests.ga4gh.tes.test_service_clients import CLIENT, CLIENT_OWNER, client_headers
 
 # Public URL of proTES in the tests with `Via` headers
 PUBLIC_URL = "https://protes.example.org"
@@ -210,6 +212,48 @@ def test_request_plugin(
     document = stored(mongo_client, response.get_json()["id"])
     assert document["task"]["name"] == "renamed"
     assert document["task_original"]["name"] == TASK["name"]
+
+
+@pytest.mark.parametrize(
+    ("headers", "subject_type", "acting_for"),
+    [
+        ({**client_headers(), HEADER: USER}, "client", subject(USER)),
+        (client_headers(), "client", None),
+        (make_headers(), "user", None),
+    ],
+    ids=["client naming user", "client naming nobody", "user"],
+)
+def test_request_plugin_acting_for(
+    with_plugins: PluginClient,
+    backend: type[FakeBackend],
+    mongo_client: MongoClient[dict[str, Any]],
+    calls: list[Any],
+    headers: dict[str, str],
+    subject_type: str,
+    acting_for: str | None,
+) -> None:
+    """Plugins get the user that a service client names (#600).
+
+    The user named in proTES' header (`on_behalf_of_header`) is the
+    caller's `acting_for`, namespaced as stored with the task; the client
+    stays the caller and the owner of the task. Callers that name nobody,
+    and users, act for nobody.
+    """
+    client = with_plugins(
+        {"test.recorder": Recorder},
+        pipeline=[step("test.recorder")],
+        config_overlay=on_behalf_overlay(),
+    )
+    response = client.post(f"{BASE_PATH}/tasks", json=TASK, headers=headers)
+    assert response.status_code == 200, response.get_json()
+    ((_, principal),) = calls
+    assert principal.subject_type == subject_type
+    assert principal.acting_for == acting_for
+    document = stored(mongo_client, response.get_json()["id"])
+    assert document.get("acting_for") == acting_for
+    if subject_type == "client":
+        assert principal.subject == CLIENT
+        assert document["user_id"] == CLIENT_OWNER
 
 
 def test_failed_alternative(

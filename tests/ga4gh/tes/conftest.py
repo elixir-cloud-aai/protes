@@ -280,14 +280,17 @@ def with_plugins(
     Returns:
         Function that takes the plugin classes by identifier, the pipeline
         (`plugins.pipeline`; FOCA's default if not given) and other settings
-        of `plugins` (and `server` settings as `server`), creates the app,
-        and returns a client of it that sends the access token of `USER`.
+        of `plugins` (and `server` settings as `server`, and a config
+        overlay applied before these settings as `config_overlay`), creates
+        the app, and returns a client of it that sends the access token of
+        `USER`.
     """
 
     def create(
         plugins: dict[str, type[Plugin[Any, Any]]],
         pipeline: list[dict[str, Any]] | None = None,
         server: dict[str, Any] | None = None,
+        config_overlay: dict[str, Any] | None = None,
         **settings: Any,
     ) -> FlaskClient:
         """Create the app, and get a client of it."""
@@ -323,9 +326,13 @@ def with_plugins(
             conf["plugins"]["pipeline"] = pipeline
         if server is not None:
             conf["server"] = server
-        overlay = tmp_path / "plugins.yaml"
-        overlay.write_text(yaml.safe_dump(conf))
-        set_overlays(monkeypatch, overlay)
+        overlays = []
+        if config_overlay is not None:
+            overlays.append(tmp_path / "config.yaml")
+            overlays[-1].write_text(yaml.safe_dump(config_overlay))
+        overlays.append(tmp_path / "plugins.yaml")
+        overlays[-1].write_text(yaml.safe_dump(conf))
+        set_overlays(monkeypatch, *overlays)
         reset_gateway()
         app = init_app()
         client = app.app.test_client()
