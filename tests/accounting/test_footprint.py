@@ -199,6 +199,9 @@ def test_estimate() -> None:
     assert result["estimate"] == "allocation-based"
     assert result["method"] == METHOD
     assert "allocation-based" in result["method"]
+    assert "Green Algorithms (doi:10.1002/advs.202100707)" in result["method"]
+    # the only model that it names
+    assert result["method"].count("doi:") == 1
     assert result["parameters"] == parameters.model_dump()
     assert result["energy_kwh"] == pytest.approx(ENERGY_KWH)
     assert result["g_co2e"] == pytest.approx(ENERGY_KWH * 100)

@@ -6,19 +6,18 @@ requested, times its run time. TES instances don't report what tasks
 consumed, so these are **allocation-based estimates**: the requested cores
 count as fully used, and the requested RAM as drawing power all the time.
 
-The method (`CFP = E x PUE x C`):
+The model (`CFP = E x PUE x C`) is that of Green Algorithms
+(https://www.green-algorithms.org/; Lannelongue, Grealey and Inouye 2021,
+https://doi.org/10.1002/advs.202100707), applied to allocations, and each
+estimate is labelled as such (`estimate: allocation-based`):
 
-- **Energy** (kWh), as in Green Algorithms (Lannelongue, Grealey and Inouye
-  2021, https://doi.org/10.1002/advs.202100707): the run time times the
-  power of the cores (`cpu_cores x power_per_core`) and of the memory
+- **Energy** (kWh): the run time times the power of the cores
+  (`cpu_cores x power_per_core`) and of the memory
   (`ram_gb x power_per_gb`), times the power usage effectiveness of the
   data centre (`pue`).
-- **Emissions** (g CO2e), as in Green Algorithms and the carbon footprint
-  model of CSC (Tiainen, Lehtonen, Kylander and Helin, "How to Calculate
-  the Carbon Footprint of a Digital Preservation Service", iPRES 2025,
-  https://doi.org/10.5281/zenodo.19562029): the energy times the carbon
-  intensity of the electricity grid (g CO2e per kWh). Embodied emissions of
-  the hardware are not estimated.
+- **Emissions** (g CO2e): the energy times the carbon intensity of the
+  electricity grid (g CO2e per kWh). Embodied emissions of the hardware are
+  not estimated.
 
 The values of a TES instance are its labels in `custom.tes.backends` (cf.
 :py:data:`LABELS`), the same that the carbon routing plugins of FOCA
@@ -41,8 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 METHOD = (
     "allocation-based estimate: requested CPU cores and RAM times run time,"
     " full use assumed; energy and operational emissions (E x PUE x C) as in"
-    " Green Algorithms (doi:10.1002/advs.202100707) and the carbon footprint"
-    " model of CSC (doi:10.5281/zenodo.19562029); no embodied emissions"
+    " Green Algorithms (doi:10.1002/advs.202100707); no embodied emissions"
 )
 """Description of the method, stored with each estimate."""
 

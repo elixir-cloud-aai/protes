@@ -993,10 +993,12 @@ custom:
         auth: none
 ```
 
-The method (`CFP = E x PUE x C`) is that of Green Algorithms (Lannelongue,
-Grealey and Inouye 2021, [doi:10.1002/advs.202100707](https://doi.org/10.1002/advs.202100707)),
-as in the carbon footprint model of CSC (Tiainen, Lehtonen, Kylander and
-Helin, iPRES 2025, [doi:10.5281/zenodo.19562029](https://doi.org/10.5281/zenodo.19562029)):
+The model (`CFP = E x PUE x C`) is that of [Green
+Algorithms](https://www.green-algorithms.org/) (Lannelongue, Grealey and
+Inouye 2021, [doi:10.1002/advs.202100707](https://doi.org/10.1002/advs.202100707)),
+applied to allocations: the requested CPU cores and RAM count as fully used
+for the whole run time, and each estimate is labelled as such
+(`estimate: allocation-based`):
 
 - energy (kWh) = (CPU cores x power per core + RAM (GB) x power per GB) x
   PUE x run time (h) / 1000;
