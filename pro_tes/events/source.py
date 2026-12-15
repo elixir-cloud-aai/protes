@@ -184,7 +184,10 @@ def notify_finished(
         record, recorded = _record(document, response, backend)
         event = task_finished(document, record, footprint=recorded)
         timeout = get_custom_config(CustomConfig).task_events.timeout
-        deliver(host, event, timeout)
+        delivered = deliver(host, event, timeout)
+        logger.debug(
+            "[%s] %d plugins told that the task finished", worker_id, delivered
+        )
         collection.update_one(
             {"worker_id": worker_id}, {"$set": {NOTIFIED_FIELD: time.time()}}
         )

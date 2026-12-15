@@ -4,6 +4,7 @@ from collections.abc import Iterator, Mapping
 import dataclasses
 from datetime import UTC, datetime
 import logging
+from pathlib import Path
 import threading
 import time
 from typing import Any
@@ -13,7 +14,9 @@ from foca.plugins.config import PluginsConfig
 from foca.plugins.loader import LoadedPlugin
 from pydantic import ValidationError
 import pytest
+import yaml
 
+from pro_tes.config_models import CustomConfig
 from pro_tes.events import (
     HOOK,
     RESOURCE_FIELDS,
@@ -22,7 +25,6 @@ from pro_tes.events import (
     consumers,
     deliver,
 )
-from pro_tes.events.event import freeze
 
 START = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
 END = datetime(2026, 12, 15, 10, 30, tzinfo=UTC)
@@ -196,13 +198,22 @@ def test_event_read_only() -> None:
     assert event.footprint["parameters"]["zones"] == ("SE",)
 
 
-def test_freeze() -> None:
-    """Data is copied: changing the original doesn't change the copy."""
-    data: dict[str, Any] = {"a": [1, {"b": 2}]}
-    frozen = freeze(data)
-    data["a"][1]["b"] = 3
-    assert frozen["a"][1]["b"] == 2
-    assert freeze("text") == "text"
+def test_event_data_copied() -> None:
+    """Data is copied: changing the original doesn't change the event."""
+    footprint: dict[str, Any] = {"a": [1, {"b": 2}], "c": "text"}
+    event = make_event(footprint=footprint)
+    footprint["a"][1]["b"] = 3
+    assert event.footprint is not None
+    assert event.footprint["a"][1]["b"] == 2
+    assert event.footprint["c"] == "text"
+
+
+def test_event_fields_checked() -> None:
+    """Missing or unknown fields are errors."""
+    with pytest.raises(TypeError):
+        make_event(owner="alice")
+    with pytest.raises(TypeError):
+        TaskFinished.create(task_id="TASK01")  # type: ignore[call-arg]
 
 
 def test_consumers() -> None:
@@ -296,6 +307,17 @@ def test_timeout_setting_default() -> None:
     assert TaskEvents().timeout == 5.0
     with pytest.raises(ValidationError):
         TaskEvents.model_validate({"enabled": True})
+
+
+def test_timeout_setting_in_config() -> None:
+    """The setting is read from `custom.task_events`, 5 seconds in the base config."""
+    path = Path(__file__).resolve().parents[2] / "pro_tes" / "config.yaml"
+    base = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert CustomConfig.model_validate(base["custom"]).task_events.timeout == 5
+    custom = CustomConfig.model_validate({"task_events": {"timeout": 2}})
+    assert custom.task_events.timeout == 2
+    with pytest.raises(ValidationError):
+        CustomConfig.model_validate({"task_events": {"timeout": 2, "retries": 1}})
 
 
 def test_hook_name() -> None:

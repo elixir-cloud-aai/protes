@@ -151,8 +151,9 @@ of plugins, gets the plugin's store (as `ctx.store` in the pipeline; see
 bound its store calls too; a call that is abandoned may still run on in
 its thread, as Python can't stop threads. Errors and timeouts are logged
 (without the event) and never keep the task from finishing or other plugins
-from getting the event; return values are ignored. Delivery is at least
-once: a poll that is run again (for example, retried while MongoDB is
+from getting the event; return values are ignored. A call that fails or
+times out is not retried: that plugin misses the event. Delivery is at
+least once otherwise: a poll that is run again (for example, retried while MongoDB is
 unavailable, or delivered again after its worker was lost) may deliver the
 event again, so plugins must be idempotent (for example, by task identifier).
 Plugins that can't be loaded in the worker, or errors reading the task,
@@ -166,7 +167,7 @@ of a pipeline.
 The event and its delivery depend on FOCA only (`pro_tes.events.event` and
 `pro_tes.events.delivery`), so that they can move to FOCA's plugin engine
 and serve other gateways with the same plugins. The events come from the
-task tracking of proTES's Celery worker (`pro_tes.events.source`): a slim
+task tracking of proTES' Celery worker (`pro_tes.events.source`): a slim
 gateway without workers or database would have to get finished tasks
 elsewhere (for example, from the TES instances), and must keep this event
 and its guarantees.

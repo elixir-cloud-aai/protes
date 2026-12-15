@@ -16,7 +16,7 @@ RESOURCE_FIELDS = ("cpu_cores", "ram_gb", "disk_gb", "preemptible")
 """Requested resources that events hold (`TaskFinished.resources`)."""
 
 
-def freeze(value: Any) -> Any:
+def _freeze(value: Any) -> Any:
     """Get a read-only copy of JSON-like data.
 
     Args:
@@ -27,9 +27,9 @@ def freeze(value: Any) -> Any:
         and lists as tuples, at every level.
     """
     if isinstance(value, Mapping):
-        return FrozenMapping({str(key): freeze(item) for key, item in value.items()})
+        return FrozenMapping({str(key): _freeze(item) for key, item in value.items()})
     if isinstance(value, list | tuple):
-        return tuple(freeze(item) for item in value)
+        return tuple(_freeze(item) for item in value)
     return value
 
 
@@ -80,20 +80,34 @@ class TaskFinished:
     def create(
         cls,
         *,
+        task_id: str,
+        user_id: str | None,
+        acting_for: str | None,
+        backend: str,
+        state: str,
+        start_time: datetime | None,
+        end_time: datetime | None,
+        run_seconds: float | None,
         resources: Mapping[str, Any],
         plugins: Iterable[str],
         footprint: Mapping[str, Any] | None,
-        **fields: Any,
     ) -> "TaskFinished":
         """Create an event, with read-only copies of the data.
 
         Args:
+            task_id: Identifier of the task.
+            user_id: Owner of the task, if any.
+            acting_for: User that the owning service client ran it for.
+            backend: URL of the backend.
+            state: Final state at the backend.
+            start_time: Start at the backend, if known.
+            end_time: End at the backend, if known.
+            run_seconds: Run time at the backend, if known.
             resources: Requested resources; keys other than those of
                 `RESOURCE_FIELDS` are left out, missing ones are `None`
                 (`preemptible`: `False`).
             plugins: Identifiers of the plugins that ran.
             footprint: Estimate of energy and emissions, if any.
-            **fields: The other fields.
 
         Returns:
             The event.
@@ -101,8 +115,15 @@ class TaskFinished:
         requested = {name: resources.get(name) for name in RESOURCE_FIELDS}
         requested["preemptible"] = requested["preemptible"] is True
         return cls(
-            resources=freeze(requested),
+            task_id=task_id,
+            user_id=user_id,
+            acting_for=acting_for,
+            backend=backend,
+            state=state,
+            start_time=start_time,
+            end_time=end_time,
+            run_seconds=run_seconds,
+            resources=_freeze(requested),
             plugins=tuple(sorted(set(plugins))),
-            footprint=None if footprint is None else freeze(footprint),
-            **fields,
+            footprint=None if footprint is None else _freeze(footprint),
         )

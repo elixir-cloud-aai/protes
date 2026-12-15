@@ -6,7 +6,7 @@ the Celery worker has stored the final state of a task that finished at its
 TES instance, proTES calls the optional hook `on_task_finished(event,
 store)` of each loaded plugin that defines it, so that plugins can learn
 from finished tasks (e.g., a job cache, right-sizing advice) without
-reading proTES's database:
+reading proTES' database:
 
 - :py:mod:`pro_tes.events.event`: the event (:py:class:`TaskFinished`),
   plain, read-only data with exactly the owner, the user acted for, the task
@@ -16,7 +16,7 @@ reading proTES's database:
 - :py:mod:`pro_tes.events.delivery`: calls of the hooks, each in FOCA's
   bounded thread pool with the plugin's store and a timeout
   (`custom.task_events.timeout`); errors and timeouts are logged only;
-- :py:mod:`pro_tes.events.source`: proTES's source of the events, its task
+- :py:mod:`pro_tes.events.source`: proTES' source of the events, its task
   tracking; delivery is at least once.
 
 The event and its delivery depend on FOCA only, so that they can move to
