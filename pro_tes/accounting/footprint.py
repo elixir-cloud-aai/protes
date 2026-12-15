@@ -40,8 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 METHOD = (
     "allocation-based estimate: requested CPU cores and RAM times run time,"
     " full use assumed; energy and operational emissions (E x PUE x C) as in"
-    " Green Algorithms (doi:10.1002/advs.202100707) and the carbon footprint"
-    " model of CSC (doi:10.5281/zenodo.19562029); no embodied emissions"
+    " Green Algorithms (doi:10.1002/advs.202100707); no embodied emissions"
 )
 """Description of the method, stored with each estimate."""
 
