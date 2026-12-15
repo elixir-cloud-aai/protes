@@ -287,9 +287,11 @@ def test_no_consumers(
     """Without plugins with the hook, nothing is built, called or marked."""
     plugin_host = make_host({"none": WithoutHook})
     use_host(monkeypatch, plugin_host)
-    monkeypatch.setattr(source, "task_finished", None)
+    build = Mock()
+    monkeypatch.setattr(source, "task_finished", build)
     run()
     plugin_host.close()
+    build.assert_not_called()
     document = tasks.find_one({"worker_id": ARGS["worker_id"]})
     assert document is not None
     assert document["task"]["state"] == "COMPLETE"
@@ -375,47 +377,94 @@ def test_no_plugins_loaded_without_hook_classes(
 
     E.g., a plugin whose files (a GeoIP database) only the app has.
     """
-
-    def fail() -> None:
-        """Fail, as loading the plugins would."""
-        raise AssertionError("plugins loaded")
-
-    monkeypatch.setattr(source, "get_host", fail)
+    load = Mock()
+    monkeypatch.setattr(source, "get_host", load)
     run()
+    load.assert_not_called()
     document = tasks.find_one({"worker_id": ARGS["worker_id"]})
     assert document is not None
     assert document["task"]["state"] == "COMPLETE"
-    assert "finished_notifying" not in document["tracking"]
+    assert "finished_attempts" not in document["tracking"]
 
 
-def test_not_again_after_worker_lost_in_hooks(
+def lose_worker_in_hooks(*args: Any, **kwargs: Any) -> None:
+    """Lose the worker while the hooks are called."""
+    raise SystemExit("worker lost")
+
+
+def test_again_after_worker_lost_in_hooks(
     tasks: Collection[dict[str, Any]],
     client_class: type[FakeClient],
     host: PluginHost,
     got: list[tuple[str, TaskFinished, Store]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A poll delivered again after its worker was lost while calling the hooks.
+    """A poll delivered again after its worker was lost calls the plugins again.
 
-    The plugins are not called again, as a hook may have cost the worker
-    (e.g., out of memory).
+    Also if it was lost once the attempt was counted, before any hook ran.
+    """
+    with monkeypatch.context() as patch:
+        patch.setattr(source, "deliver", lose_worker_in_hooks)
+        with pytest.raises(SystemExit):
+            run()
+    assert not got
+    lost_mid_run(tasks)
+    redeliver()
+    assert len(events(got)) == 1
+    redeliver()
+    assert len(events(got)) == 1
+
+
+def test_attempts_limited(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    host: PluginHost,
+    got: list[tuple[str, TaskFinished, Store]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A hook that costs each worker (e.g., out of memory) isn't called forever."""
+    with monkeypatch.context() as patch:
+        patch.setattr(source, "deliver", lose_worker_in_hooks)
+        with pytest.raises(SystemExit):
+            run()
+        for _ in range(source.MAX_ATTEMPTS - 1):
+            lost_mid_run(tasks)
+            with pytest.raises(SystemExit):
+                redeliver()
+    document = tasks.find_one({"worker_id": ARGS["worker_id"]})
+    assert document is not None
+    assert document["tracking"]["finished_attempts"] == source.MAX_ATTEMPTS
+    assert "finished_notified" not in document["tracking"]
+    lost_mid_run(tasks)
+    redeliver()
+    assert not got
+
+
+def test_stale_poll_not_stored(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    host: PluginHost,
+    got: list[tuple[str, TaskFinished, Store]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stale poll that stored no final state tells the plugins nothing.
+
+    The poll that took over the tracking does, once it stored the state.
     """
 
-    def lost(*args: Any, **kwargs: Any) -> None:
-        """Lose the worker while the hooks are called."""
-        raise SystemExit("worker lost")
+    def taken_over(**kwargs: Any) -> None:
+        """Fail to store the task, while another poll takes over."""
+        tasks.update_one(
+            {"worker_id": ARGS["worker_id"]}, {"$set": {"tracking.claim": "other"}}
+        )
+        raise ValueError("not stored")
 
-    monkeypatch.setattr(source, "deliver", lost)
-    with pytest.raises(SystemExit):
+    monkeypatch.setattr("pro_tes.tasks.track_task_progress._store_final", taken_over)
+    with pytest.raises(ValueError, match="not stored"):
         run()
     document = tasks.find_one({"worker_id": ARGS["worker_id"]})
     assert document is not None
-    assert "finished_notifying" in document["tracking"]
-    assert "finished_notified" not in document["tracking"]
-    monkeypatch.undo()
-    use_host(monkeypatch, host)
-    lost_mid_run(tasks)
-    redeliver()
+    assert document["task"]["state"] != "COMPLETE"
     assert not got
 
 

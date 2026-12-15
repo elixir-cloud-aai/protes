@@ -156,8 +156,8 @@ def deliver(host: PluginHost, event: TaskFinished, timeout: float) -> int:
     delivered = 0
     for plugin_id in consumers(host):
         hook = getattr(host.plugins[plugin_id].instance, HOOK)
-        store = host.store(plugin_id, deadline=time.monotonic() + timeout)
         try:
+            store = host.store(plugin_id, deadline=time.monotonic() + timeout)
             _call(plugin_id, partial(hook, event, store), timeout)
         except Exception as exc:
             logger.warning(

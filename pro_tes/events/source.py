@@ -9,13 +9,13 @@ the plugins of its provenance) and its usage record (cf.
 event has the recorded estimate of energy and emissions, else one computed
 from the task logs of the TES instance, without estimate.
 
-Delivery is at least once: the stored task is marked before the plugins
-are called (`NOTIFYING_FIELD`) and once all were called (`NOTIFIED_FIELD`),
-so that a poll delivered again after its worker was lost between storing
-the final state and calling the plugins calls them (cf. :py:func:`pending`);
-retried polls call them again too. Not if the worker was lost while it
-called them (e.g., a hook ran out of memory): calling them again could cost
-the next worker too.
+Delivery is at least once: the stored task is marked once all plugins were
+called (`NOTIFIED_FIELD`), so that a poll delivered again after its worker
+was lost before that calls them again (cf. :py:func:`pending`); retried
+polls call them again too. Attempts are counted before the plugins are
+called (`ATTEMPTS_FIELD`): after `MAX_ATTEMPTS` of them, a poll delivered
+again doesn't call them anymore, as a hook may have cost each worker (e.g.,
+ran out of memory).
 
 The worker builds its plugin host (loading the plugins) only if a plugin
 class of the configuration defines the hook, so that workers of
@@ -41,9 +41,12 @@ from pro_tes.utils.db import TASK_DB, USAGE_COLLECTION
 
 logger = logging.getLogger(__name__)
 
-NOTIFYING_FIELD = "tracking.finished_notifying"
-"""Field of stored tasks with the time (seconds since the epoch) at which
-the worker started to tell the plugins that the task finished."""
+ATTEMPTS_FIELD = "tracking.finished_attempts"
+"""Field of stored tasks with how often a worker started to tell the plugins
+that the task finished."""
+
+MAX_ATTEMPTS = 3
+"""Attempts to tell the plugins after which a poll delivered again gives up."""
 
 NOTIFIED_FIELD = "tracking.finished_notified"
 """Field of stored tasks with the time (seconds since the epoch) at which
@@ -149,15 +152,15 @@ def pending(collection: Collection[dict[str, Any]], worker_id: str) -> bool:
         worker_id: Worker identifier of the task.
 
     Returns:
-        Whether the task is neither marked as notified (`NOTIFIED_FIELD`)
-        nor as being notified (`NOTIFYING_FIELD`).
+        Whether the task isn't marked as notified (`NOTIFIED_FIELD`), after
+        fewer than `MAX_ATTEMPTS` attempts (`ATTEMPTS_FIELD`).
     """
     return (
         collection.find_one(
             {
                 "worker_id": worker_id,
                 NOTIFIED_FIELD: {"$exists": False},
-                NOTIFYING_FIELD: {"$exists": False},
+                ATTEMPTS_FIELD: {"$not": {"$gte": MAX_ATTEMPTS}},
             },
             projection={"_id": True},
         )
@@ -204,9 +207,7 @@ def notify_finished(
         record, recorded = _record(document, response, backend)
         event = task_finished(document, record, footprint=recorded)
         timeout = get_custom_config(CustomConfig).task_events.timeout
-        collection.update_one(
-            {"worker_id": worker_id}, {"$set": {NOTIFYING_FIELD: time.time()}}
-        )
+        collection.update_one({"worker_id": worker_id}, {"$inc": {ATTEMPTS_FIELD: 1}})
         delivered = deliver(host, event, timeout)
         logger.debug(
             "[%s] %d plugins told that the task finished", worker_id, delivered

@@ -201,6 +201,26 @@ def test_event_read_only() -> None:
     assert event.footprint["parameters"]["zones"] == ("SE",)
 
 
+def test_direct_event_read_only() -> None:
+    """Events created without `create` are read-only copies too."""
+    resources = {"cpu_cores": 2, "zones": ["eu"]}
+    footprint = {"inputs": {"pue": 1.2}}
+    created = make_event()
+    event = dataclasses.replace(created, resources=resources, footprint=footprint)
+    resources["cpu_cores"] = 8
+    footprint["inputs"]["pue"] = 2
+    assert dict(event.resources) == {
+        "cpu_cores": 2,
+        "ram_gb": None,
+        "disk_gb": None,
+        "preemptible": False,
+    }
+    assert event.footprint is not None
+    assert event.footprint["inputs"]["pue"] == 1.2
+    with pytest.raises(TypeError):
+        event.resources["cpu_cores"] = 8  # type: ignore[index]
+
+
 def test_event_data_copied() -> None:
     """Data is copied: changing the original doesn't change the event."""
     footprint: dict[str, Any] = {"a": [1, {"b": 2}], "c": "text"}
@@ -259,6 +279,28 @@ def test_errors_isolated(
     assert "'bad'" in message and "RuntimeError: plugin bug" in message
     assert "alice" not in message
     host.close()
+
+
+def test_store_errors_isolated(
+    got: list[tuple[str, TaskFinished, Store]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A store that can't be created is logged; other plugins get the event."""
+    host = make_host({"bad": Recorder, "rec": Recorder})
+    create = host.store
+
+    def store(plugin_id: str, **kwargs: Any) -> Store:
+        """Create the store of a plugin, but not that of `bad`."""
+        if plugin_id == "bad":
+            raise StoreError("no store")
+        return create(plugin_id, **kwargs)
+
+    monkeypatch.setattr(host, "store", store)
+    assert deliver(host, make_event(), 5) == 1
+    host.close()
+    assert [plugin_id for plugin_id, _, _ in got] == ["rec"]
+    assert "'bad' failed" in caplog.text
 
 
 def test_read_only_event_isolated(got: list[tuple[str, TaskFinished, Store]]) -> None:

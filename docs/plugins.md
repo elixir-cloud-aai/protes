@@ -134,7 +134,7 @@ logs or tags):
 | `acting_for` | User that the service client owning the task ran it for (see [Acting for users](access-control.md#acting-for-users)), if any; not an owner. |
 | `backend` | URL of the TES instance that ran the task. |
 | `state` | Final state at the TES instance. |
-| `start_time`, `end_time` | Start and end at the TES instance (UTC), each `None` if unknown. |
+| `start_time`, `end_time` | Start of the first and end of the last attempt at the TES instance whose start and end are both known (UTC), as in the usage record; `None` if there is none. |
 | `run_seconds` | Run time: the sum of the times of the attempts whose start and end are known; `None` if none is. |
 | `resources` | Requested resources: `cpu_cores`, `ram_gb`, `disk_gb` (each `None` if not requested or invalid) and `preemptible`. |
 | `plugins` | Identifiers of the plugins that ran when the task was created, from its provenance (sorted; empty if unknown). |
@@ -159,11 +159,11 @@ in UTC, with time zone.
 
 Delivery is at least once otherwise: a poll that is run again (for example,
 retried while MongoDB is unavailable, or delivered again after its worker
-was lost before calling the plugins) may deliver the event again, so
-plugins must be idempotent (for example, by task identifier). If the worker
-was lost while it called the plugins (for example, a hook ran out of
-memory), they are not called again for that task, so that a hook can't take
-down worker after worker. Plugins that can't be loaded in the worker, or
+was lost before all plugins were called) may deliver the event again, so
+plugins must be idempotent (for example, by task identifier). If workers
+are lost while they call the plugins (for example, a hook runs out of
+memory), proTES gives up on that task after three attempts, so that a hook
+can't take down worker after worker. Plugins that can't be loaded in the worker, or
 errors reading the task, are logged, and that task's event is not
 delivered.
 

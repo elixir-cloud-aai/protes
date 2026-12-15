@@ -364,7 +364,7 @@ def _store_state(
     state: str,
     claim: str,
     keep_canceled: bool = True,
-) -> None:
+) -> bool:
     """Store the state of a task.
 
     Only while the run of the poll holds the tracking (cf. :py:func:`_claim`),
@@ -384,6 +384,9 @@ def _store_state(
             it is polled. Neither is a task whose tracking ended meanwhile
             (cf. :py:func:`_cancel_timed_out`), e.g., by another delivery of
             the poll.
+
+    Returns:
+        Whether the task has the state now; `False` if it was kept as it was.
     """
     query: dict[str, Any] = {"worker_id": worker_id, CLAIM_FIELD: claim}
     if keep_canceled:
@@ -401,6 +404,7 @@ def _store_state(
     )
     if result.modified_count:
         logger.info("[%s] %s", worker_id, state)
+    return bool(result.matched_count)
 
 
 def _full_task(cli: Any, worker_id: str, remote_task_id: str, basic: Any) -> Any:
@@ -1672,15 +1676,16 @@ def _finish(
         # (another delivery of the poll skips the view `FULL`)
         _store_final(db_client=db_client, worker_id=worker_id, response=response)
     except Exception as exc:
-        _store_state(
+        stored = _store_state(
             collection=collection,
             worker_id=worker_id,
             state=str(response.state),
             claim=claim,
             keep_canceled=False,
         )
-        # e.g., a task without logs; a retried poll tells the plugins itself
-        if not isinstance(exc, INFRASTRUCTURE_ERRORS):
+        # e.g., a task without logs; a retried poll tells the plugins itself,
+        # and so does the poll that took over from a stale one
+        if stored and not isinstance(exc, INFRASTRUCTURE_ERRORS):
             notify_finished(
                 collection=collection,
                 worker_id=worker_id,

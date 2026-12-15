@@ -55,7 +55,7 @@ class TaskFinished:
     Holds what plugins need to learn from finished tasks (e.g., a job cache,
     right-sizing advice), and nothing else of the task: no inputs, outputs,
     commands, logs or tags. Fields can't be set, and mappings and sequences
-    can't be changed.
+    are read-only copies, however the event is created.
 
     Attributes:
         task_id: Identifier of the task, as its owner knows it.
@@ -66,8 +66,9 @@ class TaskFinished:
             if any; not an owner.
         backend: URL of the backend (e.g., TES instance) that ran the task.
         state: Final state at the backend (e.g., `COMPLETE`).
-        start_time: Start of the task at the backend (UTC), if known.
-        end_time: End of the task at the backend (UTC), if known.
+        start_time: Start of the first attempt at the backend whose start
+            and end are known (UTC); `None` if there is none.
+        end_time: End of the last such attempt (UTC); likewise.
         run_seconds: Run time at the backend: the sum of the times of its
             attempts whose start and end are known; `None` if none is.
         resources: Requested resources (keys of `RESOURCE_FIELDS`): CPU
@@ -90,6 +91,21 @@ class TaskFinished:
     resources: Mapping[str, Any]
     plugins: tuple[str, ...]
     footprint: Mapping[str, Any] | None
+
+    def __post_init__(self) -> None:
+        """Replace the data by normalized, read-only copies."""
+        requested = {name: self.resources.get(name) for name in RESOURCE_FIELDS}
+        requested["preemptible"] = requested["preemptible"] is True
+        values = {
+            "start_time": _utc(self.start_time),
+            "end_time": _utc(self.end_time),
+            "resources": _freeze(requested),
+            "plugins": tuple(sorted(set(self.plugins))),
+            "footprint": None if self.footprint is None else _freeze(self.footprint),
+        }
+        for name, value in values.items():
+            # as the class is frozen
+            object.__setattr__(self, name, value)
 
     @classmethod
     def create(
@@ -128,18 +144,16 @@ class TaskFinished:
         Returns:
             The event.
         """
-        requested = {name: resources.get(name) for name in RESOURCE_FIELDS}
-        requested["preemptible"] = requested["preemptible"] is True
         return cls(
             task_id=task_id,
             user_id=user_id,
             acting_for=acting_for,
             backend=backend,
             state=state,
-            start_time=_utc(start_time),
-            end_time=_utc(end_time),
+            start_time=start_time,
+            end_time=end_time,
             run_seconds=run_seconds,
-            resources=_freeze(requested),
-            plugins=tuple(sorted(set(plugins))),
-            footprint=None if footprint is None else _freeze(footprint),
+            resources=resources,
+            plugins=tuple(plugins),
+            footprint=footprint,
         )
