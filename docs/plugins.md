@@ -150,7 +150,7 @@ gets the plugin's store (as `ctx.store` in the pipeline; see
 [Plugins](configuration.md#plugins)), and is abandoned after
 `custom.task_events.timeout` seconds (5 by default, at most 60), which
 bound its store calls too. A call that is abandoned may still run on in its
-thread, as Python can't stop threads: until it ends, that plugin is skipped
+thread, as Python can't stop threads: while it runs, that plugin is skipped
 for further events. Errors, timeouts and skips are logged (without the
 event) and never keep the task from finishing or other plugins from getting
 the event; return values are ignored. A call that fails, times out or is
@@ -170,21 +170,21 @@ delivered.
 The worker loads the plugins only if a plugin of `plugins.available`
 defines the hook. Then it loads all of them, with their admin settings, so
 it needs the files that they check (for example, the GeoIP database of
-routing by distance, see [Helm chart and Docker
-Compose](#helm-chart-and-docker-compose)).
+routing by distance, see [Volumes of your
+own](deployment.md#volumes-of-your-own)).
 
-FOCA requires every plugin to define at least one hook of the pipeline:
-until the hook moves to FOCA, a plugin that only observes finished tasks
-defines an `on_request` that does nothing (as above); it needn't be part
-of a pipeline.
+FOCA requires every plugin to define at least one hook of the pipeline. As
+long as `on_task_finished` isn't part of FOCA's plugin engine, a plugin that
+only observes finished tasks defines an `on_request` that does nothing (as
+above); it needn't be part of a pipeline.
 
 The event and its delivery depend on FOCA only (`pro_tes.events.event` and
 `pro_tes.events.delivery`), so that they can move to FOCA's plugin engine
 and serve other gateways with the same plugins. The events come from the
 task tracking of proTES' Celery worker (`pro_tes.events.source`): a slim
 gateway without workers or database would have to get finished tasks
-elsewhere (for example, from the TES instances), and must keep this event
-and its guarantees.
+elsewhere (for example, from the TES instances), so that plugins keep
+getting the same event with the same guarantees.
 
 ## Pipelines
 
@@ -272,9 +272,10 @@ which the image doesn't contain: add it in an image derived from that of
 proTES (see [Plugin images](plugin-images.md)), or, with the Helm chart,
 mount it read-only from a volume of your own into the app (see [Volumes of
 your own](deployment.md#volumes-of-your-own); the Celery worker runs no
-plugins and needs no copy), and set it in the overlay (`offline` is the
-default provider of the plugin; it needs the database, and the app doesn't
-start without the file):
+plugins and needs no copy, unless a plugin defines `on_task_finished`, see
+[Finished tasks](#finished-tasks)), and set it in the overlay (`offline` is
+the default provider of the plugin; it needs the database, and the app
+doesn't start without the file):
 
 ```yaml
 plugins:

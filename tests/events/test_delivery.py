@@ -8,6 +8,7 @@ from pathlib import Path
 import threading
 import time
 from typing import Any
+from unittest.mock import Mock
 
 from foca.plugins import Plugin, PluginHost, Store, StoreError
 from foca.plugins.config import PluginsConfig
@@ -116,6 +117,7 @@ def got() -> Iterator[list[tuple[str, TaskFinished, Store]]]:
     GOT.clear()
     Slow.release.set()
     Slow.release = threading.Event()
+    delivery._calls.forget()
 
 
 def make_host(plugins: Mapping[str, type[Plugin[Any, Any]]]) -> PluginHost:
@@ -276,7 +278,7 @@ def test_timeout(
     """Calls are abandoned after the timeout, logged; the next plugin gets it."""
     host = make_host({"slow": Slow, "rec": Recorder})
     with caplog.at_level(logging.WARNING, logger="pro_tes.events.delivery"):
-        assert deliver(host, make_event(), timeout=0.05) == 1
+        assert deliver(host, make_event(), timeout=0.5) == 1
     assert [plugin_id for plugin_id, _, _ in got] == ["rec"]
     assert "'slow'" in caplog.text
     Slow.release.set()
@@ -288,9 +290,9 @@ def test_store_bounded_by_deadline(
 ) -> None:
     """The store of a plugin is bounded by the deadline of its call."""
     host = make_host({"rec": Recorder})
-    deliver(host, make_event(), timeout=0.05)
+    deliver(host, make_event(), timeout=0.5)
     ((_, _, store),) = got
-    time.sleep(0.1)
+    time.sleep(0.6)
     with pytest.raises(StoreError, match="deadline"):
         store.get("seen:TASK01")
     host.close()
@@ -337,15 +339,15 @@ def test_hanging_plugin_skipped(
     """
     host = make_host({"slow": Slow, "rec": Recorder})
     for number in range(20):
-        assert deliver(host, make_event(task_id=f"T{number}"), timeout=0.01) == 1
+        assert deliver(host, make_event(task_id=f"T{number}"), timeout=0.5) == 1
     assert len(got) == 20
     assert caplog.text.count("StillRunning") == 19
     Slow.release.set()
     for _ in range(100):
-        if "slow" not in delivery._calls.running:
+        if not delivery._calls.abandoned:
             break
         time.sleep(0.01)
-    assert "slow" not in delivery._calls.running
+    assert not delivery._calls.abandoned
     assert deliver(host, make_event(), timeout=5) == 2
     host.close()
 
@@ -369,9 +371,9 @@ def test_base_exceptions_isolated(caplog: pytest.LogCaptureFixture) -> None:
 def test_calls_forgotten_after_fork() -> None:
     """A forked process forgets the calls of its parent, whose threads it lacks."""
     calls = delivery._Calls()
-    calls.running.add("slow")
+    calls.abandoned[threading.Event()] = "slow"
     calls.forget()
-    assert not calls.running
+    assert not calls.abandoned
 
 
 def test_event_times_in_utc() -> None:
@@ -386,3 +388,57 @@ def test_event_times_in_utc() -> None:
     other = make_event(start_time=START.astimezone(timezone(timedelta(hours=2))))
     assert other.start_time == START
     assert other.start_time is not None and other.start_time.tzinfo is UTC
+
+
+def test_concurrent_calls() -> None:
+    """Concurrent calls of a plugin (e.g., of threaded workers) aren't skipped."""
+    barrier = threading.Barrier(3, timeout=5)
+    returned: list[bool] = []
+
+    def call() -> None:
+        """Call a hook that returns once all three calls run."""
+        delivery._call("rec", barrier.wait, timeout=5)
+        returned.append(True)
+
+    threads = [threading.Thread(target=call) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len(returned) == 3
+
+
+def test_call_ended_at_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A call that ends right when it times out doesn't count as abandoned."""
+    wait = threading.Event.wait
+
+    def late(event: threading.Event, timeout: float | None = None) -> bool:
+        """Wait for the event, but report that it timed out."""
+        wait(event, 5)
+        return False
+
+    function = Mock()
+    with monkeypatch.context() as patch:
+        patch.setattr(delivery.threading.Event, "wait", late)
+        # `Thread.start` waits for an event too, and ignores the result
+        with pytest.raises(TimeoutError):
+            delivery._call("rec", function, timeout=5)
+    function.assert_called_once()
+    assert not delivery._calls.abandoned
+
+
+def test_thread_not_started(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """If no thread can be started, only that event is missed."""
+    host = make_host({"rec": Recorder})
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            delivery.threading.Thread,
+            "start",
+            Mock(side_effect=RuntimeError("can't start new thread")),
+        )
+        assert deliver(host, make_event(), timeout=5) == 0
+    assert "can't start new thread" in caplog.text
+    assert deliver(host, make_event(), timeout=5) == 1
+    host.close()

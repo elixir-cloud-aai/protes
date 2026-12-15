@@ -91,7 +91,8 @@ New values (see the [chart's README](deployment.md#volumes-of-your-own)):
 `protes.extraVolumes` and `protes.extraVolumeMounts` mount volumes of your
 own into the app and, unless `worker.extraVolumes` or
 `worker.extraVolumeMounts` is set, the worker (e.g., a GeoIP database for
-routing by distance, which the worker doesn't need); `protes.extraEnvFrom`,
+routing by distance, which the worker needs only if a plugin defines
+`on_task_finished`); `protes.extraEnvFrom`,
 `protes.rolloutOnSecrets`, `protes.autoscaling`,
 `protes.topologySpreadConstraints`, `protes.ingress.https.issuerKind` and
 `worker.startupProbe`.

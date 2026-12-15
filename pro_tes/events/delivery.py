@@ -6,7 +6,7 @@ move to FOCA with the event (cf. :py:mod:`pro_tes.events.event`).
 Each call runs in a thread of its own, not in the host's bounded pool of
 the pipeline: a hook that hangs keeps its thread (Python can't stop
 threads), and would otherwise use up the pool for all plugins. Instead, a
-plugin whose earlier call still runs is skipped until that call ends.
+plugin whose call timed out is skipped while that call still runs.
 """
 
 from collections.abc import Callable, Mapping
@@ -28,21 +28,21 @@ HOOK = "on_task_finished"
 
 
 class StillRunning(RuntimeError):
-    """An earlier call of the plugin's hook still runs."""
+    """An abandoned call of the plugin's hook still runs."""
 
 
 class _Calls:
-    """Plugins whose hook is being called in this process."""
+    """Abandoned calls of hooks in this process that still run."""
 
     def __init__(self) -> None:
         """Start without calls."""
-        self.lock = threading.Lock()
-        self.running: set[str] = set()
+        self.forget()
 
     def forget(self) -> None:
         """Forget the calls, e.g., in a forked process (without their threads)."""
         self.lock = threading.Lock()
-        self.running = set()
+        # identifier of the plugin, by the event that marks the end of the call
+        self.abandoned: dict[threading.Event, str] = {}
 
 
 _calls = _Calls()
@@ -99,15 +99,13 @@ def _call(plugin_id: str, function: Callable[[], Any], timeout: float) -> None:
         timeout: Seconds to wait.
 
     Raises:
-        StillRunning: An earlier call of the plugin's hook still runs.
+        StillRunning: An earlier, abandoned call of the plugin's hook still runs.
         TimeoutError: The call didn't return in time; it is abandoned.
         Exception: The error of the hook.
     """
-    calls = _calls
-    with calls.lock:
-        if plugin_id in calls.running:
-            raise StillRunning("an earlier call still runs")
-        calls.running.add(plugin_id)
+    with _calls.lock:
+        if plugin_id in _calls.abandoned.values():
+            raise StillRunning("an earlier call that timed out still runs")
     done = threading.Event()
     errors: list[BaseException] = []
 
@@ -118,12 +116,16 @@ def _call(plugin_id: str, function: Callable[[], Any], timeout: float) -> None:
         except BaseException as exc:
             errors.append(exc)
         finally:
-            with calls.lock:
-                calls.running.discard(plugin_id)
-            done.set()
+            with _calls.lock:
+                _calls.abandoned.pop(done, None)
+                done.set()
 
     threading.Thread(target=run, name=f"task-events-{plugin_id}", daemon=True).start()
     if not done.wait(timeout):
+        with _calls.lock:
+            # unless it ended just now
+            if not done.is_set():
+                _calls.abandoned[done] = plugin_id
         raise TimeoutError(f"no result after {timeout:.3f} s")
     if errors:
         error = errors[0]
@@ -138,7 +140,7 @@ def deliver(host: PluginHost, event: TaskFinished, timeout: float) -> int:
 
     The plugins are called in turn, each in a thread of its own, with its own
     store (bounded by the same deadline), and abandoned after `timeout`
-    seconds; a plugin whose earlier call still runs is skipped. Errors,
+    seconds; a plugin is skipped while an abandoned call of it runs. Errors,
     timeouts and skips are logged, without the event, and never raised:
     they don't keep the other plugins from getting the event, and the
     event isn't passed to that plugin again. Return values are ignored.

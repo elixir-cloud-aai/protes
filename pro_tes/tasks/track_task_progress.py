@@ -1671,7 +1671,7 @@ def _finish(
         # states don't change at the backend, and its logs may be fuller
         # (another delivery of the poll skips the view `FULL`)
         _store_final(db_client=db_client, worker_id=worker_id, response=response)
-    except Exception:
+    except Exception as exc:
         _store_state(
             collection=collection,
             worker_id=worker_id,
@@ -1679,6 +1679,14 @@ def _finish(
             claim=claim,
             keep_canceled=False,
         )
+        # e.g., a task without logs; a retried poll tells the plugins itself
+        if not isinstance(exc, INFRASTRUCTURE_ERRORS):
+            notify_finished(
+                collection=collection,
+                worker_id=worker_id,
+                response=response,
+                backend=kwargs["remote_host"],
+            )
         raise
     logger.info("[%s] %s", worker_id, response.state)
     # once the final state is stored (cf. :py:mod:`pro_tes.events`)

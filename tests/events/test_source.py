@@ -4,15 +4,19 @@ from collections.abc import Iterator
 from datetime import timedelta
 import logging
 from typing import Any
+from unittest.mock import Mock
 
-from foca import get_collection
+from foca import get_collection, get_custom_config
 from foca.plugins import PluginHost, Store
 from pymongo.collection import Collection
-from pymongo.errors import ServerSelectionTimeoutError
+from pymongo.errors import OperationFailure, ServerSelectionTimeoutError
 import pytest
+import tes
 
 from pro_tes.accounting import Accounting, Footprint
+from pro_tes.config_models import CustomConfig
 from pro_tes.events import TaskFinished, source
+from pro_tes.tasks import track_task_progress
 from tests.conftest import DB
 from tests.events.test_delivery import Failing, Recorder, WithoutHook, make_host
 from tests.tasks.test_track_task_progress import (
@@ -413,3 +417,61 @@ def test_not_again_after_worker_lost_in_hooks(
     lost_mid_run(tasks)
     redeliver()
     assert not got
+
+
+def test_task_without_logs(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    host: PluginHost,
+    got: list[tuple[str, TaskFinished, Store]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Plugins are told of tasks without logs too (e.g., canceled before they ran).
+
+    Their state is stored, though the poll fails, and isn't retried.
+    """
+
+    def get_task(self: FakeClient, task_id: str, view: str = "BASIC") -> tes.Task:
+        """Get a canceled task without logs."""
+        return tes.Task(id=task_id, state="CANCELED", logs=None)
+
+    monkeypatch.setattr(client_class, "get_task", get_task)
+    with pytest.raises(ValueError, match="Task has no logs"):
+        run()
+    (event,) = events(got)
+    assert event.state == "CANCELED"
+    assert event.run_seconds is None
+
+
+def test_not_told_before_retry(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    host: PluginHost,
+    got: list[tuple[str, TaskFinished, Store]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If storing the task fails because of MongoDB, the retry tells the plugins."""
+    tracking = "pro_tes.tasks.track_task_progress"
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            f"{tracking}._store_final", Mock(side_effect=OperationFailure("failed"))
+        )
+        with pytest.raises(OperationFailure):
+            track_task_progress._poll({**ARGS, "poll": None, "previous": None})
+    assert not got
+    run()
+    assert len(events(got)) == 1
+
+
+def test_timeout_from_config(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    host: PluginHost,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The calls get the timeout of `custom.task_events`."""
+    monkeypatch.setattr(get_custom_config(CustomConfig).task_events, "timeout", 2.0)
+    deliver = Mock(return_value=1)
+    monkeypatch.setattr(source, "deliver", deliver)
+    run()
+    assert deliver.call_args.args[2] == 2.0

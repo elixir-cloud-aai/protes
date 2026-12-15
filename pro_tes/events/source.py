@@ -175,10 +175,11 @@ def notify_finished(
 
     Only once the final state of the task is stored. Nothing happens (no
     plugin is loaded) if no plugin class of the configuration defines the
-    hook. Errors of plugins, and errors building
-    the event, are logged only, so that they never affect the tracking;
-    if MongoDB can't be reached (`ConnectionFailure`), the error is raised,
-    so that the poll is retried, and calls the plugins again.
+    hook. Errors of plugins, and errors building the event, are logged only,
+    so that they never affect the tracking; the task is marked as notified
+    once all plugins were called, also if calls failed, which aren't
+    retried. If MongoDB can't be reached (`ConnectionFailure`), the error is
+    raised, so that the poll is retried, and calls the plugins again.
 
     Args:
         collection: Database collection of the tasks.
