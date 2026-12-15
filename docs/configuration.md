@@ -609,6 +609,19 @@ plugins:
         enabled: false
 ```
 
+Plugins that define the hook `on_task_finished` are told when tasks finish
+at their TES instances (see [Finished tasks](plugins.md#finished-tasks)).
+The Celery worker calls them in turn, each for at most
+`custom.task_events.timeout` seconds (more than 0, at most 60; 5 by
+default), so a finished task may take this long times the number of such
+plugins before its poll ends; calls that time out or fail are logged:
+
+```yaml
+custom:
+  task_events:
+    timeout: 2
+```
+
 ## Tasks
 
 `custom.controllers` sets how tasks are created and listed:

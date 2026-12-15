@@ -441,7 +441,8 @@ protes:
       mountPath: /data/geoip
       readOnly: true
 worker:
-  # The worker runs no plugins, so it needs no GeoIP database
+  # The worker runs no plugins, so it needs no GeoIP database (unless a
+  # plugin defines the hook `on_task_finished`, see below)
   extraVolumes: []
 plugins:
   available:
@@ -465,7 +466,11 @@ app pod (`protes.replicas: 1`, the default) and `worker.extraVolumes: []`,
 (or `ReadWriteMany`), or `ReadWriteOnce` with all of them on one node.
 Without `worker.extraVolumes: []`, the worker mounts the claim too, so a
 `ReadWriteOnce` claim then needs the app and the worker on one node, which
-the chart doesn't arrange. Don't use `ReadWriteOncePod`: a rolling update
+the chart doesn't arrange. If a plugin of `plugins.available` defines the
+hook `on_task_finished` (see [Finished
+tasks](https://protes.readthedocs.io/en/latest/plugins/#finished-tasks)),
+the worker loads all plugins and needs the claim: leave out
+`worker.extraVolumes`. Don't use `ReadWriteOncePod`: a rolling update
 starts the new app pod while the old one still holds the claim. Fill the
 claim before installing, e.g., with a pod of your own that mounts it
 writable, and restart the app's pods after replacing the file.
