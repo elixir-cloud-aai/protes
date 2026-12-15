@@ -7,13 +7,28 @@ other gateways too (e.g., a WES gateway, whose runs are its tasks).
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from foca.plugins import FrozenMapping
 
 RESOURCE_FIELDS = ("cpu_cores", "ram_gb", "disk_gb", "preemptible")
 """Requested resources that events hold (`TaskFinished.resources`)."""
+
+
+def _utc(value: datetime | None) -> datetime | None:
+    """Get a time in UTC, with time zone.
+
+    Args:
+        value: Time, if any; without time zone, it is taken as UTC (e.g.,
+            as read from MongoDB).
+
+    Returns:
+        The time in UTC, or `None`.
+    """
+    if value is None:
+        return None
+    return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
 
 
 def _freeze(value: Any) -> Any:
@@ -100,8 +115,9 @@ class TaskFinished:
             acting_for: User that the owning service client ran it for.
             backend: URL of the backend.
             state: Final state at the backend.
-            start_time: Start at the backend, if known.
-            end_time: End at the backend, if known.
+            start_time: Start at the backend, if known; without time zone,
+                taken as UTC.
+            end_time: End at the backend, if known; likewise.
             run_seconds: Run time at the backend, if known.
             resources: Requested resources; keys other than those of
                 `RESOURCE_FIELDS` are left out, missing ones are `None`
@@ -120,8 +136,8 @@ class TaskFinished:
             acting_for=acting_for,
             backend=backend,
             state=state,
-            start_time=start_time,
-            end_time=end_time,
+            start_time=_utc(start_time),
+            end_time=_utc(end_time),
             run_seconds=run_seconds,
             resources=_freeze(requested),
             plugins=tuple(sorted(set(plugins))),

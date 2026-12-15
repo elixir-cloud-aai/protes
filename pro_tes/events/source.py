@@ -9,10 +9,18 @@ the plugins of its provenance) and its usage record (cf.
 event has the recorded estimate of energy and emissions, else one computed
 from the task logs of the TES instance, without estimate.
 
-Delivery is at least once: the stored task is marked once all plugins were
-called (`NOTIFIED_FIELD`), so that a poll delivered again after its worker
-was lost between storing the final state and that mark calls them again
-(cf. :py:func:`pending`); retried polls call them again too.
+Delivery is at least once: the stored task is marked before the plugins
+are called (`NOTIFYING_FIELD`) and once all were called (`NOTIFIED_FIELD`),
+so that a poll delivered again after its worker was lost between storing
+the final state and calling the plugins calls them (cf. :py:func:`pending`);
+retried polls call them again too. Not if the worker was lost while it
+called them (e.g., a hook ran out of memory): calling them again could cost
+the next worker too.
+
+The worker builds its plugin host (loading the plugins) only if a plugin
+class of the configuration defines the hook, so that workers of
+deployments without such plugins load no plugins (and need none of their
+files, e.g., a GeoIP database).
 """
 
 from datetime import UTC, datetime
@@ -21,17 +29,21 @@ import time
 from typing import Any
 
 from foca import get_collection, get_custom_config
-from foca.plugins.runtime import get_host
+from foca.plugins.runtime import get_host, plugin_classes
 from pymongo.collection import Collection
 from pymongo.errors import ConnectionFailure
 
 from pro_tes.accounting import usage_record
 from pro_tes.config_models import CustomConfig
-from pro_tes.events.delivery import consumers, deliver
+from pro_tes.events.delivery import any_hook, deliver
 from pro_tes.events.event import TaskFinished
 from pro_tes.utils.db import TASK_DB, USAGE_COLLECTION
 
 logger = logging.getLogger(__name__)
+
+NOTIFYING_FIELD = "tracking.finished_notifying"
+"""Field of stored tasks with the time (seconds since the epoch) at which
+the worker started to tell the plugins that the task finished."""
 
 NOTIFIED_FIELD = "tracking.finished_notified"
 """Field of stored tasks with the time (seconds since the epoch) at which
@@ -137,11 +149,16 @@ def pending(collection: Collection[dict[str, Any]], worker_id: str) -> bool:
         worker_id: Worker identifier of the task.
 
     Returns:
-        Whether the task is not marked as notified (`NOTIFIED_FIELD`).
+        Whether the task is neither marked as notified (`NOTIFIED_FIELD`)
+        nor as being notified (`NOTIFYING_FIELD`).
     """
     return (
         collection.find_one(
-            {"worker_id": worker_id, NOTIFIED_FIELD: {"$exists": False}},
+            {
+                "worker_id": worker_id,
+                NOTIFIED_FIELD: {"$exists": False},
+                NOTIFYING_FIELD: {"$exists": False},
+            },
             projection={"_id": True},
         )
         is not None
@@ -156,8 +173,9 @@ def notify_finished(
 ) -> None:
     """Tell the plugins with the hook `on_task_finished` that a task finished.
 
-    Only once the final state of the task is stored. Nothing happens if no
-    loaded plugin defines the hook. Errors of plugins, and errors building
+    Only once the final state of the task is stored. Nothing happens (no
+    plugin is loaded) if no plugin class of the configuration defines the
+    hook. Errors of plugins, and errors building
     the event, are logged only, so that they never affect the tracking;
     if MongoDB can't be reached (`ConnectionFailure`), the error is raised,
     so that the poll is retried, and calls the plugins again.
@@ -172,9 +190,10 @@ def notify_finished(
         pymongo.errors.ConnectionFailure: MongoDB can't be reached.
     """
     try:
-        host = get_host()
-        if not consumers(host):
+        # without loading the plugins, which a worker might not be set up for
+        if not any_hook(plugin_classes()[1]):
             return
+        host = get_host()
         document = collection.find_one({"worker_id": worker_id}, projection=PROJECTION)
         if document is None or not isinstance(
             (document.get("task") or {}).get("id"), str
@@ -184,6 +203,9 @@ def notify_finished(
         record, recorded = _record(document, response, backend)
         event = task_finished(document, record, footprint=recorded)
         timeout = get_custom_config(CustomConfig).task_events.timeout
+        collection.update_one(
+            {"worker_id": worker_id}, {"$set": {NOTIFYING_FIELD: time.time()}}
+        )
         delivered = deliver(host, event, timeout)
         logger.debug(
             "[%s] %d plugins told that the task finished", worker_id, delivered

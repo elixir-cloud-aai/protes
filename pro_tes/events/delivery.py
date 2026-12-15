@@ -1,15 +1,23 @@
 """Delivery of events to the hooks of loaded plugins.
 
-Uses FOCA's plugin host only (its plugins, their stores and its bounded
-thread pool), so that it can move to FOCA with the event (cf.
-:py:mod:`pro_tes.events.event`).
+Uses FOCA's plugin host only (its plugins and their stores), so that it can
+move to FOCA with the event (cf. :py:mod:`pro_tes.events.event`).
+
+Each call runs in a thread of its own, not in the host's bounded pool of
+the pipeline: a hook that hangs keeps its thread (Python can't stop
+threads), and would otherwise use up the pool for all plugins. Instead, a
+plugin whose earlier call still runs is skipped until that call ends.
 """
 
+from collections.abc import Callable, Mapping
 from functools import partial
 import logging
+import os
+import threading
 import time
+from typing import Any
 
-from foca.plugins import PluginHost
+from foca.plugins import Plugin, PluginHost
 
 from pro_tes.events.event import TaskFinished
 
@@ -17,6 +25,53 @@ logger = logging.getLogger(__name__)
 
 HOOK = "on_task_finished"
 """Name of the optional hook of plugins that get :py:class:`TaskFinished`."""
+
+
+class StillRunning(RuntimeError):
+    """An earlier call of the plugin's hook still runs."""
+
+
+class _Calls:
+    """Plugins whose hook is being called in this process."""
+
+    def __init__(self) -> None:
+        """Start without calls."""
+        self.lock = threading.Lock()
+        self.running: set[str] = set()
+
+    def forget(self) -> None:
+        """Forget the calls, e.g., in a forked process (without their threads)."""
+        self.lock = threading.Lock()
+        self.running = set()
+
+
+_calls = _Calls()
+os.register_at_fork(after_in_child=_calls.forget)
+
+
+def has_hook(cls: type[Plugin[Any, Any]] | Plugin[Any, Any]) -> bool:
+    """Check whether a plugin (class or instance) defines the hook.
+
+    Args:
+        cls: Plugin class or instance.
+
+    Returns:
+        Whether it has a callable `on_task_finished`.
+    """
+    return callable(getattr(cls, HOOK, None))
+
+
+def any_hook(classes: Mapping[str, type[Plugin[Any, Any]]]) -> bool:
+    """Check whether any plugin class defines the hook, without loading plugins.
+
+    Args:
+        classes: Plugin classes, by identifier (e.g., of
+            :py:func:`foca.plugins.runtime.plugin_classes`).
+
+    Returns:
+        Whether one of them has a callable `on_task_finished`.
+    """
+    return any(has_hook(cls) for cls in classes.values())
 
 
 def consumers(host: PluginHost) -> list[str]:
@@ -31,18 +86,62 @@ def consumers(host: PluginHost) -> list[str]:
     return [
         plugin_id
         for plugin_id, loaded in host.plugins.items()
-        if callable(getattr(loaded.instance, HOOK, None))
+        if has_hook(loaded.instance)
     ]
+
+
+def _call(plugin_id: str, function: Callable[[], Any], timeout: float) -> None:
+    """Call a hook in a thread of its own, waiting at most `timeout` seconds.
+
+    Args:
+        plugin_id: Identifier of the plugin.
+        function: Function calling the hook.
+        timeout: Seconds to wait.
+
+    Raises:
+        StillRunning: An earlier call of the plugin's hook still runs.
+        TimeoutError: The call didn't return in time; it is abandoned.
+        Exception: The error of the hook.
+    """
+    calls = _calls
+    with calls.lock:
+        if plugin_id in calls.running:
+            raise StillRunning("an earlier call still runs")
+        calls.running.add(plugin_id)
+    done = threading.Event()
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        """Call the hook, keep its error, and mark the call as ended."""
+        try:
+            function()
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            with calls.lock:
+                calls.running.discard(plugin_id)
+            done.set()
+
+    threading.Thread(target=run, name=f"task-events-{plugin_id}", daemon=True).start()
+    if not done.wait(timeout):
+        raise TimeoutError(f"no result after {timeout:.3f} s")
+    if errors:
+        error = errors[0]
+        if isinstance(error, Exception):
+            raise error
+        # e.g., `SystemExit` of a hook, which must not end the poll
+        raise RuntimeError(f"hook raised {type(error).__name__}") from error
 
 
 def deliver(host: PluginHost, event: TaskFinished, timeout: float) -> int:
     """Pass an event to the hook of each loaded plugin that defines it.
 
-    The plugins are called in turn, each in the host's bounded thread pool,
-    with its own store (bounded by the same deadline), and abandoned after
-    `timeout` seconds. Errors and timeouts are logged, without the event,
-    and never raised: they don't keep the other plugins from getting the
-    event. Return values are ignored.
+    The plugins are called in turn, each in a thread of its own, with its own
+    store (bounded by the same deadline), and abandoned after `timeout`
+    seconds; a plugin whose earlier call still runs is skipped. Errors,
+    timeouts and skips are logged, without the event, and never raised:
+    they don't keep the other plugins from getting the event, and the
+    event isn't passed to that plugin again. Return values are ignored.
 
     Args:
         host: Plugin host of the process.
@@ -57,7 +156,7 @@ def deliver(host: PluginHost, event: TaskFinished, timeout: float) -> int:
         hook = getattr(host.plugins[plugin_id].instance, HOOK)
         store = host.store(plugin_id, deadline=time.monotonic() + timeout)
         try:
-            host.call(partial(hook, event, store), timeout)
+            _call(plugin_id, partial(hook, event, store), timeout)
         except Exception as exc:
             logger.warning(
                 "Plugin %r failed on finished task %r: %s: %s",

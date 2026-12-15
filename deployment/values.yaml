@@ -660,7 +660,9 @@ worker:
   # (`protes.extraVolumes` and `protes.extraVolumeMounts`), which apply if
   # neither is set; `[]` for none. The worker runs no plugins, so it needs no
   # mount of their data (e.g., a GeoIP database), but one of files that it
-  # reads itself (e.g., a CA bundle for TES instances)
+  # reads itself (e.g., a CA bundle for TES instances); unless a plugin
+  # defines the hook `on_task_finished`: then the worker loads all plugins,
+  # and needs their files too (see docs/plugins.md, Finished tasks)
   # extraVolumes: []
   # extraVolumeMounts: []
 

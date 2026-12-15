@@ -30,11 +30,23 @@ TASK_ID = f"TASK-{ARGS['worker_id']}"
 PROVENANCE = {"plugins": {"sha256:1": "tes.routing.distance", "sha256:2": "foca.x"}}
 
 
+def use_host(monkeypatch: pytest.MonkeyPatch, plugin_host: PluginHost) -> None:
+    """Make a plugin host that of the worker, with its plugin classes.
+
+    Args:
+        monkeypatch: Monkeypatch fixture of the test.
+        plugin_host: Plugin host.
+    """
+    classes = {key: loaded.cls for key, loaded in plugin_host.plugins.items()}
+    monkeypatch.setattr(source, "get_host", lambda: plugin_host)
+    monkeypatch.setattr(source, "plugin_classes", lambda: (None, classes))
+
+
 @pytest.fixture
 def host(monkeypatch: pytest.MonkeyPatch) -> Iterator[PluginHost]:
     """Plugin host of the worker, with a plugin with the hook and one without."""
     plugin_host = make_host({"rec": Recorder, "none": WithoutHook})
-    monkeypatch.setattr(source, "get_host", lambda: plugin_host)
+    use_host(monkeypatch, plugin_host)
     yield plugin_host
     plugin_host.close()
 
@@ -200,7 +212,7 @@ def test_plugin_errors_dont_affect_tracking(
 ) -> None:
     """Errors of plugins are logged; the task finishes, and the others get it."""
     plugin_host = make_host({"bad": Failing, "rec": Recorder})
-    monkeypatch.setattr(source, "get_host", lambda: plugin_host)
+    use_host(monkeypatch, plugin_host)
     run()
     plugin_host.close()
     assert len(events(got)) == 1
@@ -211,7 +223,7 @@ def test_plugin_errors_dont_affect_tracking(
 
 
 @pytest.mark.parametrize(
-    "target", ["get_host", "consumers", "task_finished", "deliver"]
+    "target", ["plugin_classes", "get_host", "task_finished", "deliver"]
 )
 def test_event_errors_dont_affect_tracking(
     tasks: Collection[dict[str, Any]],
@@ -270,7 +282,7 @@ def test_no_consumers(
 ) -> None:
     """Without plugins with the hook, nothing is built, called or marked."""
     plugin_host = make_host({"none": WithoutHook})
-    monkeypatch.setattr(source, "get_host", lambda: plugin_host)
+    use_host(monkeypatch, plugin_host)
     monkeypatch.setattr(source, "task_finished", None)
     run()
     plugin_host.close()
@@ -348,3 +360,56 @@ def test_retried_poll_delivers_again(
     run()
     run()
     assert [event.task_id for event in events(got)] == [TASK_ID, TASK_ID]
+
+
+def test_no_plugins_loaded_without_hook_classes(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without plugin classes with the hook, the worker loads no plugins.
+
+    E.g., a plugin whose files (a GeoIP database) only the app has.
+    """
+
+    def fail() -> None:
+        """Fail, as loading the plugins would."""
+        raise AssertionError("plugins loaded")
+
+    monkeypatch.setattr(source, "get_host", fail)
+    run()
+    document = tasks.find_one({"worker_id": ARGS["worker_id"]})
+    assert document is not None
+    assert document["task"]["state"] == "COMPLETE"
+    assert "finished_notifying" not in document["tracking"]
+
+
+def test_not_again_after_worker_lost_in_hooks(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    host: PluginHost,
+    got: list[tuple[str, TaskFinished, Store]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A poll delivered again after its worker was lost while calling the hooks.
+
+    The plugins are not called again, as a hook may have cost the worker
+    (e.g., out of memory).
+    """
+
+    def lost(*args: Any, **kwargs: Any) -> None:
+        """Lose the worker while the hooks are called."""
+        raise SystemExit("worker lost")
+
+    monkeypatch.setattr(source, "deliver", lost)
+    with pytest.raises(SystemExit):
+        run()
+    document = tasks.find_one({"worker_id": ARGS["worker_id"]})
+    assert document is not None
+    assert "finished_notifying" in document["tracking"]
+    assert "finished_notified" not in document["tracking"]
+    monkeypatch.undo()
+    use_host(monkeypatch, host)
+    lost_mid_run(tasks)
+    redeliver()
+    assert not got

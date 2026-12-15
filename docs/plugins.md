@@ -144,20 +144,34 @@ Only the owner of a task may see its details (see [Access
 control](access-control.md)): plugins must not serve what they learn from
 events to anyone else, for example, cache hits only to the same owner.
 
-The plugins are called in turn. Each call runs in FOCA's bounded thread pool
-of plugins, gets the plugin's store (as `ctx.store` in the pipeline; see
+The plugins are called in turn. Each call runs in a thread of its own (not
+in FOCA's bounded pool of the pipeline, which a hanging hook would use up),
+gets the plugin's store (as `ctx.store` in the pipeline; see
 [Plugins](configuration.md#plugins)), and is abandoned after
 `custom.task_events.timeout` seconds (5 by default, at most 60), which
-bound its store calls too; a call that is abandoned may still run on in
-its thread, as Python can't stop threads. Errors and timeouts are logged
-(without the event) and never keep the task from finishing or other plugins
-from getting the event; return values are ignored. A call that fails or
-times out is not retried: that plugin misses the event. Delivery is at
-least once otherwise: a poll that is run again (for example, retried while MongoDB is
-unavailable, or delivered again after its worker was lost) may deliver the
-event again, so plugins must be idempotent (for example, by task identifier).
-Plugins that can't be loaded in the worker, or errors reading the task,
-are logged, and that task's event is not delivered.
+bound its store calls too. A call that is abandoned may still run on in its
+thread, as Python can't stop threads: until it ends, that plugin is skipped
+for further events. Errors, timeouts and skips are logged (without the
+event) and never keep the task from finishing or other plugins from getting
+the event; return values are ignored. A call that fails, times out or is
+skipped is not retried: that plugin misses the event. Times in events are
+in UTC, with time zone.
+
+Delivery is at least once otherwise: a poll that is run again (for example,
+retried while MongoDB is unavailable, or delivered again after its worker
+was lost before calling the plugins) may deliver the event again, so
+plugins must be idempotent (for example, by task identifier). If the worker
+was lost while it called the plugins (for example, a hook ran out of
+memory), they are not called again for that task, so that a hook can't take
+down worker after worker. Plugins that can't be loaded in the worker, or
+errors reading the task, are logged, and that task's event is not
+delivered.
+
+The worker loads the plugins only if a plugin of `plugins.available`
+defines the hook. Then it loads all of them, with their admin settings, so
+it needs the files that they check (for example, the GeoIP database of
+routing by distance, see [Helm chart and Docker
+Compose](#helm-chart-and-docker-compose)).
 
 FOCA requires every plugin to define at least one hook of the pipeline:
 until the hook moves to FOCA, a plugin that only observes finished tasks

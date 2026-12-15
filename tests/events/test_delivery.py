@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator, Mapping
 import dataclasses
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 import logging
 from pathlib import Path
 import threading
@@ -24,6 +24,7 @@ from pro_tes.events import (
     TaskFinished,
     consumers,
     deliver,
+    delivery,
 )
 
 START = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
@@ -323,3 +324,65 @@ def test_timeout_setting_in_config() -> None:
 def test_hook_name() -> None:
     """The hook is `on_task_finished`."""
     assert HOOK == "on_task_finished"
+
+
+def test_hanging_plugin_skipped(
+    got: list[tuple[str, TaskFinished, Store]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """A plugin whose earlier call still runs is skipped; the others get events.
+
+    Hanging calls don't use up a shared pool: after many, the other plugin
+    still gets each event, and the plugin gets events again once its call
+    ended.
+    """
+    host = make_host({"slow": Slow, "rec": Recorder})
+    for number in range(20):
+        assert deliver(host, make_event(task_id=f"T{number}"), timeout=0.01) == 1
+    assert len(got) == 20
+    assert caplog.text.count("StillRunning") == 19
+    Slow.release.set()
+    for _ in range(100):
+        if "slow" not in delivery._calls.running:
+            break
+        time.sleep(0.01)
+    assert "slow" not in delivery._calls.running
+    assert deliver(host, make_event(), timeout=5) == 2
+    host.close()
+
+
+class Exiting(Recorder):
+    """Raises `SystemExit` on finished tasks."""
+
+    def on_task_finished(self, event: TaskFinished, store: Store) -> str:
+        """Exit."""
+        raise SystemExit(1)
+
+
+def test_base_exceptions_isolated(caplog: pytest.LogCaptureFixture) -> None:
+    """Exceptions that aren't `Exception` (e.g., `SystemExit`) are logged too."""
+    host = make_host({"exiting": Exiting})
+    assert deliver(host, make_event(), timeout=5) == 0
+    assert "hook raised SystemExit" in caplog.text
+    host.close()
+
+
+def test_calls_forgotten_after_fork() -> None:
+    """A forked process forgets the calls of its parent, whose threads it lacks."""
+    calls = delivery._Calls()
+    calls.running.add("slow")
+    calls.forget()
+    assert not calls.running
+
+
+def test_event_times_in_utc() -> None:
+    """Times are in UTC, with time zone; times without one are taken as UTC.
+
+    E.g., as read from MongoDB, whose clients return times without zone.
+    """
+    naive = make_event(start_time=START.replace(tzinfo=None), end_time=None)
+    assert naive.start_time == START
+    assert naive.start_time is not None and naive.start_time.tzinfo is UTC
+    assert naive.end_time is None
+    other = make_event(start_time=START.astimezone(timezone(timedelta(hours=2))))
+    assert other.start_time == START
+    assert other.start_time is not None and other.start_time.tzinfo is UTC

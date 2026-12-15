@@ -731,7 +731,8 @@ def test_extra_volumes() -> None:
 def test_extra_volumes_worker_opt_out() -> None:
     """`worker.extraVolumes: []` keeps the app's volumes out of the worker.
 
-    The worker runs no plugins, so it needs no mount of their data, and a
+    The worker runs no plugins (unless one defines the hook
+    `on_task_finished`), so it needs no mount of their data, and a
     claim that only the app mounts can be `ReadWriteOnce`.
     """
     docs = _render(*WITH_EXTRA_VOLUMES, "--set-json", "worker.extraVolumes=[]")

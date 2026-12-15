@@ -13,8 +13,8 @@ reading proTES' database:
   identifier, the TES instance, the final state, start, end and run time, the
   requested resources, the plugins that ran and the recorded estimate of
   energy and emissions; nothing of inputs, outputs, commands or logs;
-- :py:mod:`pro_tes.events.delivery`: calls of the hooks, each in FOCA's
-  bounded thread pool with the plugin's store and a timeout
+- :py:mod:`pro_tes.events.delivery`: calls of the hooks, each in a
+  thread of its own with the plugin's store and a timeout
   (`custom.task_events.timeout`); errors and timeouts are logged only;
 - :py:mod:`pro_tes.events.source`: proTES' source of the events, its task
   tracking; delivery is at least once.
