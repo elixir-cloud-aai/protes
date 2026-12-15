@@ -16,6 +16,16 @@ images tagged by date, on FOCA 0.12 ([From versions before
 
 ## To version 0.11.0
 
+**Plugins learn when tasks finish (new hook and setting):** the Celery
+worker calls the optional hook `on_task_finished(event, store)` of loaded
+plugins once it stored the final state of a task that finished at its TES
+instance (see [Finished tasks](plugins.md#finished-tasks)), each call for
+at most `custom.task_events.timeout` seconds (5 by default). Nothing
+changes for plugins without the hook. Stored tasks get the field
+`tracking.finished_notified` once plugins were told. Instances of 0.10.0
+refuse the new setting: add `custom.task_events` to a config that they
+share only once no instance of 0.10.0 runs anymore.
+
 **Estimates of energy and emissions (new settings, opt-in):** with
 `custom.accounting.footprint.enabled`, usage records of finishing tasks
 hold an allocation-based estimate of their energy and emissions, from the

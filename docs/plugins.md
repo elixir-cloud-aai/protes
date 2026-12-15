@@ -86,6 +86,91 @@ header with the host of `server.public_url`, or `plugins.gateway_id`) are
 refused with `508 Loop Detected`; requests to TES instances carry a `Via`
 header with it.
 
+## Finished tasks
+
+The pipeline sees a task only while it is created and forwarded. To learn
+how tasks ended (for example, for a job cache, or for advice on the resources to
+request), plugins can define the optional hook `on_task_finished(event,
+store)`, a hook of proTES, not of FOCA's plugin engine. Once the Celery
+worker has stored the final state of a task that finished at its TES
+instance (`COMPLETE`, `EXECUTOR_ERROR`, `SYSTEM_ERROR`, `CANCELED` or
+`PREEMPTED`, as the TES instance reports it), it calls the hook of each
+loaded plugin (listed in `plugins.available`) that defines it, whether or
+not the plugin ran for the task. Tasks that proTES ends itself (for
+example, `SYSTEM_ERROR` after a TES instance no longer has the task, or
+held it in a state too long; see [Tasks](configuration.md#tasks)) give no
+event.
+
+```python
+from foca.plugins import Plugin, Store
+
+
+class JobCache(Plugin):
+    """Remembers completed tasks, by owner."""
+
+    data_stored = ("identifiers of completed tasks, by owner (hashed)",)
+
+    def on_request(self, request, ctx): ...
+
+    def on_task_finished(self, event, store: Store) -> None:
+        if event.state != "COMPLETE" or event.user_id is None:
+            return
+        # idempotent: an event may come more than once
+        store.set(
+            store.key_for("completed", event.user_id, event.task_id),
+            True,
+            ttl=86400,
+        )
+```
+
+The event (`pro_tes.events.TaskFinished`) is plain, read-only data with
+these fields, and nothing else of the task (no inputs, outputs, commands,
+logs or tags):
+
+| Field | Content |
+| --- | --- |
+| `task_id` | Identifier of the task. |
+| `user_id` | Owner of the task, as stored with it (`None` for tasks of versions before owners were stored). |
+| `acting_for` | User that the service client owning the task ran it for (see [Acting for users](access-control.md#acting-for-users)), if any; not an owner. |
+| `backend` | URL of the TES instance that ran the task. |
+| `state` | Final state at the TES instance. |
+| `start_time`, `end_time` | Start and end at the TES instance (UTC), each `None` if unknown. |
+| `run_seconds` | Run time: the sum of the times of the attempts whose start and end are known; `None` if none is. |
+| `resources` | Requested resources: `cpu_cores`, `ram_gb`, `disk_gb` (each `None` if not requested or invalid) and `preemptible`. |
+| `plugins` | Identifiers of the plugins that ran when the task was created, from its provenance (sorted; empty if unknown). |
+| `footprint` | The recorded estimate of energy and emissions (see [Energy and emissions](configuration.md#energy-and-emissions)), as in `GET /tasks/{id}/usage`; `None` without accounting or estimate. |
+
+Only the owner of a task may see its details (see [Access
+control](access-control.md)): plugins must not serve what they learn from
+events to anyone else, for example, cache hits only to the same owner.
+
+The plugins are called in turn. Each call runs in FOCA's bounded thread pool
+of plugins, gets the plugin's store (as `ctx.store` in the pipeline; see
+[Plugins](configuration.md#plugins)), and is abandoned after
+`custom.task_events.timeout` seconds (5 by default, at most 60), which
+bound its store calls too; a call that is abandoned may still run on in
+its thread, as Python can't stop threads. Errors and timeouts are logged
+(without the event) and never keep the task from finishing or other plugins
+from getting the event; return values are ignored. Delivery is at least
+once: a poll that is run again (for example, retried while MongoDB is
+unavailable, or delivered again after its worker was lost) may deliver the
+event again, so plugins must be idempotent (for example, by task identifier).
+Plugins that can't be loaded in the worker, or errors reading the task,
+are logged, and that task's event is not delivered.
+
+FOCA requires every plugin to define at least one hook of the pipeline:
+until the hook moves to FOCA, a plugin that only observes finished tasks
+defines an `on_request` that does nothing (as above); it needn't be part
+of a pipeline.
+
+The event and its delivery depend on FOCA only (`pro_tes.events.event` and
+`pro_tes.events.delivery`), so that they can move to FOCA's plugin engine
+and serve other gateways with the same plugins. The events come from the
+task tracking of proTES's Celery worker (`pro_tes.events.source`): a slim
+gateway without workers or database would have to get finished tasks
+elsewhere (for example, from the TES instances), and must keep this event
+and its guarantees.
+
 ## Pipelines
 
 A pipeline is a list of steps, each with alternatives (plugins with

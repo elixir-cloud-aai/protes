@@ -35,6 +35,18 @@ HTTP API, see [API](api.md) and the Swagger UI of a deployment.
 
 ::: pro_tes.tasks.track_task_progress
 
+## Events of finished tasks
+
+::: pro_tes.events
+
+::: pro_tes.events.event
+
+::: pro_tes.events.delivery
+
+::: pro_tes.events.source
+
+::: pro_tes.events.config
+
 ## Database
 
 ::: pro_tes.utils.db
