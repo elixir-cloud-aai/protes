@@ -1,0 +1,303 @@
+"""Tests of the event of finished tasks and its delivery to plugins."""
+
+from collections.abc import Iterator, Mapping
+import dataclasses
+from datetime import UTC, datetime
+import logging
+import threading
+import time
+from typing import Any
+
+from foca.plugins import Plugin, PluginHost, Store, StoreError
+from foca.plugins.config import PluginsConfig
+from foca.plugins.loader import LoadedPlugin
+from pydantic import ValidationError
+import pytest
+
+from pro_tes.events import (
+    HOOK,
+    RESOURCE_FIELDS,
+    TaskEvents,
+    TaskFinished,
+    consumers,
+    deliver,
+)
+from pro_tes.events.event import freeze
+
+START = datetime(2026, 12, 15, 10, 0, tzinfo=UTC)
+END = datetime(2026, 12, 15, 10, 30, tzinfo=UTC)
+# Events got by the fake plugins, with the plugin and its store
+GOT: list[tuple[str, TaskFinished, Store]] = []
+
+
+def make_event(**fields: Any) -> TaskFinished:
+    """Create an event of a finished task.
+
+    Args:
+        **fields: Fields that replace the defaults.
+
+    Returns:
+        The event.
+    """
+    defaults: dict[str, Any] = {
+        "task_id": "TASK01",
+        "user_id": "alice",
+        "acting_for": None,
+        "backend": "https://tes.example.org/",
+        "state": "COMPLETE",
+        "start_time": START,
+        "end_time": END,
+        "run_seconds": 1800.0,
+        "resources": {"cpu_cores": 2, "ram_gb": 4.0},
+        "plugins": ["b.plugin", "a.plugin", "a.plugin"],
+        "footprint": None,
+    }
+    return TaskFinished.create(**{**defaults, **fields})
+
+
+class Recorder(Plugin[Any, Any]):
+    """Records the events it gets, and writes to its store."""
+
+    def on_request(self, request: Any, ctx: Any) -> None:
+        """Do nothing (plugins need a hook of a phase)."""
+
+    def on_task_finished(self, event: TaskFinished, store: Store) -> str:
+        """Record the event, and count it in the store."""
+        GOT.append((self.id, event, store))
+        store.set(f"seen:{event.task_id}", True, ttl=60)
+        return "ignored"
+
+
+class Failing(Recorder):
+    """Fails on finished tasks."""
+
+    def on_task_finished(self, event: TaskFinished, store: Store) -> str:
+        """Fail."""
+        raise RuntimeError("plugin bug")
+
+
+class Mutating(Recorder):
+    """Tries to change the event."""
+
+    def on_task_finished(self, event: TaskFinished, store: Store) -> str:
+        """Try to change the event and its data."""
+        GOT.append((self.id, event, store))
+        event.state = "SYSTEM_ERROR"  # type: ignore[misc]
+        return "unreachable"
+
+
+class Slow(Recorder):
+    """Doesn't return in time."""
+
+    release = threading.Event()
+
+    def on_task_finished(self, event: TaskFinished, store: Store) -> str:
+        """Wait until released."""
+        self.release.wait(5)
+        return "late"
+
+
+class WithoutHook(Plugin[Any, Any]):
+    """Has no hook for finished tasks."""
+
+    def on_request(self, request: Any, ctx: Any) -> None:
+        """Record that it was called (never on finished tasks)."""
+        GOT.append((self.id, None, None))  # type: ignore[arg-type]
+
+
+@pytest.fixture(autouse=True)
+def got() -> Iterator[list[tuple[str, TaskFinished, Store]]]:
+    """Events got by the fake plugins of a test."""
+    GOT.clear()
+    yield GOT
+    GOT.clear()
+    Slow.release.set()
+    Slow.release = threading.Event()
+
+
+def make_host(plugins: Mapping[str, type[Plugin[Any, Any]]]) -> PluginHost:
+    """Create a plugin host with plugins, in the given order.
+
+    Args:
+        plugins: Plugin classes, by identifier.
+
+    Returns:
+        The host, with memory stores.
+    """
+    first = next(iter(plugins))
+    conf = PluginsConfig.model_validate(
+        {
+            "available": {plugin_id: {} for plugin_id in plugins},
+            "pipeline": [{"id": "step", "plugin": first}],
+        }
+    )
+    loaded = {
+        plugin_id: LoadedPlugin(
+            id=plugin_id,
+            cls=cls,
+            instance=cls(plugin_id, cls.Config()),
+            distribution=None,
+            version=None,
+            entry_point=f"tests:{cls.__name__}",
+            record_digest=None,
+            available=conf.available[plugin_id],
+        )
+        for plugin_id, cls in plugins.items()
+    }
+    return PluginHost(conf, api="tes", plugins=loaded)
+
+
+def test_event_fields() -> None:
+    """Events hold exactly the fields of the issue, nothing of the task else."""
+    names = [field.name for field in dataclasses.fields(TaskFinished)]
+    assert names == [
+        "task_id",
+        "user_id",
+        "acting_for",
+        "backend",
+        "state",
+        "start_time",
+        "end_time",
+        "run_seconds",
+        "resources",
+        "plugins",
+        "footprint",
+    ]
+
+
+def test_event_create() -> None:
+    """Requested resources are limited and completed; plugins sorted, unique."""
+    event = make_event(
+        resources={"cpu_cores": 2, "zones": ["eu"], "backend_parameters": {"a": 1}}
+    )
+    assert dict(event.resources) == {
+        "cpu_cores": 2,
+        "ram_gb": None,
+        "disk_gb": None,
+        "preemptible": False,
+    }
+    assert tuple(event.resources) == RESOURCE_FIELDS
+    assert event.plugins == ("a.plugin", "b.plugin")
+    assert event.footprint is None
+
+
+def test_event_read_only() -> None:
+    """Events and their data can't be changed, at any level."""
+    event = make_event(
+        footprint={"energy_kwh": 1.0, "parameters": {"pue": 1.2, "zones": ["SE"]}}
+    )
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        event.state = "SYSTEM_ERROR"  # type: ignore[misc]
+    with pytest.raises(TypeError):
+        event.resources["cpu_cores"] = 64  # type: ignore[index]
+    assert event.footprint is not None
+    with pytest.raises(TypeError):
+        event.footprint["parameters"]["pue"] = 1.0
+    assert event.footprint["parameters"]["zones"] == ("SE",)
+
+
+def test_freeze() -> None:
+    """Data is copied: changing the original doesn't change the copy."""
+    data: dict[str, Any] = {"a": [1, {"b": 2}]}
+    frozen = freeze(data)
+    data["a"][1]["b"] = 3
+    assert frozen["a"][1]["b"] == 2
+    assert freeze("text") == "text"
+
+
+def test_consumers() -> None:
+    """Only loaded plugins that define the hook get events, in config order."""
+    host = make_host({"z.rec": Recorder, "none": WithoutHook, "a.rec": Recorder})
+    assert consumers(host) == ["z.rec", "a.rec"]
+    host.close()
+
+
+def test_one_event_per_plugin(got: list[tuple[str, TaskFinished, Store]]) -> None:
+    """Each plugin with the hook gets the event once, with its own store.
+
+    Plugins without the hook are not called; return values are ignored.
+    """
+    host = make_host({"rec.one": Recorder, "none": WithoutHook, "rec.two": Recorder})
+    event = make_event()
+    assert deliver(host, event, timeout=5) == 2
+    assert [(plugin_id, item) for plugin_id, item, _ in got] == [
+        ("rec.one", event),
+        ("rec.two", event),
+    ]
+    assert host.store("rec.one").get("seen:TASK01") is True
+    assert host.store("rec.two").get("seen:TASK01") is True
+    host.close()
+
+
+def test_errors_isolated(
+    got: list[tuple[str, TaskFinished, Store]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Errors of a plugin are logged, without the event; the others still get it."""
+    host = make_host({"bad": Failing, "rec": Recorder})
+    with caplog.at_level(logging.WARNING, logger="pro_tes.events.delivery"):
+        assert deliver(host, make_event(), timeout=5) == 1
+    assert [plugin_id for plugin_id, _, _ in got] == ["rec"]
+    (message,) = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "pro_tes.events.delivery"
+    ]
+    assert "'bad'" in message and "RuntimeError: plugin bug" in message
+    assert "alice" not in message
+    host.close()
+
+
+def test_read_only_event_isolated(got: list[tuple[str, TaskFinished, Store]]) -> None:
+    """A plugin that tries to change the event fails; the next gets it unchanged."""
+    host = make_host({"mutating": Mutating, "rec": Recorder})
+    assert deliver(host, make_event(), timeout=5) == 1
+    assert [(plugin_id, item.state) for plugin_id, item, _ in got] == [
+        ("mutating", "COMPLETE"),
+        ("rec", "COMPLETE"),
+    ]
+    host.close()
+
+
+def test_timeout(
+    got: list[tuple[str, TaskFinished, Store]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Calls are abandoned after the timeout, logged; the next plugin gets it."""
+    host = make_host({"slow": Slow, "rec": Recorder})
+    with caplog.at_level(logging.WARNING, logger="pro_tes.events.delivery"):
+        assert deliver(host, make_event(), timeout=0.05) == 1
+    assert [plugin_id for plugin_id, _, _ in got] == ["rec"]
+    assert "'slow'" in caplog.text
+    Slow.release.set()
+    host.close()
+
+
+def test_store_bounded_by_deadline(
+    got: list[tuple[str, TaskFinished, Store]],
+) -> None:
+    """The store of a plugin is bounded by the deadline of its call."""
+    host = make_host({"rec": Recorder})
+    deliver(host, make_event(), timeout=0.05)
+    ((_, _, store),) = got
+    time.sleep(0.1)
+    with pytest.raises(StoreError, match="deadline"):
+        store.get("seen:TASK01")
+    host.close()
+
+
+@pytest.mark.parametrize("timeout", [0, -1, 61])
+def test_timeout_setting_bounds(timeout: float) -> None:
+    """The timeout is more than 0 and at most 60 seconds."""
+    with pytest.raises(ValidationError):
+        TaskEvents(timeout=timeout)
+
+
+def test_timeout_setting_default() -> None:
+    """Calls take at most 5 seconds by default; unknown keys are errors."""
+    assert TaskEvents().timeout == 5.0
+    with pytest.raises(ValidationError):
+        TaskEvents.model_validate({"enabled": True})
+
+
+def test_hook_name() -> None:
+    """The hook is `on_task_finished`."""
+    assert HOOK == "on_task_finished"

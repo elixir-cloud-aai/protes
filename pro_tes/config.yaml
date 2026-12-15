@@ -489,6 +489,13 @@ custom:
       backends: {}
       images: [library, biocontainers, quay.io/biocontainers]
       tags: [biotools_id, rrid]
+  # Events of finished tasks: once the Celery worker has stored the final
+  # state of a task that finished at its TES instance, it calls the hook
+  # `on_task_finished` of each loaded plugin that defines it, in turn, each
+  # for at most `timeout` seconds (more than 0, at most 60); errors and
+  # timeouts are logged only (see `docs/plugins.md`, Finished tasks)
+  task_events:
+    timeout: 5
 
 # Plugins (FOCA's gateway plugins, `foca.plugins`) process each new task
 # (`POST /tasks`): they may change the task, choose and order the TES backends

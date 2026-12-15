@@ -51,6 +51,7 @@ from pro_tes.accounting import (
 )
 from pro_tes.celery_worker import celery
 from pro_tes.config_models import CustomConfig
+from pro_tes.events.source import notify_finished, pending
 from pro_tes.ga4gh.tes.backends import create_client
 from pro_tes.ga4gh.tes.models import TesState, TesTask, TesTaskLog
 from pro_tes.ga4gh.tes.states import States
@@ -1540,6 +1541,14 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0) -
         )
         is None
     ):
+        # the worker may have been lost before the plugins were told
+        if pending(collection=collection, worker_id=worker_id):
+            notify_finished(
+                collection=collection,
+                worker_id=worker_id,
+                response=response,
+                backend=kwargs["remote_host"],
+            )
         return
     _finish(
         collection=collection,
@@ -1672,6 +1681,13 @@ def _finish(
         )
         raise
     logger.info("[%s] %s", worker_id, response.state)
+    # once the final state is stored (cf. :py:mod:`pro_tes.events`)
+    notify_finished(
+        collection=collection,
+        worker_id=worker_id,
+        response=response,
+        backend=kwargs["remote_host"],
+    )
 
 
 @celery.task(

@@ -1,0 +1,194 @@
+"""Source of the events of finished tasks in proTES: its task tracking.
+
+The Celery worker calls :py:func:`notify_finished` once it stored the final
+state of a task that finished at its TES instance (cf.
+:py:mod:`pro_tes.tasks.track_task_progress`). The event is built from the
+stored task (owner, the user acted for, identifier, requested resources,
+the plugins of its provenance) and its usage record (cf.
+:py:mod:`pro_tes.accounting`): the stored one with accounting, so that the
+event has the recorded estimate of energy and emissions, else one computed
+from the task logs of the TES instance, without estimate.
+
+Delivery is at least once: the stored task is marked once all plugins were
+called (`NOTIFIED_FIELD`), so that a poll delivered again after its worker
+was lost between storing the final state and that mark calls them again
+(cf. :py:func:`pending`); retried polls call them again too.
+"""
+
+from datetime import UTC, datetime
+import logging
+import time
+from typing import Any
+
+from foca import get_collection, get_custom_config
+from foca.plugins.runtime import get_host
+from pymongo.collection import Collection
+from pymongo.errors import ConnectionFailure
+
+from pro_tes.accounting import usage_record
+from pro_tes.config_models import CustomConfig
+from pro_tes.events.delivery import consumers, deliver
+from pro_tes.events.event import TaskFinished
+from pro_tes.utils.db import TASK_DB, USAGE_COLLECTION
+
+logger = logging.getLogger(__name__)
+
+NOTIFIED_FIELD = "tracking.finished_notified"
+"""Field of stored tasks with the time (seconds since the epoch) at which
+the plugins were told that the task finished."""
+
+PROJECTION = {
+    "_id": False,
+    "user_id": True,
+    "acting_for": True,
+    "task.id": True,
+    "task.resources": True,
+    "provenance.plugins": True,
+}
+"""Fields of stored tasks that events are built from."""
+
+
+def _plugins(document: dict[str, Any]) -> list[str]:
+    """Get the plugins that ran when a task was created.
+
+    Args:
+        document: Stored task, with its provenance (`provenance.plugins`:
+            plugin identifiers by build key), if any.
+
+    Returns:
+        Their identifiers; none if the task has no provenance (e.g., was
+        created by an earlier version).
+    """
+    provenance = document.get("provenance")
+    plugins = provenance.get("plugins") if isinstance(provenance, dict) else None
+    if not isinstance(plugins, dict):
+        return []
+    return [name for name in plugins.values() if isinstance(name, str)]
+
+
+def task_finished(
+    document: dict[str, Any], record: dict[str, Any], footprint: bool
+) -> TaskFinished:
+    """Build the event of a finished task.
+
+    Args:
+        document: Stored task (fields of `PROJECTION`).
+        record: Usage record of the task (cf.
+            :py:func:`pro_tes.accounting.usage_record`).
+        footprint: Whether the event gets the estimate of the record (only
+            if it was recorded).
+
+    Returns:
+        The event.
+    """
+    task = document.get("task") or {}
+    estimate = record.get("footprint") if footprint else None
+    return TaskFinished.create(
+        task_id=task["id"],
+        user_id=document.get("user_id"),
+        acting_for=document.get("acting_for"),
+        backend=record["backend"],
+        state=record["state"],
+        start_time=record.get("start_time"),
+        end_time=record.get("end_time"),
+        run_seconds=record.get("wall_seconds") if record.get("timed") else None,
+        resources=record,
+        plugins=_plugins(document),
+        footprint=estimate if isinstance(estimate, dict) else None,
+    )
+
+
+def _record(
+    document: dict[str, Any], response: Any, backend: str
+) -> tuple[dict[str, Any], bool]:
+    """Get the usage record of a finished task.
+
+    Args:
+        document: Stored task (fields of `PROJECTION`).
+        response: The finished task, as served by its TES instance.
+        backend: URL of the TES instance.
+
+    Returns:
+        The stored record, if accounting is on and the task was recorded,
+        and `True`; else a record computed from the task logs of the TES
+        instance, without estimate, and `False`.
+    """
+    if get_custom_config(CustomConfig).accounting.enabled:
+        stored = get_collection(TASK_DB, USAGE_COLLECTION).find_one(
+            {"_id": document["task"]["id"]}
+        )
+        if stored is not None:
+            return stored, True
+    record = usage_record(
+        document=document,
+        logs=getattr(response, "logs", None) or [],
+        backend=backend,
+        state=str(response.state),
+        now=datetime.now(UTC),
+    )
+    return record, False
+
+
+def pending(collection: Collection[dict[str, Any]], worker_id: str) -> bool:
+    """Check whether the plugins may not have been told that a task finished.
+
+    Args:
+        collection: Database collection of the tasks.
+        worker_id: Worker identifier of the task.
+
+    Returns:
+        Whether the task is not marked as notified (`NOTIFIED_FIELD`).
+    """
+    return (
+        collection.find_one(
+            {"worker_id": worker_id, NOTIFIED_FIELD: {"$exists": False}},
+            projection={"_id": True},
+        )
+        is not None
+    )
+
+
+def notify_finished(
+    collection: Collection[dict[str, Any]],
+    worker_id: str,
+    response: Any,
+    backend: str,
+) -> None:
+    """Tell the plugins with the hook `on_task_finished` that a task finished.
+
+    Only once the final state of the task is stored. Nothing happens if no
+    loaded plugin defines the hook. Errors of plugins, and errors building
+    the event, are logged only, so that they never affect the tracking;
+    if MongoDB can't be reached (`ConnectionFailure`), the error is raised,
+    so that the poll is retried, and calls the plugins again.
+
+    Args:
+        collection: Database collection of the tasks.
+        worker_id: Worker identifier of the task.
+        response: The finished task, as served by its TES instance.
+        backend: URL of the TES instance.
+
+    Raises:
+        pymongo.errors.ConnectionFailure: MongoDB can't be reached.
+    """
+    try:
+        host = get_host()
+        if not consumers(host):
+            return
+        document = collection.find_one({"worker_id": worker_id}, projection=PROJECTION)
+        if document is None or not isinstance(
+            (document.get("task") or {}).get("id"), str
+        ):
+            logger.warning("[%s] Plugins not told: task not found", worker_id)
+            return
+        record, recorded = _record(document, response, backend)
+        event = task_finished(document, record, footprint=recorded)
+        timeout = get_custom_config(CustomConfig).task_events.timeout
+        deliver(host, event, timeout)
+        collection.update_one(
+            {"worker_id": worker_id}, {"$set": {NOTIFIED_FIELD: time.time()}}
+        )
+    except ConnectionFailure:
+        raise
+    except Exception:
+        logger.exception("[%s] Plugins not told that the task finished", worker_id)

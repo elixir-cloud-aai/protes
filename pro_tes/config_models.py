@@ -20,6 +20,7 @@ from pydantic import (
 
 from pro_tes.accounting.config import Accounting
 from pro_tes.accounting.footprint import check_labels
+from pro_tes.events.config import TaskEvents
 from pro_tes.ga4gh.tes.versions import SUPPORTED, TesVersion
 from pro_tes.limits.config import TaskLimits
 from pro_tes.retention.config import Retention
@@ -933,6 +934,8 @@ class CustomConfig(ConfigModel):
             :py:mod:`pro_tes.retention`); off by default.
         accounting: Accounting of the resources that tasks used (cf.
             :py:mod:`pro_tes.accounting`); off by default.
+        task_events: Events that tell plugins that tasks finished (cf.
+            :py:mod:`pro_tes.events`).
 
     Attributes:
         controllers: All controller-related config.
@@ -940,6 +943,7 @@ class CustomConfig(ConfigModel):
         service_info: What the service info tells about the TES backends.
         retention: Retention of finished tasks.
         accounting: Accounting of the resources that tasks used.
+        task_events: Events that tell plugins that tasks finished.
     """
 
     controllers: Controllers = Controllers()
@@ -947,6 +951,7 @@ class CustomConfig(ConfigModel):
     service_info: ServiceInfo = ServiceInfo()
     retention: Retention = Retention()
     accounting: Accounting = Accounting()
+    task_events: TaskEvents = TaskEvents()
 
     @model_validator(mode="after")
     def check_footprint_labels(self) -> Self:
