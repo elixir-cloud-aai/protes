@@ -569,10 +569,9 @@ components:
         Allocation-based estimate of the energy and the emissions of a task
         (proTES extension): the requested CPU cores and RAM times the run
         time, full use assumed, with the model of Green Algorithms
-        (doi:10.1002/advs.202100707) and the carbon footprint model of CSC
-        (doi:10.5281/zenodo.19562029): energy times PUE times the carbon
-        intensity of the grid. Not a measurement; embodied emissions of the
-        hardware are not included.
+        (https://www.green-algorithms.org/, doi:10.1002/advs.202100707):
+        energy times PUE times the carbon intensity of the grid. Not a
+        measurement; embodied emissions of the hardware are not included.
       type: object
       required:
       - estimate
