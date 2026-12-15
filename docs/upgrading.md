@@ -16,6 +16,22 @@ images tagged by date, on FOCA 0.12 ([From versions before
 
 ## To version 0.11.0
 
+**Plugins learn when tasks finish (new hook and setting):** the Celery
+worker calls the optional hook `on_task_finished(event, store)` of loaded
+plugins once it stored the final state of a task that finished at its TES
+instance (see [Finished tasks](plugins.md#finished-tasks)), each call for
+at most `custom.task_events.timeout` seconds (5 by default). Nothing
+changes for plugins without the hook. Stored tasks get the fields
+`tracking.finished_attempts` before and `tracking.finished_notified` after
+plugins were told. Workers of 0.10.0 don't call the hook, so tasks that
+they finish during a rolling upgrade give no event: if a plugin must not
+miss any, stop all workers of 0.10.0 before starting those of 0.11.0 (the
+polls wait in the queue meanwhile). With a plugin that defines the hook, the worker loads
+all plugins of `plugins.available`, so it needs their files too (for
+example, a GeoIP database that only the app mounted so far). Instances of
+0.10.0 refuse the new setting: add `custom.task_events` to a config that
+they share only once no instance of 0.10.0 runs anymore.
+
 **Estimates of energy and emissions (new settings, opt-in):** with
 `custom.accounting.footprint.enabled`, usage records of finishing tasks
 hold an allocation-based estimate of their energy and emissions, from the
@@ -78,7 +94,8 @@ New values (see the [chart's README](deployment.md#volumes-of-your-own)):
 `protes.extraVolumes` and `protes.extraVolumeMounts` mount volumes of your
 own into the app and, unless `worker.extraVolumes` or
 `worker.extraVolumeMounts` is set, the worker (e.g., a GeoIP database for
-routing by distance, which the worker doesn't need); `protes.extraEnvFrom`,
+routing by distance, which the worker needs only if a plugin defines
+`on_task_finished`); `protes.extraEnvFrom`,
 `protes.rolloutOnSecrets`, `protes.autoscaling`,
 `protes.topologySpreadConstraints`, `protes.ingress.https.issuerKind` and
 `worker.startupProbe`.

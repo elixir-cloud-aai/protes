@@ -51,6 +51,7 @@ from pro_tes.accounting import (
 )
 from pro_tes.celery_worker import celery
 from pro_tes.config_models import CustomConfig
+from pro_tes.events.source import notify_finished, pending
 from pro_tes.ga4gh.tes.backends import create_client
 from pro_tes.ga4gh.tes.models import TesState, TesTask, TesTaskLog
 from pro_tes.ga4gh.tes.states import States
@@ -363,7 +364,7 @@ def _store_state(
     state: str,
     claim: str,
     keep_canceled: bool = True,
-) -> None:
+) -> bool:
     """Store the state of a task.
 
     Only while the run of the poll holds the tracking (cf. :py:func:`_claim`),
@@ -383,6 +384,9 @@ def _store_state(
             it is polled. Neither is a task whose tracking ended meanwhile
             (cf. :py:func:`_cancel_timed_out`), e.g., by another delivery of
             the poll.
+
+    Returns:
+        Whether the task has the state now; `False` if it was kept as it was.
     """
     query: dict[str, Any] = {"worker_id": worker_id, CLAIM_FIELD: claim}
     if keep_canceled:
@@ -400,6 +404,7 @@ def _store_state(
     )
     if result.modified_count:
         logger.info("[%s] %s", worker_id, state)
+    return bool(result.matched_count)
 
 
 def _full_task(cli: Any, worker_id: str, remote_task_id: str, basic: Any) -> Any:
@@ -1540,6 +1545,14 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0) -
         )
         is None
     ):
+        # the worker may have been lost before the plugins were told
+        if pending(collection=collection, worker_id=worker_id):
+            notify_finished(
+                collection=collection,
+                worker_id=worker_id,
+                response=response,
+                backend=kwargs["remote_host"],
+            )
         return
     _finish(
         collection=collection,
@@ -1662,16 +1675,32 @@ def _finish(
         # states don't change at the backend, and its logs may be fuller
         # (another delivery of the poll skips the view `FULL`)
         _store_final(db_client=db_client, worker_id=worker_id, response=response)
-    except Exception:
-        _store_state(
+    except Exception as exc:
+        stored = _store_state(
             collection=collection,
             worker_id=worker_id,
             state=str(response.state),
             claim=claim,
             keep_canceled=False,
         )
+        # e.g., a task without logs; a retried poll tells the plugins itself,
+        # and so does the poll that took over from a stale one
+        if stored and not isinstance(exc, INFRASTRUCTURE_ERRORS):
+            notify_finished(
+                collection=collection,
+                worker_id=worker_id,
+                response=response,
+                backend=kwargs["remote_host"],
+            )
         raise
     logger.info("[%s] %s", worker_id, response.state)
+    # once the final state is stored (cf. :py:mod:`pro_tes.events`)
+    notify_finished(
+        collection=collection,
+        worker_id=worker_id,
+        response=response,
+        backend=kwargs["remote_host"],
+    )
 
 
 @celery.task(
