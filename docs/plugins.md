@@ -420,6 +420,86 @@ To run a fetched task again, drop the tags that proTES wrote (all under
 tags](api.md#gateway-tags)) and the fields that TES servers set (e.g.,
 `id`, `state`, `logs`, `creation_time`); otherwise, the task is rejected.
 
+### Presets for roles
+
+To let clients choose among pipelines that you wrote, without letting them
+send pipelines of their own, enable client pipelines for presets only
+(`allowed: [presets]`) and limit the plugins of each preset to the roles
+that may use it (`roles` in `plugins.available`; an empty list, the
+default, means any authenticated caller). Tasks without the tag
+`gateway.pipeline` keep the default pipeline. For example, a preset
+`locality` that routes by distance to the input data, for callers with the
+role `user`, with random routing as the default and as the fallback (for
+the database, see [Routing by distance to the data](#routing-by-distance-to-the-data-opt-in)):
+
+```yaml
+plugins:
+  available:
+    generic.routing.random:
+      distribution: foca-plugin-generic-routing-random
+    tes.routing.distance:
+      distribution: foca-plugin-tes-routing-distance
+      roles: [user]
+      config:
+        provider: offline
+        database: /opt/geoip/dbip-city-lite.mmdb
+  pipeline:
+    - id: route
+      alternatives:
+        - plugin: generic.routing.random
+  presets:
+    locality:
+      - id: route
+        alternatives:
+          - plugin: tes.routing.distance
+          - plugin: generic.routing.random
+  client_pipelines:
+    enabled: true
+    allowed: [presets]
+```
+
+A client then opts a task into the preset with the tag
+`"gateway.pipeline": "locality"`; a caller without the role gets
+`400 Bad Request`. `GET /ga4gh/tes/v1/plugins` lists the presets that the
+caller may choose. A preset replaces the default pipeline, so steps that
+must run for every task, such as policies, belong in each preset too, or
+in `plugins.client_pipelines.prepend` (see FOCA's documentation).
+
+### Tag contract for clients
+
+The tags below are a contract between clients and proTES, not part of the
+TES specification: TES tags are a string map that any TES client can set,
+and the specification leaves their meaning to implementations. A client that sends a
+task to proTES and opts into a preset accepts that proTES may change the
+task as the preset says (for example, which TES instance runs it); TES
+instances run the task that they get. The contract is **experimental**:
+names and values may change, and it may later become a formal extension of
+proTES (data models or endpoints) once the tags have been used in practice.
+
+| | `gateway.pipeline` | `data.release` |
+| --- | --- | --- |
+| Values | the name of a preset (for example `locality`), or, if the admin allows inline pipelines, a pipeline as JSON | `true` |
+| Set by | the client that submits the task, for all tasks of a run or per task | the author of the workflow, on the steps whose outputs may leave the site that computed them (for example, the step that writes an anonymised summary) |
+| Who may use it | the deployment's admin decides: which presets exist, and which roles may choose them (see [Presets for roles](#presets-for-roles)) | anyone; the tag is a statement of the workflow's author, not a permission |
+| What proTES does | runs the preset instead of the default pipeline and records it in the gateway tags (`gateway.pipeline_source`, see [Gateway tags](api.md#gateway-tags)); TES instances don't get the tag | nothing yet: it stores the tag with the task and passes it to the TES instance like any other tag of the client |
+| Status | available | planned: a plugin that keeps outputs of tasks without the tag at their site ([foca-plugins#117](https://github.com/elixir-cloud-aai/foca-plugins/issues/117)) |
+
+How clients set the tags:
+
+- **TES clients**, such as `curl` or py-tes, set them in the task's `tags`
+  (see the examples above).
+- **Workflow engines** that send tasks to a TES set the tags of their
+  configuration on each task, for example Nextflow's
+  [nf-ga4gh](https://github.com/nextflow-io/nf-ga4gh#readme) plugin
+  (`tags` in its `tes` scope). That fits `gateway.pipeline`, which usually
+  applies to all tasks of a run. Marking single steps with `data.release`
+  needs tags per step, which depends on what the engine offers.
+- **WES servers** that send the tasks of their runs to proTES can copy
+  tags of a run onto its tasks, for example the `forward_run_tags` setting
+  of the [elixir-cloud-aai fork of
+  Conquest](https://github.com/elixir-cloud-aai/conquest#readme), so that
+  users choose the preset when they start a run.
+
 ### Pinning tasks to a TES instance
 
 Some tasks must run at one TES instance and nowhere else, e.g., the tasks
