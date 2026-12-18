@@ -18,7 +18,7 @@ FROM elixircloud/foca:0.23.0-py3.13@sha256:a3b53a07399a1e6c8d9ea192f6b6cd6b16db1
 ## CVE-2026-115819 and others; fixed by 2.41-12+deb13u6) and shadow
 ## (`login.defs` and `passwd` 1:4.17.4-2+deb13u1: CVE-2026-150246; fixed by
 ## 1:4.17.5-0+deb13u1), all fixed in Debian, which no FOCA release image has
-## yet (elixir-cloud-aai/foca#850; FOCA's dated dev images have the fixes).
+## yet (elixir-cloud-aai/foca#850, #611; FOCA's dated dev images have them).
 ## These packages are thus the newest of the build time, not those of the
 ## pinned image: the upgrade (and its test,
 ## `test_base_stage_upgrades_os_packages`) can go with the move to a FOCA
