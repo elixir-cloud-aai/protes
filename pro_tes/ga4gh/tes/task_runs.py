@@ -82,6 +82,7 @@ from pro_tes.gateway import (
 )
 from pro_tes.identity import get_acting_for, identity_tags, sends_identity
 from pro_tes.limits import check_task_limits
+from pro_tes.stages.source import CANCEL_REQUESTED_FIELD, STAGES_FIELD, start_fields
 from pro_tes.tasks.track_task_progress import (
     CANCELED_AT_FIELD,
     task__track_task_progress,
@@ -168,6 +169,8 @@ class _Accepted(NamedTuple):
         response: Response of the backend.
         remote_task_id: Identifier of the task at the backend.
         tes_version: TES version that the task was relayed in.
+        identity: Identity tags of the submitter that the task was relayed
+            with (empty if the backend gets none).
     """
 
     attempt: Attempt
@@ -175,6 +178,7 @@ class _Accepted(NamedTuple):
     response: BackendResponse
     remote_task_id: str
     tes_version: str
+    identity: dict[str, str]
 
 
 # Answers of backends to the cancel of a task that they no longer have
@@ -639,8 +643,9 @@ class TaskRuns:
                     attempt.outbound.payload, prefix=prefix, version=version
                 )
                 entry = backend_entry(attempt.backend)
-                if identity and sends_identity(entry):
-                    task.tags = {**(task.tags or {}), **identity}
+                sent = identity if identity and sends_identity(entry) else {}
+                if sent:
+                    task.tags = {**(task.tags or {}), **sent}
                 cli = client_for(attempt.backend, entry=entry)
                 remote_task_id, response = cli.forward(
                     attempt.outbound,
@@ -692,6 +697,7 @@ class TaskRuns:
                 response=response,
                 remote_task_id=remote_task_id,
                 tes_version=str(version),
+                identity=sent,
             )
         # the attempts end with a success, or raise
         raise RuntimeError("Forwarding ended without outcome")
@@ -721,7 +727,7 @@ class TaskRuns:
                 rejected the response, or a step of it failed; the task is
                 kept (and tracked).
         """
-        attempt, cli, response, remote_task_id, tes_version = accepted
+        attempt, cli, response, remote_task_id, tes_version, sent = accepted
         tes_url = attempt.backend.url
         logger.info(
             "Task '%s' successfully forwarded to TES endpoint hosted at:"
@@ -738,6 +744,13 @@ class TaskRuns:
             remote_task_id=remote_task_id,
             tes_version=tes_version,
         )
+        # before the tracking starts, which asks the plugins once the first
+        # stage finished (cf. :py:mod:`pro_tes.stages`)
+        stage_fields = start_fields(sent)
+        if stage_fields:
+            db_connector.collection.update_one(
+                {"worker_id": db_document.worker_id}, {"$set": stage_fields}
+            )
         response.client_payload = {"id": db_document.task.id}
         failed: Exception | None = None
         try:
@@ -1077,6 +1090,22 @@ class TaskRuns:
                 db_document.worker_id,
                 url,
             )
+            if isinstance(document.get(STAGES_FIELD), dict):
+                # stored first, so that the tracking doesn't send another
+                # stage meanwhile, or cancels it (cf. :py:mod:`pro_tes.stages`);
+                # then the current stage is canceled
+                self.db_client.update_one(
+                    {
+                        "worker_id": db_document.worker_id,
+                        CANCEL_REQUESTED_FIELD: {"$exists": False},
+                    },
+                    {"$set": {CANCEL_REQUESTED_FIELD: time.time()}},
+                )
+                document, db_document = self._find_task(id=id)
+                task_id = (
+                    self._remote_task_id(document=document, db_document=db_document)
+                    or task_id
+                )
             cli = create_client(
                 host=db_document.tes_endpoint.host,
                 base_path=db_document.tes_endpoint.base_path,
