@@ -463,26 +463,31 @@ A client then opts a task into the preset with the tag
 `400 Bad Request`. `GET /ga4gh/tes/v1/plugins` lists the presets that the
 caller may choose. A preset replaces the default pipeline, so steps that
 must run for every task, such as policies, belong in each preset too, or
-in `plugins.client_pipelines.prepend` (see FOCA's documentation).
+in `plugins.client_pipelines.prepend` (see [per-request
+choices](https://foca.readthedocs.io/en/latest/configuration/plugins/#per-request-choices)
+in FOCA's documentation). With the example above, the app warns on startup
+that `client_pipelines.prepend` lacks the step `route`: this is expected,
+as the preset routes the task itself and the default pipeline has no
+other steps.
 
 ### Tag contract for clients
 
 The tags below are a contract between clients and proTES, not part of the
 TES specification: TES tags are a string map that any TES client can set,
-and the specification leaves their meaning to implementations. A client that sends a
-task to proTES and opts into a preset accepts that proTES may change the
-task as the preset says (for example, which TES instance runs it); TES
-instances run the task that they get. The contract is **experimental**:
+and the specification leaves their meaning to implementations. A client
+that sends a task to proTES and opts into a preset accepts that proTES may
+change the task as the preset says (for example, which TES instance runs
+it); TES instances run the task that they get. The contract is **experimental**:
 names and values may change, and it may later become a formal extension of
 proTES (data models or endpoints) once the tags have been used in practice.
 
 | | `gateway.pipeline` | `data.release` |
 | --- | --- | --- |
-| Values | the name of a preset (for example `locality`), or, if the admin allows inline pipelines, a pipeline as JSON | `true` |
-| Set by | the client that submits the task, for all tasks of a run or per task | the author of the workflow, on the steps whose outputs may leave the site that computed them (for example, the step that writes an anonymised summary) |
+| Values | the name of a preset (for example `locality`), or, if the admin allows inline pipelines, a pipeline as JSON | `true` (planned; may change with the plugin below) |
+| Set by | the client that submits the task, for all tasks of a run or per task | the author of the workflow, on the steps whose outputs may leave the site that computed them (for example, the step that writes an anonymized summary) |
 | Who may use it | the deployment's admin decides: which presets exist, and which roles may choose them (see [Presets for roles](#presets-for-roles)) | anyone; the tag is a statement of the workflow's author, not a permission |
 | What proTES does | runs the preset instead of the default pipeline and records it in the gateway tags (`gateway.pipeline_source`, see [Gateway tags](api.md#gateway-tags)); TES instances don't get the tag | nothing yet: it stores the tag with the task and passes it to the TES instance like any other tag of the client |
-| Status | available | planned: a plugin that keeps outputs of tasks without the tag at their site ([foca-plugins#117](https://github.com/elixir-cloud-aai/foca-plugins/issues/117)) |
+| Status | available | planned: an egress policy plugin that routes a task to the site of its inputs that are not releasable, or refuses it ([foca-plugins#117](https://github.com/elixir-cloud-aai/foca-plugins/issues/117)) |
 
 How clients set the tags:
 
