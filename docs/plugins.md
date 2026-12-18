@@ -459,9 +459,11 @@ plugins:
 ```
 
 A client then opts a task into the preset with the tag
-`"gateway.pipeline": "locality"`; a caller without the role gets
-`400 Bad Request`. `GET /ga4gh/tes/v1/plugins` lists the presets that the
-caller may choose. A preset replaces the default pipeline, so steps that
+`"gateway.pipeline": "locality"`. A caller who may create tasks but lacks
+the preset's role gets `400 Bad Request`; a caller who may not create tasks
+at all (under the default access-control policy, one without the `user`
+role) gets `403 Forbidden` before the preset is checked.
+`GET /ga4gh/tes/v1/plugins` lists the presets that the caller may choose. A preset replaces the default pipeline, so steps that
 must run for every task, such as policies, belong in each preset too, or
 in `plugins.client_pipelines.prepend` (see [per-request
 choices](https://foca.readthedocs.io/en/latest/configuration/plugins/#per-request-choices)
