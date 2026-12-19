@@ -95,7 +95,7 @@ New values (see the [chart's README](deployment.md#volumes-of-your-own)):
 own into the app and, unless `worker.extraVolumes` or
 `worker.extraVolumeMounts` is set, the worker (e.g., a GeoIP database for
 routing by distance, which the worker needs only if a plugin defines
-`on_task_finished`); `protes.extraEnvFrom`,
+`on_task_finished` or `on_stage_finished`); `protes.extraEnvFrom`,
 `protes.rolloutOnSecrets`, `protes.autoscaling`,
 `protes.topologySpreadConstraints`, `protes.ingress.https.issuerKind` and
 `worker.startupProbe`.
@@ -110,7 +110,10 @@ Nothing changes without such a plugin. With one, new tasks get the field
 first (see [Task stages](operations.md#task-stages)); tasks created
 before get no stages. Workers of 0.10.0 don't know stages: they would
 finish such a task with its first stage and never ask the plugins, so stop
-all of them before a plugin with the hook is enabled. Instances of 0.10.0
+all of them before a plugin with the hook is enabled. API instances of
+0.10.0 cancel such tasks without storing the request first; proTES then
+sends no further stage either, but a stage being sent at that moment may
+run on until its cancel, so enable the plugin after the upgrade. Instances of 0.10.0
 refuse the new setting `custom.task_stages`: add it to a config that they
 share only once no instance of 0.10.0 runs anymore.
 

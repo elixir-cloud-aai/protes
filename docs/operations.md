@@ -263,7 +263,7 @@ the API name the TES instances that were tried.
 
 ## Task stages
 
-Tasks created while a plugin of `plugins.available` defines the hook
+Tasks created while an enabled plugin of `plugins.available` defines the hook
 `on_stage_finished` have stages (see [Finished
 stages](plugins.md#finished-stages)): when a stage finishes, a plugin may
 have proTES send another task to the same TES instance, tracked by the same

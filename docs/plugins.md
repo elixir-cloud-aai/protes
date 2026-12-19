@@ -199,7 +199,7 @@ sends one more task, a new **stage**, to the same TES instance.
 
 Each task has one remote task per stage. The first stage (`first`) is the
 task as proTES forwarded it; a plugin may start further stages. Only tasks
-created while a plugin of `plugins.available` defines the hook have stages
+created while an enabled plugin of `plugins.available` defines the hook have stages
 (the field `stages` of their document, see [Task
 stages](operations.md#task-stages)); without such a plugin, nothing changes.
 
@@ -262,7 +262,11 @@ Answers:
   never see them.
 
 Errors, timeouts and answers of another form are logged (without the event)
-and count as `None`. Each call runs in a thread of its own with the
+and count as `None`. The hook may be called more than once for the same
+stage (for example, if a worker is lost after the call, or a poll is
+delivered again), so plugins must be idempotent; once the next stage was
+sent, further calls for the earlier one are not made, and their answers
+would change nothing. Each call runs in a thread of its own with the
 plugin's store, for at most `custom.task_stages.timeout` seconds (5 by
 default, at most 60; see [Plugins](configuration.md#plugins)). As for
 finished tasks, the worker then loads all plugins of `plugins.available`,
@@ -275,8 +279,8 @@ What the owner sees:
   it is never `QUEUED` again.
 - The task's identifier stays the same; its logs are those of the last
   stage (with fewer executor logs if a plugin keeps only some).
-- The usage record and the estimate of energy and emissions add up all
-  stages; the provenance names the later stages (`stages`).
+- The usage record, and so its estimate of energy and emissions, adds up
+  all stages; the provenance names the later stages (`stages`).
 - `on_task_finished` fires once, after the last stage.
 
 Rules of the stages:
@@ -286,13 +290,22 @@ Rules of the stages:
   is logged and ignored, and the task finishes as its last stage did.
 - A poll acts only on the current stage: polls of an earlier stage, late or
   delivered again, change nothing.
-- If the owner cancels the task between stages, the next stage isn't sent,
-  and the task ends as `CANCELED`; a stage sent while the cancel request
-  came in is canceled at the TES instance.
-- If the TES instance refuses the next stage, the task ends as
-  `SYSTEM_ERROR`. If a worker was lost while it sent a stage, so that it is
-  unknown whether the instance has it, the task also ends as
-  `SYSTEM_ERROR`, after 300 seconds, and is never sent again.
+- If the task is being canceled when a plugin asks for the next stage (its
+  owner canceled it, or proTES did, for example after it was stuck), the
+  next stage isn't sent, and the task ends as `CANCELED`; a stage sent
+  while the cancel came in is canceled at the TES instance and tracked
+  until it ended. Plugins that answer `None` or keep executor logs finish
+  the task in the stage's own final state, as without stages. A cancel
+  request is kept even if canceling the current stage at its TES instance
+  failed (the owner gets an error): no further stage is sent for the task.
+- If sending the next stage fails (the TES instance refuses it, or its
+  answer proves neither that it has the stage nor that it hasn't, for
+  example a server error or a timeout), the task ends as `SYSTEM_ERROR`. If
+  a worker was lost while it sent a stage, the task also ends as
+  `SYSTEM_ERROR`, after 300 seconds, and the stage is never sent again. In
+  both cases of an unknown outcome, the stage may run at the TES instance
+  without being tracked, as a first stage may whose forwarding had an
+  unknown outcome.
 - A next stage that can't be relayed (for example, a task that the TES
   version of the instance can't express) is logged, and the task finishes
   as its last stage did.
@@ -304,8 +317,9 @@ learn from stages to anyone but the owner (see [Finished
 tasks](#finished-tasks)).
 
 The event, the answers and the calls (`pro_tes.stages.event`,
-`pro_tes.stages.hooks`) depend on FOCA only, so that they can move to
-FOCA's plugin engine; the stages themselves come from the task tracking of
+`pro_tes.stages.hooks`) depend only on FOCA and on the events of finished
+tasks (`pro_tes.events`), so that they can move to FOCA's plugin engine
+with them; the stages themselves come from the task tracking of
 proTES' Celery worker (`pro_tes.stages.source`).
 
 ## Pipelines
@@ -394,8 +408,9 @@ which the image doesn't contain: add it in an image derived from that of
 proTES (see [Plugin images](plugin-images.md)), or, with the Helm chart,
 mount it read-only from a volume of your own into the app (see [Volumes of
 your own](deployment.md#volumes-of-your-own); the Celery worker runs no
-plugins and needs no copy, unless a plugin defines `on_task_finished`, see
-[Finished tasks](#finished-tasks)), and set it in the overlay (`offline` is
+plugins and needs no copy, unless a plugin defines `on_task_finished` or
+`on_stage_finished`, see [Finished tasks](#finished-tasks) and [Finished
+stages](#finished-stages)), and set it in the overlay (`offline` is
 the default provider of the plugin; it needs the database, and the app
 doesn't start without the file):
 

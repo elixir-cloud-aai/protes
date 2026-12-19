@@ -496,9 +496,9 @@ custom:
   # timeouts are logged only (see `docs/plugins.md`, Finished tasks)
   task_events:
     timeout: 5
-  # Stages of tasks: only if a plugin of `plugins.available` defines the hook
-  # `on_stage_finished`, the Celery worker calls it, in the plugins that ran
-  # for a task, once a stage of the task finished at its TES instance and
+  # Stages of tasks: only if an enabled plugin of `plugins.available` has the
+  # hook `on_stage_finished`, the Celery worker calls it, in the plugins that
+  # ran for a task, once a stage of the task finished at its TES instance and
   # before anything of it is stored; a plugin may answer with another stage,
   # a new task at the same TES instance. `max_stages` (1 to 10) limits the
   # stages of one task, the first one included; each call takes at most

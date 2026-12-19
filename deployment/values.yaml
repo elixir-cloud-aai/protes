@@ -88,6 +88,12 @@ config:
     # may take (default: 5; see docs/plugins.md, Finished tasks)
     # task_events:
     #   timeout: 2
+    # Example: most stages of one task, the first one included, and seconds
+    # that each call of a plugin's hook `on_stage_finished` may take
+    # (defaults: 2 and 5; see docs/plugins.md, Finished stages)
+    # task_stages:
+    #   max_stages: 2
+    #   timeout: 2
     # Examples:
     # tes:
     #   # Identity provider of the client of proTES (credentials from
@@ -661,8 +667,9 @@ worker:
   # neither is set; `[]` for none. The worker runs no plugins, so it needs no
   # mount of their data (e.g., a GeoIP database), but one of files that it
   # reads itself (e.g., a CA bundle for TES instances); unless a plugin
-  # defines the hook `on_task_finished`: then the worker loads all plugins,
-  # and needs their files too (see docs/plugins.md, Finished tasks)
+  # defines the hook `on_task_finished` or `on_stage_finished`: then the
+  # worker loads all plugins, and needs their files too (see
+  # docs/plugins.md, Finished tasks and Finished stages)
   # extraVolumes: []
   # extraVolumeMounts: []
 
