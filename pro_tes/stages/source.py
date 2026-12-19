@@ -10,6 +10,8 @@ stored document then has the field `stages`:
   stage was sent with, if its backend gets them, added to later stages too;
 - `history`: the finished earlier stages (name, number, remote identifier,
   final state, times of their task logs and sizes of their outputs);
+- `finishing`: the remote identifier of the stage that a run of the poll
+  decided to finish the task with: no run sends a next stage after it;
 - `sending`: present while the next stage is sent (name, number, time): if
   a poll of the same remote task finds it older than `SENDING_GRACE`
   seconds, the outcome of sending is unknown, and the task ends as
@@ -59,6 +61,7 @@ logger = logging.getLogger(__name__)
 
 STAGES_FIELD = "stages"
 SENDING_FIELD = "stages.sending"
+FINISHING_FIELD = "stages.finishing"
 CANCEL_REQUESTED_FIELD = "tracking.cancel_requested"
 # as in the tracking (cf. :py:mod:`pro_tes.tasks.track_task_progress`)
 CLAIM_FIELD = "tracking.claim"
@@ -391,7 +394,7 @@ def finished(
             document=document,
             answer=answer,
         )
-    if isinstance(outcome, Done) and not _current(collection, kwargs, claim):
+    if isinstance(outcome, Done) and not _finishing(collection, kwargs, claim):
         # another run took over while the plugins were asked, and may have
         # sent the next stage: the end of this one is no longer the task's
         logger.debug("[%s] Stage no longer current: not finished", kwargs["worker_id"])
@@ -399,10 +402,16 @@ def finished(
     return outcome
 
 
-def _current(
+def _finishing(
     collection: Collection[dict[str, Any]], kwargs: dict[str, Any], claim: str
 ) -> bool:
-    """Check whether a run of a poll still holds the stage that it polled.
+    """Mark the stage that a run of a poll polled as the task's last.
+
+    Only while the run holds the tracking, the stage is current and no next
+    stage is being sent; from then on, no run sends a next stage after it
+    (cf. :py:func:`_start`), so that the end that the run stores stays the
+    task's. Other runs may still finish the same stage (e.g., if this run is
+    lost before it stored the end).
 
     Args:
         collection: Database collection of the tasks.
@@ -410,21 +419,19 @@ def _current(
         claim: Token of the run of the poll.
 
     Returns:
-        Whether the run holds the tracking, the stage is current, and no next
-        stage is being sent.
+        Whether the stage is marked.
     """
-    return (
-        collection.find_one(
-            {
-                "worker_id": kwargs["worker_id"],
-                CLAIM_FIELD: claim,
-                "tes_endpoint.task_id": kwargs["remote_task_id"],
-                SENDING_FIELD: {"$exists": False},
-            },
-            projection={"_id": True},
-        )
-        is not None
+    remote_id = kwargs["remote_task_id"]
+    marked = collection.update_one(
+        {
+            "worker_id": kwargs["worker_id"],
+            CLAIM_FIELD: claim,
+            "tes_endpoint.task_id": remote_id,
+            SENDING_FIELD: {"$exists": False},
+        },
+        {"$set": {FINISHING_FIELD: remote_id}},
     )
+    return bool(marked.matched_count)
 
 
 def _cancel_in(document: dict[str, Any]) -> bool:
@@ -449,15 +456,23 @@ def _blocked(document: dict[str, Any], kwargs: dict[str, Any]) -> Outcome | None
         kwargs: Arguments of the poll.
 
     Returns:
-        `Stale` if the poll is of an earlier stage, or another run may still
-        send the next one; `Failed` if a lost run may have sent it; `None`
-        if the poll may act.
+        `Started` with the current stage if the poll is of an earlier one
+        (the run that holds the tracking polls the current stage next);
+        `Stale` if another run may still send the next stage; `Failed` if a
+        lost run may have sent it; `None` if the poll may act.
     """
     worker_id = kwargs["worker_id"]
-    if (document.get("tes_endpoint") or {}).get("task_id") != kwargs["remote_task_id"]:
-        logger.debug("[%s] Poll of an earlier stage", worker_id)
-        return Stale()
     sending = (document.get(STAGES_FIELD) or {}).get("sending")
+    current = (document.get("tes_endpoint") or {}).get("task_id")
+    if current != kwargs["remote_task_id"]:
+        if sending or not current:
+            logger.debug("[%s] Poll of an earlier stage", worker_id)
+            return Stale()
+        # the run holds the tracking (e.g., a poll scheduled by a run that
+        # took over while the stage was sent): it goes on with the current
+        # stage, as no other run may schedule its polls
+        logger.debug("[%s] Poll of an earlier stage: polling %r", worker_id, current)
+        return Started(remote_task_id=current)
     if not sending:
         return None
     if time.time() - sending.get("at", 0) < SENDING_GRACE:
@@ -655,15 +670,27 @@ def _start(
             CLAIM_FIELD: claim,
             "tes_endpoint.task_id": remote_id,
             SENDING_FIELD: {"$exists": False},
+            # another run of the poll decided to finish the task with it
+            FINISHING_FIELD: {"$ne": remote_id},
             CANCEL_REQUESTED_FIELD: {"$exists": False},
             "task.state": {"$nin": list(CANCEL_STATES)},
         },
         {"$set": {SENDING_FIELD: sending}},
     )
     if not marked.modified_count:
-        return (
-            _canceled(response) if _cancel_requested(collection, worker_id) else Stale()
-        )
+        if _cancel_requested(collection, worker_id):
+            return _canceled(response)
+        if collection.find_one(
+            {"worker_id": worker_id, FINISHING_FIELD: remote_id},
+            projection={"_id": True},
+        ):
+            logger.info(
+                "[%s] Stage %r not started: the task finishes with this one",
+                worker_id,
+                name,
+            )
+            return Done(response)
+        return Stale()
     try:
         new_id, _ = cli.forward(
             OutboundRequest(
@@ -785,8 +812,10 @@ def _cancel(cli: Any, worker_id: str, remote_id: str) -> None:
     try:
         cli.cancel_task(remote_id)
     except Exception as exc:
-        # a task being canceled is canceled again while it runs (cf.
-        # `_retry_stuck_cancel` of the tracking)
+        # not sent again, as for tasks that their owners canceled (cf.
+        # `_retry_stuck_cancel` of the tracking, for stuck tasks only): a
+        # task being canceled stays `CANCELING`, tracked until its stage
+        # ends or `max_cancel_time` passes
         logger.warning(
             "[%s] Stage %r not canceled: %s: %s",
             worker_id,

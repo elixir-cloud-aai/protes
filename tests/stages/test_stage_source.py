@@ -553,6 +553,7 @@ def test_sent_but_not_stored(
     run()
     assert client_class.canceled == ["remote-2"]
     assert stored(tasks)["tes_endpoint"]["task_id"] == "remote-1"
+    assert "sending" not in stored(tasks)["stages"]
     assert not scheduled
 
 
@@ -877,3 +878,85 @@ def test_canceling_while_sending(
     track(scheduled)
     assert client_class.canceled == ["remote-2"]
     assert stored(tasks)["task"]["state"] == "CANCELED"
+
+
+def test_takeover_before_final_store(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    host: PluginHost,
+    forwarded: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run that decided to finish a stage keeps another from sending a next one.
+
+    Another run of the poll takes over after the first decided to finish the
+    stage, but before it stored the end: it sends no further stage, and the
+    task ends as the first run stores it.
+    """
+    staged(tasks)
+    forwarded.states = ["RUNNING", "COMPLETE"]
+    numbers: list[int] = []
+
+    def answer(self: Stager, event: StageFinished, store: Any) -> Any:
+        """Finish in the first run; go on in the one that takes over."""
+        numbers.append(event.number)
+        return None if len(numbers) == 1 else NEXT
+
+    monkeypatch.setattr(Stager, "on_stage_finished", answer)
+    store_final = tracking._store_final
+
+    def taken_over(**kwargs: Any) -> None:
+        """Let another run of the poll take over, then store the end."""
+        monkeypatch.setattr(tracking, "_store_final", store_final)
+        run()
+        store_final(**kwargs)
+
+    monkeypatch.setattr(tracking, "_store_final", taken_over)
+    run()
+    assert not forwarded.requests
+    document = stored(tasks)
+    assert document["task"]["state"] == "COMPLETE"
+    assert document["tes_endpoint"]["task_id"] == "remote-1"
+    assert not scheduled
+
+
+def test_takeover_while_sending(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    host: PluginHost,
+    forwarded: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A poll that took over while a stage was sent goes on with that stage.
+
+    The poll is delivered again while the next stage is sent, and the
+    backend fails it once, so it schedules a poll of the earlier stage: that
+    poll tracks the stage that was sent, which finishes the task.
+    """
+    staged(tasks)
+    ANSWERS["a.stager"] = NEXT
+    get_task = client_class.get_task
+
+    def during() -> None:
+        """Deliver the poll again; the backend fails it once."""
+
+        def failing(self: FakeClient, task_id: str, view: str = "BASIC") -> Any:
+            monkeypatch.setattr(client_class, "get_task", get_task)
+            raise requests.HTTPError("502")
+
+        monkeypatch.setattr(client_class, "get_task", failing)
+        redelivered()
+
+    forwarded.during = during
+    forwarded.states = ["RUNNING", "COMPLETE"]
+    run()
+    for _ in range(10):
+        if not scheduled:
+            break
+        call = scheduled.pop(0)
+        run(**call["kwargs"])
+    document = stored(tasks)
+    assert document["task"]["state"] == "COMPLETE"
+    assert document["tes_endpoint"]["task_id"] == "remote-2"
+    assert len(forwarded.requests) == 1
