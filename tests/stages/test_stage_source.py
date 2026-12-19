@@ -15,9 +15,11 @@ import tes
 
 from pro_tes.accounting import Accounting
 from pro_tes.config_models import CustomConfig
+from pro_tes.events import source as event_source
 from pro_tes.stages import FIRST, StageFinished, hooks, source
+from pro_tes.tasks import track_task_progress as tracking
 from tests.conftest import DB
-from tests.events.test_delivery import WithoutHook, make_host
+from tests.events.test_delivery import GOT, Recorder, WithoutHook, make_host
 from tests.stages.test_stage_event import ANSWERS, CALLS, Stager
 from tests.tasks.test_track_task_progress import (
     ARGS,
@@ -673,3 +675,205 @@ def test_unserializable_remote_task() -> None:
     """A remote task that can't be converted is seen as empty."""
     assert source._json(_Unserializable()) == {}
     assert source._json(SimpleNamespace(as_json=lambda: "[]")) == {}
+
+
+def test_task_finished_once(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    forwarded: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Plugins learn that the task finished once, after its last stage."""
+    plugin_host = make_host({"a.stager": Stager, "b.recorder": Recorder})
+    classes = {key: loaded.cls for key, loaded in plugin_host.plugins.items()}
+    monkeypatch.setattr(source, "get_host", lambda: plugin_host)
+    monkeypatch.setattr(hooks, "plugin_classes", lambda: (None, classes))
+    monkeypatch.setattr(event_source, "get_host", lambda: plugin_host)
+    monkeypatch.setattr(event_source, "plugin_classes", lambda: (None, classes))
+    GOT.clear()
+    staged(tasks)
+    forwarded.states = ["COMPLETE"]
+
+    def answer(self: Stager, event: StageFinished, store: Any) -> Any:
+        """Go on after the first stage only."""
+        return NEXT if event.number == 0 else None
+
+    monkeypatch.setattr(Stager, "on_stage_finished", answer)
+    try:
+        track(scheduled)
+    finally:
+        plugin_host.close()
+    assert len(forwarded.requests) == 1
+    finished = [event for plugin_id, event, _ in GOT if plugin_id == "b.recorder"]
+    assert [event.state for event in finished] == ["COMPLETE"]
+    assert stored(tasks)["stages"]["number"] == 1
+
+
+class Lost(BaseException):
+    """The worker is lost (e.g., killed), not an error of the poll."""
+
+
+def test_lost_after_hook(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    host: PluginHost,
+    forwarded: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A worker lost after the hook, before sending: the next run asks again.
+
+    Nothing was stored or sent, so the next stage is sent once, by the run
+    that resumes the tracking; the hook sees the stage twice.
+    """
+    staged(tasks)
+    ANSWERS["a.stager"] = NEXT
+    start = source._start
+
+    def lost(**kwargs: Any) -> Any:
+        """Be lost once, then send."""
+        monkeypatch.setattr(source, "_start", start)
+        raise Lost
+
+    monkeypatch.setattr(source, "_start", lost)
+    with pytest.raises(Lost):
+        run()
+    assert not forwarded.requests
+    assert "sending" not in stored(tasks)["stages"]
+    redelivered()
+    assert len(forwarded.requests) == 1
+    assert [event.number for event in events()] == [0, 0]
+    assert stored(tasks)["stages"]["number"] == 1
+
+
+def test_tracking_fields() -> None:
+    """The stages use the field names of the tracking, which they can't import."""
+    assert (
+        source.CLAIM_FIELD,
+        source.POLL_FIELD,
+        source.CANCELED_AT_FIELD,
+        source.TRACKING_ENDED,
+    ) == (
+        tracking.CLAIM_FIELD,
+        tracking.POLL_FIELD,
+        tracking.CANCELED_AT_FIELD,
+        tracking.TRACKING_ENDED,
+    )
+    # what the tracking knows of the current stage starts again with the next
+    assert set(source.STAGE_TRACKING) == {
+        tracking.STATE_FIELD,
+        tracking.STATE_SINCE_FIELD,
+        tracking.GONE_SINCE_FIELD,
+        tracking.DISAGREEMENTS_FIELD,
+        tracking.DISAGREED_POLL_FIELD,
+        tracking.STUCK_FIELD,
+        tracking.STUCK_CANCEL_AT_FIELD,
+    }
+
+
+def test_lost_before_hook(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    host: PluginHost,
+    forwarded: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A worker lost before the hook: the next run asks it, and sends once."""
+    staged(tasks)
+    ANSWERS["a.stager"] = NEXT
+    ask = source._ask
+
+    def lost(*args: Any) -> Any:
+        """Be lost once, then ask."""
+        monkeypatch.setattr(source, "_ask", ask)
+        raise Lost
+
+    monkeypatch.setattr(source, "_ask", lost)
+    with pytest.raises(Lost):
+        run()
+    assert not CALLS
+    assert stored(tasks)["stages"]["number"] == 0
+    redelivered()
+    assert len(forwarded.requests) == 1
+    assert [event.number for event in events()] == [0]
+
+
+def test_stale_run_finishes_nothing(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    host: PluginHost,
+    forwarded: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run taken over while the plugins are asked doesn't end the task.
+
+    Another run of the poll (e.g., delivered again) sent the next stage
+    meanwhile: the end of the first stage is no longer the task's, and the
+    next stage stays tracked.
+    """
+    staged(tasks)
+    forwarded.states = ["RUNNING", "COMPLETE"]
+    numbers: list[int] = []
+
+    def answer(self: Stager, event: StageFinished, store: Any) -> Any:
+        """Let another run go on while the first is asked, then finish."""
+        numbers.append(event.number)
+        if len(numbers) == 1:
+            run()
+            return None
+        return NEXT if event.number == 0 else None
+
+    monkeypatch.setattr(Stager, "on_stage_finished", answer)
+    run()
+    document = stored(tasks)
+    assert document["task"]["state"] == "RUNNING"
+    assert document["tes_endpoint"]["task_id"] == "remote-2"
+    (call,) = scheduled
+    assert call["kwargs"]["remote_task_id"] == "remote-2"
+    track(scheduled)
+    assert stored(tasks)["task"]["state"] == "COMPLETE"
+    assert len(forwarded.requests) == 1
+
+
+def test_canceling_sends_no_stage(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    host: PluginHost,
+    forwarded: SimpleNamespace,
+) -> None:
+    """A task being canceled without a stored request gets no further stage.
+
+    As when proTES cancels a stuck task itself, or an API instance without
+    stages canceled it.
+    """
+    staged(tasks)
+    tasks.update_one(
+        {"worker_id": ARGS["worker_id"]},
+        {"$set": {"task.state": "CANCELING", "tracking.canceled_at": time.time()}},
+    )
+    client_class.states = ["CANCELED"]
+    ANSWERS["a.stager"] = NEXT
+    run()
+    assert not forwarded.requests
+    assert stored(tasks)["task"]["state"] == "CANCELED"
+
+
+def test_canceling_while_sending(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    host: PluginHost,
+    forwarded: SimpleNamespace,
+) -> None:
+    """A task set to `CANCELING` while the next stage is sent cancels it."""
+    staged(tasks)
+    ANSWERS["a.stager"] = NEXT
+    forwarded.during = lambda: tasks.update_one(
+        {"worker_id": ARGS["worker_id"]},
+        {"$set": {"task.state": "CANCELING", "tracking.canceled_at": time.time()}},
+    )
+    forwarded.states = ["RUNNING", "CANCELED"]
+    track(scheduled)
+    assert client_class.canceled == ["remote-2"]
+    assert stored(tasks)["task"]["state"] == "CANCELED"

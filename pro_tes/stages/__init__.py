@@ -14,8 +14,9 @@ an executor and reads its line from the logs):
 - :py:mod:`pro_tes.stages.source`: proTES' source of finished stages, its
   task tracking, which sends the next stage and tracks it.
 
-The event, the answers and the hooks depend on FOCA only, so that they can
-move to FOCA's plugin engine. The source depends on the task tracking of
+The event, the answers and the hooks depend only on FOCA and on the events
+of finished tasks (:py:mod:`pro_tes.events`), so that they can move to
+FOCA's plugin engine with them. The source depends on the task tracking of
 the Celery worker, which a slim gateway without workers would not have.
 """
 

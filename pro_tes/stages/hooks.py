@@ -57,8 +57,8 @@ def enabled() -> bool:
     Without loading the plugins (cf. :py:func:`foca.plugins.runtime.plugin_classes`).
 
     Returns:
-        Whether a plugin class of `plugins.available` defines the hook; `False`
-        if they can't be read.
+        Whether an enabled plugin class of `plugins.available` defines the
+        hook; `False` if they can't be read.
     """
     try:
         return any_hook(plugin_classes()[1])

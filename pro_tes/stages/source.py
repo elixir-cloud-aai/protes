@@ -42,6 +42,7 @@ import attr
 from foca import get_custom_config
 from foca.plugins import OutboundRequest
 from foca.plugins.runtime import get_host
+from pymongo import ReturnDocument
 from pymongo.collection import Collection
 import tes
 
@@ -77,6 +78,10 @@ STAGE_TRACKING = (
 # Seconds after which a stage being sent is taken as lost (its worker, e.g.);
 # before, another run of the poll may still send it
 SENDING_GRACE = 300
+# States of tasks whose cancel was requested (also by proTES itself, cf.
+# `_stuck_canceling` of the tracking, or by an API instance without stages):
+# no further stage is sent
+CANCEL_STATES = (TesState.CANCELING.value, TesState.CANCELED.value)
 # States of later stages that the owner sees as `RUNNING`
 EARLY_STATES = frozenset({TesState.QUEUED.value, TesState.INITIALIZING.value})
 PROJECTION = {
@@ -181,7 +186,7 @@ def _owner_task(document: dict[str, Any]) -> dict[str, Any]:
     return task
 
 
-def _keep(response: Any, keep: tuple[tuple[int, ...], ...]) -> Any:
+def _with_executor_logs(response: Any, keep: tuple[tuple[int, ...], ...]) -> Any:
     """Get a copy of a finished task with fewer executor logs.
 
     Args:
@@ -369,16 +374,70 @@ def finished(
     if blocked is not None:
         return blocked
     answer = _ask(document, kwargs, response, full)
+    outcome: Outcome
     if isinstance(answer, Finish):
-        return Done(response if answer.keep is None else _keep(response, answer.keep))
-    return _go_on(
-        collection=collection,
-        cli=cli,
-        kwargs=kwargs,
-        claim=claim,
-        response=response,
-        document=document,
-        answer=answer,
+        outcome = Done(
+            response
+            if answer.keep is None
+            else _with_executor_logs(response, answer.keep)
+        )
+    else:
+        outcome = _go_on(
+            collection=collection,
+            cli=cli,
+            kwargs=kwargs,
+            claim=claim,
+            response=response,
+            document=document,
+            answer=answer,
+        )
+    if isinstance(outcome, Done) and not _current(collection, kwargs, claim):
+        # another run took over while the plugins were asked, and may have
+        # sent the next stage: the end of this one is no longer the task's
+        logger.debug("[%s] Stage no longer current: not finished", kwargs["worker_id"])
+        return Stale()
+    return outcome
+
+
+def _current(
+    collection: Collection[dict[str, Any]], kwargs: dict[str, Any], claim: str
+) -> bool:
+    """Check whether a run of a poll still holds the stage that it polled.
+
+    Args:
+        collection: Database collection of the tasks.
+        kwargs: Arguments of the poll.
+        claim: Token of the run of the poll.
+
+    Returns:
+        Whether the run holds the tracking, the stage is current, and no next
+        stage is being sent.
+    """
+    return (
+        collection.find_one(
+            {
+                "worker_id": kwargs["worker_id"],
+                CLAIM_FIELD: claim,
+                "tes_endpoint.task_id": kwargs["remote_task_id"],
+                SENDING_FIELD: {"$exists": False},
+            },
+            projection={"_id": True},
+        )
+        is not None
+    )
+
+
+def _cancel_in(document: dict[str, Any]) -> bool:
+    """Check whether a stored task's cancel was requested.
+
+    Args:
+        document: Stored task.
+
+    Returns:
+        Whether a cancel request is stored, or the task is being canceled.
+    """
+    return (document.get("tracking") or {}).get("cancel_requested") is not None or (
+        (document.get("task") or {}).get("state") in CANCEL_STATES
     )
 
 
@@ -455,6 +514,23 @@ def _ask(
     return ask(host, event.plugins, event, timeout)
 
 
+@dataclass(frozen=True)
+class _Next:
+    """Next stage of a task, to be sent.
+
+    Attributes:
+        answer: The plugin's answer.
+        number: Number of the stage.
+        task: The task to send, as it is relayed.
+        stages: Stored stages of the task (`stages`).
+    """
+
+    answer: NextStage
+    number: int
+    task: tes.Task
+    stages: dict[str, Any]
+
+
 def _go_on(
     collection: Collection[dict[str, Any]],
     cli: Any,
@@ -492,7 +568,7 @@ def _go_on(
             max_stages,
         )
         return Done(response)
-    if (document.get("tracking") or {}).get("cancel_requested") is not None:
+    if _cancel_in(document):
         return _canceled(response)
     outbound = _outbound(answer, document, get_host().conf.tags.prefix, worker_id)
     if outbound is None:
@@ -505,23 +581,6 @@ def _go_on(
         response=response,
         stage=_Next(answer=answer, number=number, task=outbound, stages=stages),
     )
-
-
-@dataclass(frozen=True)
-class _Next:
-    """Next stage of a task, to be sent.
-
-    Attributes:
-        answer: The plugin's answer.
-        number: Number of the stage.
-        task: The task to send, as it is relayed.
-        stages: Stored stages of the task (`stages`).
-    """
-
-    answer: NextStage
-    number: int
-    task: tes.Task
-    stages: dict[str, Any]
 
 
 def _outbound(
@@ -597,6 +656,7 @@ def _start(
             "tes_endpoint.task_id": remote_id,
             SENDING_FIELD: {"$exists": False},
             CANCEL_REQUESTED_FIELD: {"$exists": False},
+            "task.state": {"$nin": list(CANCEL_STATES)},
         },
         {"$set": {SENDING_FIELD: sending}},
     )
@@ -622,15 +682,20 @@ def _start(
             query={"worker_id": worker_id, SENDING_FIELD: sending},
             message=f"proTES couldn't send stage {name!r} of the task",
         )
-    stored = collection.update_one(
+    # the task as it was before, to know whether it was being canceled
+    before = collection.find_one_and_update(
         {
             "worker_id": worker_id,
             SENDING_FIELD: sending,
             "tes_endpoint.task_id": remote_id,
             POLL_FIELD: {"$ne": TRACKING_ENDED},
+            # e.g., stored by a run of the poll that another one took over
+            "task.state": {"$nin": States.FINISHED},
         },
         {
             "$set": {
+                # this run tracks the stage, even if another took over meanwhile
+                CLAIM_FIELD: claim,
                 "tes_endpoint.task_id": new_id,
                 "stages.number": stage.number,
                 "stages.name": name,
@@ -641,13 +706,19 @@ def _start(
             },
             "$unset": {SENDING_FIELD: "", **dict.fromkeys(STAGE_TRACKING, "")},
         },
+        projection={"_id": False, "task.state": True},
+        return_document=ReturnDocument.BEFORE,
     )
-    if not stored.modified_count:
+    if before is None:
         # e.g., the tracking ended meanwhile: the stage must not run untracked
         logger.error(
             "[%s] Stage %r sent as %r, but not stored", worker_id, name, new_id
         )
         _cancel(cli, worker_id, new_id)
+        collection.update_one(
+            {"worker_id": worker_id, SENDING_FIELD: sending},
+            {"$unset": {SENDING_FIELD: ""}},
+        )
         return Stale()
     logger.info("[%s] Stage %r sent: %s", worker_id, name, new_id)
     collection.update_one(
@@ -662,7 +733,8 @@ def _start(
             }
         },
     )
-    if _cancel_requested(collection, worker_id):
+    was_canceling = (before.get("task") or {}).get("state") in CANCEL_STATES
+    if was_canceling or _cancel_requested(collection, worker_id):
         _cancel(cli, worker_id, new_id)
         collection.update_one(
             {"worker_id": worker_id, "task.state": {"$in": States.TO_CANCEL}},
@@ -684,11 +756,18 @@ def _cancel_requested(collection: Collection[dict[str, Any]], worker_id: str) ->
         worker_id: Worker identifier of the task.
 
     Returns:
-        Whether it was (`CANCEL_REQUESTED_FIELD`).
+        Whether it was (`CANCEL_REQUESTED_FIELD`), or the task is being
+        canceled (`CANCEL_STATES`).
     """
     return (
         collection.find_one(
-            {"worker_id": worker_id, CANCEL_REQUESTED_FIELD: {"$exists": True}},
+            {
+                "worker_id": worker_id,
+                "$or": [
+                    {CANCEL_REQUESTED_FIELD: {"$exists": True}},
+                    {"task.state": {"$in": list(CANCEL_STATES)}},
+                ],
+            },
             projection={"_id": True},
         )
         is not None
