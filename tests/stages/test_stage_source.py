@@ -498,7 +498,12 @@ def test_late_poll_of_earlier_stage(
     host: PluginHost,
     forwarded: SimpleNamespace,
 ) -> None:
-    """A late or repeated poll of an earlier stage changes nothing."""
+    """A late or repeated poll of an earlier stage changes nothing.
+
+    It can't claim the tracking, which a later poll holds; the later poll
+    tracks the current stage, also if it names the earlier one (cf.
+    `test_poll_of_earlier_stage_polls_current`).
+    """
     staged(tasks)
     ANSWERS["a.stager"] = NEXT
     run()
@@ -506,7 +511,6 @@ def test_late_poll_of_earlier_stage(
     before = stored(tasks)
     client_class.states = ["EXECUTOR_ERROR"]
     redelivered()
-    run(poll=before["tracking"]["poll"], remote_task_id="remote-1")
     after = stored(tasks)
     assert after["task"] == before["task"]
     assert after["stages"] == before["stages"]
@@ -960,3 +964,127 @@ def test_takeover_while_sending(
     assert document["task"]["state"] == "COMPLETE"
     assert document["tes_endpoint"]["task_id"] == "remote-2"
     assert len(forwarded.requests) == 1
+
+
+def test_poll_of_earlier_stage_while_sending(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    host: PluginHost,
+    forwarded: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A poll of the earlier stage that runs while a stage is sent stops the chain.
+
+    The run that sends the stage then passes the tracking on: the stage is
+    tracked until the task finishes.
+    """
+    staged(tasks)
+    ANSWERS["a.stager"] = NEXT
+    get_task = client_class.get_task
+
+    def during() -> None:
+        """Take over, failing once, and run the poll scheduled meanwhile."""
+
+        def failing(self: FakeClient, task_id: str, view: str = "BASIC") -> Any:
+            monkeypatch.setattr(client_class, "get_task", get_task)
+            raise requests.HTTPError("502")
+
+        monkeypatch.setattr(client_class, "get_task", failing)
+        redelivered()
+        (call,) = scheduled
+        scheduled.clear()
+        run(**call["kwargs"])
+        assert not scheduled
+
+    forwarded.during = during
+    forwarded.states = ["RUNNING", "COMPLETE"]
+    run()
+    for _ in range(10):
+        if not scheduled:
+            break
+        call = scheduled.pop(0)
+        run(**call["kwargs"])
+    document = stored(tasks)
+    assert document["task"]["state"] == "COMPLETE"
+    assert document["tes_endpoint"]["task_id"] == "remote-2"
+
+
+def test_poll_of_earlier_stage_polls_current(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    host: PluginHost,
+    forwarded: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A poll of an earlier stage that holds the tracking polls the current one.
+
+    Not the earlier one, which its backend may no longer have.
+    """
+    staged(tasks)
+    ANSWERS["a.stager"] = NEXT
+    forwarded.states = ["RUNNING", "COMPLETE"]
+    run()
+    (call,) = scheduled
+    scheduled.clear()
+    get_task = client_class.get_task
+    polled: list[str] = []
+
+    def only_current(self: FakeClient, task_id: str, view: str = "BASIC") -> Any:
+        """Serve the current stage only."""
+        polled.append(task_id)
+        if task_id != "remote-2":
+            raise requests.HTTPError("404")
+        return get_task(self, task_id, view=view)
+
+    monkeypatch.setattr(client_class, "get_task", only_current)
+    run(**{**call["kwargs"], "remote_task_id": "remote-1"})
+    assert "remote-1" not in polled
+    assert "gone_since" not in stored(tasks)["tracking"]
+    (call,) = scheduled
+    assert call["kwargs"]["remote_task_id"] == "remote-2"
+
+
+def test_cancel_while_asked(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    host: PluginHost,
+    forwarded: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cancel requested while the plugins are asked sends no next stage."""
+    staged(tasks)
+
+    def answer(self: Stager, event: StageFinished, store: Any) -> Any:
+        """Go on, while the owner cancels the task."""
+        tasks.update_one(
+            {"worker_id": ARGS["worker_id"]},
+            {"$set": {"tracking.cancel_requested": time.time()}},
+        )
+        return NEXT
+
+    monkeypatch.setattr(Stager, "on_stage_finished", answer)
+    run()
+    assert not forwarded.requests
+    assert stored(tasks)["task"]["state"] == "CANCELED"
+
+
+@pytest.mark.parametrize(
+    ("stages", "endpoint", "expected"),
+    [
+        ({}, {"task_id": "remote-2"}, source.Started(remote_task_id="remote-2")),
+        ({"sending": {"at": time.time()}}, {"task_id": "remote-2"}, source.Stale()),
+        ({}, {}, source.Stale()),
+    ],
+)
+def test_blocked_poll_of_earlier_stage(
+    stages: dict[str, Any], endpoint: dict[str, Any], expected: Any
+) -> None:
+    """A poll of an earlier stage goes on with the current one, if there is one.
+
+    Unless the next stage is being sent; polls hardly get here, as they poll
+    the current stage from the start (cf. `source.current_stage`).
+    """
+    document = {"stages": stages, "tes_endpoint": endpoint}
+    assert source._blocked(document, {**ARGS, "remote_task_id": "remote-1"}) == expected

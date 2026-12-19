@@ -309,6 +309,39 @@ def with_earlier_stages(
     )
 
 
+def current_stage(
+    collection: Collection[dict[str, Any]], worker_id: str, remote_id: str
+) -> str | None:
+    """Get the current stage of a task whose poll names an earlier one.
+
+    E.g., a poll scheduled by a run of the poll that took over while the
+    next stage was sent: it polls the current stage instead, as the backend
+    may no longer have the earlier one.
+
+    Args:
+        collection: Database collection of the tasks.
+        worker_id: Worker identifier of the task.
+        remote_id: Identifier of the remote task that the poll names.
+
+    Returns:
+        The identifier of the remote task of the current stage, if the task
+        has stages, that is another one, and no next stage is being sent.
+    """
+    document = collection.find_one(
+        {
+            "worker_id": worker_id,
+            STAGES_FIELD: {"$type": "object"},
+            "tes_endpoint.task_id": {"$nin": [remote_id, None]},
+            SENDING_FIELD: {"$exists": False},
+        },
+        projection={"_id": False, "tes_endpoint.task_id": True},
+    )
+    if document is None:
+        return None
+    current = document["tes_endpoint"]["task_id"]
+    return current if isinstance(current, str) else None
+
+
 def later_stage(collection: Collection[dict[str, Any]], worker_id: str) -> bool:
     """Check whether a task is in a later stage (not its first).
 
@@ -721,8 +754,11 @@ def _start(
         },
         {
             "$set": {
-                # this run tracks the stage, even if another took over meanwhile
+                # this run tracks the stage, and passes the tracking on, even
+                # if another run took over meanwhile (cf. `_schedule` of the
+                # tracking)
                 CLAIM_FIELD: claim,
+                POLL_FIELD: kwargs["poll"],
                 "tes_endpoint.task_id": new_id,
                 "stages.number": stage.number,
                 "stages.name": name,

@@ -1453,6 +1453,10 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0) -
         # shut down: nothing of it ran, so it is polled as if delivered first
         logger.debug("[%s] Poll delivered again, but never started", worker_id)
         redelivered = False
+    current = stages.current_stage(collection, worker_id, kwargs["remote_task_id"])
+    if current is not None:
+        logger.debug("[%s] Poll of an earlier stage: polling %r", worker_id, current)
+        kwargs = {**kwargs, "remote_task_id": current}
     db_client = DbDocumentConnector(collection=collection, worker_id=worker_id)
 
     try:
