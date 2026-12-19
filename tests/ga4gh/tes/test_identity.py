@@ -35,7 +35,9 @@ from pro_tes.identity import (
     sends_identity,
     strip_identity_tags,
 )
+from pro_tes.stages import source as stage_source
 from tests.conftest import (
+    DB,
     ISSUER,
     OTHER_USER,
     USER,
@@ -353,6 +355,27 @@ def test_sent_to_opted_in_backend(app: FlaskApp, backend: type[FakeBackend]) -> 
             "submitter.client_id": PORTAL,
         }
     ]
+
+
+def test_kept_for_later_stages(
+    app: FlaskApp,
+    backend: type[FakeBackend],
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Tasks with stages keep the identity tags sent, for later stages."""
+    monkeypatch.setattr(stage_source, "enabled", lambda: True)
+    use_backends(app, True)
+    client = app.app.test_client()
+    headers = make_headers(claims={"client_id": PORTAL})
+    response = client.post(f"{BASE_PATH}/tasks", json=TASK, headers=headers)
+    assert response.status_code == 200
+    document = mongo_client[DB]["tasks"].find_one(
+        {"task.id": response.get_json()["id"]}
+    )
+    assert document is not None
+    assert document["stages"]["identity"] == relayed_tags(backend)[0]
+    assert document["stages"]["identity"]["submitter.sub"] == USER
 
 
 def test_sent_per_backend(app: FlaskApp, backend: type[FakeBackend]) -> None:

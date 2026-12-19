@@ -95,10 +95,28 @@ New values (see the [chart's README](deployment.md#volumes-of-your-own)):
 own into the app and, unless `worker.extraVolumes` or
 `worker.extraVolumeMounts` is set, the worker (e.g., a GeoIP database for
 routing by distance, which the worker needs only if a plugin defines
-`on_task_finished`); `protes.extraEnvFrom`,
+`on_task_finished` or `on_stage_finished`); `protes.extraEnvFrom`,
 `protes.rolloutOnSecrets`, `protes.autoscaling`,
 `protes.topologySpreadConstraints`, `protes.ingress.https.issuerKind` and
 `worker.startupProbe`.
+
+**Plugins see finished stages (new hook and setting):** a plugin that
+defines the optional hook `on_stage_finished(event, store)` sees each
+finished stage of a task before anything of it is stored, and may hide
+executor logs from its owner or have proTES send one more task, a further
+stage, to the same TES instance (see [Finished
+stages](plugins.md#finished-stages)).
+Nothing changes without such a plugin. With one, new tasks get the field
+`stages`, and a cancel request is stored as `tracking.cancel_requested`
+first (see [Task stages](operations.md#task-stages)); tasks created
+before get no stages. Workers of 0.10.0 don't know stages: they would
+finish such a task with its first stage and never ask the plugins, so stop
+all of them before a plugin with the hook is enabled. API instances of
+0.10.0 cancel such tasks without storing the request first; proTES then
+sends no further stage either, but a stage being sent at that moment may
+run on until its cancel, so enable the plugin after the upgrade. Instances
+of 0.10.0 refuse the new setting `custom.task_stages`: add it to a config
+that they share only once no instance of 0.10.0 runs anymore.
 
 ## To version 0.10.0
 

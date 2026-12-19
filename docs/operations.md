@@ -261,6 +261,46 @@ tracking of tasks, once the tasks are older than
 confirm, the task may run at a TES instance: it is kept, and the logs of
 the API name the TES instances that were tried.
 
+## Task stages
+
+Tasks created while a plugin listed in `plugins.available` defines the
+hook `on_stage_finished` have stages (see [Finished
+stages](plugins.md#finished-stages)): when a stage finishes, a plugin may
+have proTES send another task to the same TES instance, tracked by the same
+chain of polls. Their documents hold the field `stages`:
+
+- `number`, `name`: the current stage (0 and `first` for the task as it was
+  forwarded); `tes_endpoint.task_id` is the remote identifier of the
+  current stage;
+- `identity`: the identity tags of the submitter that the first stage was
+  sent with (if its TES instance gets them), added to later stages too;
+- `history`: the finished earlier stages, with their name, number, remote
+  identifier, final state, and per task log its start, end and the sizes of
+  its outputs (for the usage record);
+- `finishing`: the remote identifier of the stage that a worker decided
+  to finish the task with, so that no other run of its poll sends a next
+  stage after it;
+- `sending`: present only while a worker sends the next stage (name,
+  number, time). If a worker was lost meanwhile, it is unknown whether the
+  TES instance has that stage: after 300 seconds, the next poll ends the
+  task as `SYSTEM_ERROR`, and the stage is never sent again.
+
+A request to cancel such a task is stored first, as
+`tracking.cancel_requested`, so that no further stage is sent; then the
+current stage is canceled. The provenance of the task lists the later
+stages (`provenance.stages`: name, number and remote identifier). The logs
+of a worker name each stage that it sends (`Stage 'normal' sent`), or why
+it didn't (`not started`, `not sent`, `not stored`), with the task's worker
+identifier. To find the tasks with stages:
+
+```javascript
+// tasks in a later stage, with their history
+db.tasks.find(
+  { "stages.number": { $gt: 0 } },
+  { "task.id": 1, "task.state": 1, stages: 1 },
+)
+```
+
 ## Task owners
 
 Only the owner of a task can read and cancel it through the API, not admins

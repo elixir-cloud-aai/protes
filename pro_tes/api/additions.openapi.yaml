@@ -740,6 +740,14 @@ components:
           description: >-
             Forwarding attempts, in order: TES instance, outcome, reason,
             remote identifier and times.
+        stages:
+          type: array
+          items:
+            type: object
+          description: >-
+            Later stages of the task that plugins started (see Finished
+            stages in the plugin docs), in order: name, number and remote
+            identifier. Absent for tasks without later stages.
         final_reason:
           type: string
           nullable: true

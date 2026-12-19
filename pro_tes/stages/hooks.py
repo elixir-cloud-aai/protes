@@ -1,0 +1,130 @@
+"""Calls of the plugins' hook `on_stage_finished`.
+
+Depends on FOCA's plugin engine only, as the delivery of finished tasks
+(cf. :py:mod:`pro_tes.events.delivery`), whose bounded calls it uses.
+"""
+
+from collections.abc import Iterable, Mapping
+from functools import partial
+import logging
+import time
+from typing import Any
+
+from foca.plugins import Plugin
+from foca.plugins.runtime import PluginHost, plugin_classes
+
+from pro_tes.events.delivery import _call
+from pro_tes.stages.event import (
+    Finish,
+    NextStage,
+    StageFinished,
+    parse_answer,
+)
+
+logger = logging.getLogger(__name__)
+
+HOOK = "on_stage_finished"
+"""Name of the optional hook of plugins that see finished stages."""
+
+
+def has_hook(cls: type[Plugin[Any, Any]] | Plugin[Any, Any]) -> bool:
+    """Check whether a plugin class (or plugin) defines the hook.
+
+    Args:
+        cls: Plugin class or plugin.
+
+    Returns:
+        Whether it has a callable attribute `on_stage_finished`.
+    """
+    return callable(getattr(cls, HOOK, None))
+
+
+def any_hook(classes: Mapping[str, type[Plugin[Any, Any]]]) -> bool:
+    """Check whether any plugin class defines the hook.
+
+    Args:
+        classes: Plugin classes, by identifier.
+
+    Returns:
+        Whether one does.
+    """
+    return any(has_hook(cls) for cls in classes.values())
+
+
+def enabled() -> bool:
+    """Check whether tasks get stages: a plugin of the configuration has the hook.
+
+    Without loading the plugins (cf. :py:func:`foca.plugins.runtime.plugin_classes`).
+
+    Returns:
+        Whether a plugin listed in `plugins.available` defines the hook;
+        `False` if they can't be read.
+    """
+    try:
+        return any_hook(plugin_classes()[1])
+    except Exception:
+        logger.exception("Plugin classes not read: tasks get no stages")
+        return False
+
+
+def _answer(answers: list[Any], hook: Any, event: StageFinished, store: Any) -> None:
+    """Call a plugin's hook, and keep its answer.
+
+    Args:
+        answers: Answers, which the answer is appended to.
+        hook: The plugin's hook.
+        event: The finished stage.
+        store: The plugin's store.
+    """
+    answers.append(hook(event, store))
+
+
+def ask(
+    host: PluginHost,
+    plugin_ids: Iterable[str],
+    event: StageFinished,
+    timeout: float,
+) -> Finish | NextStage:
+    """Ask the plugins that ran for a task what follows a finished stage.
+
+    The loaded plugins among `plugin_ids` that define the hook are called in
+    turn (sorted by identifier), each in a thread of its own with its store,
+    for at most `timeout` seconds (cf. :py:func:`pro_tes.events.delivery._call`),
+    until one answers something other than `None`. Errors, timeouts and
+    invalid answers (cf. :py:func:`pro_tes.stages.event.parse_answer`) are
+    logged, without the event, and count as `None`.
+
+    Args:
+        host: Plugin host of the process.
+        plugin_ids: Identifiers of the plugins that ran for the task.
+        event: The finished stage.
+        timeout: Seconds that each call may take.
+
+    Returns:
+        The first answer other than `None`, checked; `Finish()` if there is
+        none.
+    """
+    for plugin_id in sorted(set(plugin_ids)):
+        plugin = host.plugins.get(plugin_id)
+        if plugin is None or not has_hook(plugin.instance):
+            continue
+        hook = getattr(plugin.instance, HOOK)
+        answers: list[Any] = []
+
+        try:
+            store = host.store(plugin_id, deadline=time.monotonic() + timeout)
+            _call(plugin_id, partial(_answer, answers, hook, event, store), timeout)
+            answer = parse_answer(answers[0], event.remote)
+        except Exception as exc:
+            logger.warning(
+                "Plugin %r failed on stage %r of task %r: %s: %s",
+                plugin_id,
+                event.stage,
+                event.task_id,
+                type(exc).__name__,
+                exc,
+            )
+            continue
+        if answer != Finish():
+            return answer
+    return Finish()

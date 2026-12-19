@@ -55,6 +55,7 @@ from pro_tes.events.source import notify_finished, pending
 from pro_tes.ga4gh.tes.backends import create_client
 from pro_tes.ga4gh.tes.models import TesState, TesTask, TesTaskLog
 from pro_tes.ga4gh.tes.states import States
+from pro_tes.stages import source as stages
 from pro_tes.utils.db import (
     TASK_COLLECTION,
     TASK_DB,
@@ -1402,6 +1403,9 @@ def _record_usage(
     """
     worker_id = kwargs["worker_id"]
     try:
+        if _stages(collection=collection, worker_id=worker_id):
+            # all stages count (cf. :py:mod:`pro_tes.stages`)
+            response = stages.with_earlier_stages(collection, worker_id, response)
         record_usage(
             tasks=collection,
             usage=get_collection(TASK_DB, USAGE_COLLECTION),
@@ -1449,6 +1453,10 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0) -
         # shut down: nothing of it ran, so it is polled as if delivered first
         logger.debug("[%s] Poll delivered again, but never started", worker_id)
         redelivered = False
+    current = stages.current_stage(collection, worker_id, kwargs["remote_task_id"])
+    if current is not None:
+        logger.debug("[%s] Poll of an earlier stage: polling %r", worker_id, current)
+        kwargs = {**kwargs, "remote_task_id": current}
     db_client = DbDocumentConnector(collection=collection, worker_id=worker_id)
 
     try:
@@ -1597,9 +1605,14 @@ def _poll_unfinished(
             _retry_stuck_cancel(
                 collection=collection, cli=cli, kwargs=kwargs, claim=claim
             )
-    if state != stored_state:
+    # the owner never sees a task queued again in a later stage (cf.
+    # :py:mod:`pro_tes.stages`); the time in a state counts the backend's
+    shown = state
+    if state in stages.EARLY_STATES and stages.later_stage(collection, worker_id):
+        shown = TesState.RUNNING.value
+    if shown != stored_state:
         _store_state(
-            collection=collection, worker_id=worker_id, state=state, claim=claim
+            collection=collection, worker_id=worker_id, state=shown, claim=claim
         )
     _track_state(collection=collection, kwargs=kwargs, claim=claim, state=state)
     if _stuck_timed_out(
@@ -1613,6 +1626,60 @@ def _poll_unfinished(
         failures=0,
         unfinished=True,
     )
+
+
+def _stages(collection: Collection[dict[str, Any]], worker_id: str) -> bool:
+    """Check whether a task has stages (cf. :py:mod:`pro_tes.stages`).
+
+    Args:
+        collection: Database collection of the tasks.
+        worker_id: Worker identifier of the task.
+
+    Returns:
+        Whether it was created with them.
+    """
+    return (
+        collection.find_one(
+            {"worker_id": worker_id, stages.STAGES_FIELD: {"$type": "object"}},
+            projection={"_id": True},
+        )
+        is not None
+    )
+
+
+def _after_stage(
+    collection: Collection[dict[str, Any]],
+    kwargs: dict[str, Any],
+    claim: str,
+    outcome: stages.Outcome,
+) -> None:
+    """Act on a finished stage that doesn't finish the task.
+
+    Args:
+        collection: Database collection of the tasks.
+        kwargs: Arguments of the poll (cf.
+            :py:func:`task__track_task_progress`).
+        claim: Token of the run of the poll (cf. :py:func:`_claim`).
+        outcome: What follows the stage (cf.
+            :py:func:`pro_tes.stages.source.finished`).
+    """
+    worker_id = kwargs["worker_id"]
+    if isinstance(outcome, stages.Failed):
+        if _end_tracking(
+            collection=collection, query=outcome.query, message=outcome.message
+        ):
+            logger.error("[%s] %s", worker_id, outcome.message)
+    elif isinstance(outcome, stages.Started):
+        # tracked by the same chain of polls, which passes the tracking on
+        _schedule(
+            collection=collection,
+            kwargs={**kwargs, "remote_task_id": outcome.remote_task_id},
+            claim=claim,
+            failures=0,
+            unfinished=True,
+        )
+    elif isinstance(outcome, stages.Waiting):
+        _schedule(collection=collection, kwargs=kwargs, claim=claim, failures=0)
 
 
 def _finish(
@@ -1643,6 +1710,7 @@ def _finish(
     worker_id = kwargs["worker_id"]
     # not if the poll started before: getting the logs may have cost its worker
     # (e.g., out of memory), which must not keep the task from finishing
+    got_full = False
     if redelivered:
         # a poll that counted a contradicted final state, and was lost before
         # the next poll took over, is polled again, without the view `FULL`
@@ -1656,11 +1724,29 @@ def _finish(
         )
         disagreed = full.state != response.state
         if not disagreed:
+            # `_full_task` serves the task of the poll if it can't get the
+            # view `FULL`
+            got_full = full is not response
             response = full
     if disagreed and _repoll_on_disagreement(
         collection=collection, kwargs=kwargs, claim=claim, state=response.state
     ):
         return
+    if _stages(collection=collection, worker_id=worker_id):
+        outcome = stages.finished(
+            collection=collection,
+            cli=cli,
+            kwargs=kwargs,
+            claim=claim,
+            response=response,
+            full=got_full,
+        )
+        if not isinstance(outcome, stages.Done):
+            _after_stage(
+                collection=collection, kwargs=kwargs, claim=claim, outcome=outcome
+            )
+            return
+        response = outcome.response
     # a poll stores the final state of a recovered task (cf.
     # :py:func:`_unfinished_or_recovered`): kept from now on, also while it is
     # stored, so that no unfinished state replaces it meanwhile

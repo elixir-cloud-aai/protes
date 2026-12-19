@@ -32,7 +32,9 @@ from pro_tes.exceptions import (
 )
 from pro_tes.ga4gh.tes import backends, ownership, server, task_runs
 from pro_tes.ga4gh.tes.models import DbDocument, TesTask
+from pro_tes.ga4gh.tes.task_runs import TaskRuns
 from pro_tes.ga4gh.tes.versions import TesVersion
+from pro_tes.stages import source as stage_source
 from pro_tes.tasks import track_task_progress
 from pro_tes.utils.db import DbDocumentConnector
 from tests.conftest import DB, MONGODB_TEST_URI, OTHER_USER, USER
@@ -495,6 +497,79 @@ def test_cancel_task_unknown_state(
     assert client.post(f"{BASE_PATH}/tasks/{task_id}:cancel").status_code == 200
     assert backend.canceled == ["remote-1"]
     assert stored(mongo_client, task_id)["task"]["state"] == "CANCELING"
+
+
+def test_create_task_with_stages(
+    client: FlaskClient,
+    backend: type[FakeBackend],
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With a plugin that sees finished stages, tasks are stored with stages."""
+    monkeypatch.setattr(stage_source, "enabled", lambda: True)
+    task_id = client.post(f"{BASE_PATH}/tasks", json=TASK).get_json()["id"]
+    assert stored(mongo_client, task_id)["stages"] == {
+        "number": 0,
+        "name": "first",
+        "identity": {},
+    }
+
+
+def test_create_task_without_stages(
+    task_id: str, mongo_client: MongoClient[dict[str, Any]]
+) -> None:
+    """Without such a plugin, tasks are stored as before."""
+    assert "stages" not in stored(mongo_client, task_id)
+
+
+def test_cancel_task_with_stages(
+    client: FlaskClient,
+    task_id: str,
+    backend: type[FakeBackend],
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The cancel of a task with stages is stored before its backend is asked.
+
+    Then the current stage is canceled, also if the tracking started another
+    one meanwhile.
+    """
+    set_state(mongo_client, task_id, "RUNNING")
+    tasks = mongo_client[DB]["tasks"]
+    tasks.update_one({"task.id": task_id}, {"$set": {"stages": {"number": 0}}})
+    find = TaskRuns._find_task
+    calls: list[str] = []
+
+    def find_task(self: TaskRuns, id: str) -> Any:
+        """Find the task; the tracking starts the next stage after the first."""
+        calls.append(id)
+        if len(calls) == 2:
+            assert isinstance(
+                stored(mongo_client, task_id)["tracking"]["cancel_requested"], float
+            )
+            tasks.update_one(
+                {"task.id": task_id}, {"$set": {"tes_endpoint.task_id": "remote-2"}}
+            )
+        return find(self, id=id)
+
+    monkeypatch.setattr(TaskRuns, "_find_task", find_task)
+    before = time.time()
+    assert client.post(f"{BASE_PATH}/tasks/{task_id}:cancel").status_code == 200
+    assert backend.canceled == ["remote-2"]
+    document = stored(mongo_client, task_id)
+    assert document["tracking"]["cancel_requested"] >= before
+    assert document["task"]["state"] == "CANCELING"
+
+
+def test_cancel_task_without_stages(
+    client: FlaskClient,
+    task_id: str,
+    mongo_client: MongoClient[dict[str, Any]],
+) -> None:
+    """Tasks without stages get no stored cancel request."""
+    set_state(mongo_client, task_id, "RUNNING")
+    client.post(f"{BASE_PATH}/tasks/{task_id}:cancel")
+    assert "cancel_requested" not in stored(mongo_client, task_id)["tracking"]
 
 
 @pytest.mark.parametrize("state", ["COMPLETE", "EXECUTOR_ERROR", "CANCELED"])

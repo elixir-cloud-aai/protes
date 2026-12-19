@@ -496,6 +496,17 @@ custom:
   # timeouts are logged only (see `docs/plugins.md`, Finished tasks)
   task_events:
     timeout: 5
+  # Stages of tasks: only if a plugin listed in `plugins.available` defines
+  # the hook `on_stage_finished`, the Celery worker calls it, in the plugins that
+  # ran for a task, once a stage of the task finished at its TES instance and
+  # before anything of it is stored; a plugin may answer with another stage,
+  # a new task at the same TES instance. `max_stages` (1 to 10) limits the
+  # stages of one task, the first one included; each call takes at most
+  # `timeout` seconds (more than 0, at most 60); errors and timeouts count as
+  # "finish" (see `docs/plugins.md`, Finished stages)
+  task_stages:
+    max_stages: 2
+    timeout: 5
 
 # Plugins (FOCA's gateway plugins, `foca.plugins`) process each new task
 # (`POST /tasks`): they may change the task, choose and order the TES backends
