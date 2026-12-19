@@ -199,9 +199,10 @@ sends one more task, a new **stage**, to the same TES instance.
 
 Each task has one remote task per stage. The first stage (`first`) is the
 task as proTES forwarded it; a plugin may start further stages. Only tasks
-created while an enabled plugin of `plugins.available` defines the hook have stages
-(the field `stages` of their document, see [Task
-stages](operations.md#task-stages)); without such a plugin, nothing changes.
+created while a plugin listed in `plugins.available` defines the hook have
+stages (the field `stages` of their document, see [Task
+stages](operations.md#task-stages)); without such a plugin, nothing
+changes.
 
 ```python
 from foca.plugins import Plugin, Store
@@ -294,7 +295,9 @@ Rules of the stages:
   owner canceled it, or proTES did, for example after it was stuck), the
   next stage isn't sent, and the task ends as `CANCELED`; a stage sent
   while the cancel came in is canceled at the TES instance and tracked
-  until it ended. Plugins that answer `None` or keep executor logs finish
+  until it ended. If that cancel fails, it isn't sent again, as for tasks
+  that their owners canceled: the task stays `CANCELING` until the stage
+  ends or `max_cancel_time` passes (see [Tasks](configuration.md#tasks)). Plugins that answer `None` or keep executor logs finish
   the task in the stage's own final state, as without stages. A cancel
   request is kept even if canceling the current stage at its TES instance
   failed (the owner gets an error): no further stage is sent for the task.

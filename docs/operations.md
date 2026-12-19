@@ -263,8 +263,8 @@ the API name the TES instances that were tried.
 
 ## Task stages
 
-Tasks created while an enabled plugin of `plugins.available` defines the hook
-`on_stage_finished` have stages (see [Finished
+Tasks created while a plugin listed in `plugins.available` defines the
+hook `on_stage_finished` have stages (see [Finished
 stages](plugins.md#finished-stages)): when a stage finishes, a plugin may
 have proTES send another task to the same TES instance, tracked by the same
 chain of polls. Their documents hold the field `stages`:
@@ -277,6 +277,9 @@ chain of polls. Their documents hold the field `stages`:
 - `history`: the finished earlier stages, with their name, number, remote
   identifier, final state, and per task log its start, end and the sizes of
   its outputs (for the usage record);
+- `finishing`: the remote identifier of the stage that a worker decided
+  to finish the task with, so that no other run of its poll sends a next
+  stage after it;
 - `sending`: present only while a worker sends the next stage (name,
   number, time). If a worker was lost meanwhile, it is unknown whether the
   TES instance has that stage: after 300 seconds, the next poll ends the
