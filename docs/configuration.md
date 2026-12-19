@@ -622,6 +622,22 @@ custom:
     timeout: 2
 ```
 
+Plugins that define the hook `on_stage_finished` see each finished stage of
+a task before anything of it is stored, and may start another stage at the
+same TES instance (see [Finished stages](plugins.md#finished-stages)).
+`custom.task_stages` sets the most stages of one task, the first one
+included (`max_stages`, 1 to 10; 2 by default), and how long each call may
+take (`timeout`, more than 0, at most 60 seconds; 5 by default). Only tasks
+created while such a plugin is configured have stages; the settings are
+ignored otherwise:
+
+```yaml
+custom:
+  task_stages:
+    max_stages: 2
+    timeout: 2
+```
+
 ## Tasks
 
 `custom.controllers` sets how tasks are created and listed:

@@ -186,6 +186,128 @@ gateway without workers or database would have to get finished tasks
 elsewhere (for example, from the TES instances), so that plugins keep
 getting the same event with the same guarantees.
 
+## Finished stages
+
+`on_task_finished` comes after the final state of a task is stored, and its
+return value is ignored. A plugin that must see a finished task **before**
+its owner does (for example, a job cache that adds a step to tasks and
+reads its line from the logs) defines the optional hook
+`on_stage_finished(event, store)`, also a hook of proTES, not of FOCA's
+plugin engine. Its answer decides what follows: the task finishes as its
+TES instance reports it, it finishes with fewer executor logs, or proTES
+sends one more task, a new **stage**, to the same TES instance.
+
+Each task has one remote task per stage. The first stage (`first`) is the
+task as proTES forwarded it; a plugin may start further stages. Only tasks
+created while a plugin of `plugins.available` defines the hook have stages
+(the field `stages` of their document, see [Task
+stages](operations.md#task-stages)); without such a plugin, nothing changes.
+
+```python
+from foca.plugins import Plugin, Store
+
+
+class StepRemover(Plugin):
+    """Adds a first executor to tasks, and hides its log from owners."""
+
+    def on_request(self, request, ctx): ...  # adds the executor
+
+    def on_stage_finished(self, event, store: Store):
+        if not event.full or not event.remote.get("logs"):
+            return None  # finish, as the TES instance reports it
+        if self.user_command_started(event.remote):
+            # owners see all executor logs but the added one
+            return {
+                "keep_executor_logs": [
+                    list(range(1, len(log.get("logs") or [])))
+                    for log in event.remote["logs"]
+                ]
+            }
+        # run the owner's task once more, without the added executor
+        return {"next_stage": {"name": "normal", "task": dict(event.task)}}
+```
+
+Once a poll of the Celery worker finds the current stage finished and has
+fetched it in the view `FULL`, and before anything of it is stored, the
+worker calls the hook of the plugins that ran when the task was created
+(from its provenance) and define it, in turn, sorted by identifier, until
+one answers something other than `None`. The event
+(`pro_tes.stages.StageFinished`) is plain, read-only data:
+
+| Field | Content |
+| --- | --- |
+| `task_id` | Identifier of the task, as its owner knows it. |
+| `user_id`, `acting_for` | Owner of the task, and the user that the service client owning it ran it for, as in `on_task_finished`. |
+| `backend` | URL of the TES instance that ran the stage. |
+| `stage`, `number` | Name and number of the stage (`first`, 0 for the first one). |
+| `task` | The task as its owner created it, without identifier, state, logs and creation time. |
+| `remote` | The finished remote task as the TES instance serves it (as JSON), logs included. |
+| `full` | Whether `remote` is in the view `FULL`; `False` if the poll couldn't fetch it consistently (for example, a poll delivered again), then without standard output and error. |
+| `plugins` | Identifiers of the plugins that ran when the task was created, sorted. |
+
+Answers:
+
+- `None`: the task finishes as the TES instance reports it.
+- `{"keep_executor_logs": [[0, 2], ...]}`: the task finishes, and its owner
+  sees only these executor logs, one list of increasing indexes per task log
+  of `remote`. proTES checks that the answer only removes executor logs;
+  nothing else of the logs can be changed.
+- `{"next_stage": {"name": "<name>", "task": {...}}}`: proTES sends the
+  task (a TES task as JSON) to the same TES instance, as a further stage of
+  the same task. The name matches `[a-z][a-z0-9_-]{0,31}` and isn't
+  `first`. proTES relays it as it relays the first stage (in the TES
+  version of the instance, without reserved tags and credentials in URLs),
+  adds the identity tags of the submitter that the first stage was sent
+  with, and sends it with its own credentials for the instance: plugins
+  never see them.
+
+Errors, timeouts and answers of another form are logged (without the event)
+and count as `None`. Each call runs in a thread of its own with the
+plugin's store, for at most `custom.task_stages.timeout` seconds (5 by
+default, at most 60; see [Plugins](configuration.md#plugins)). As for
+finished tasks, the worker then loads all plugins of `plugins.available`,
+so it needs the files that they check; if they can't be loaded, the stage
+finishes the task, logged.
+
+What the owner sees:
+
+- While a later stage is queued or initializing, the task stays `RUNNING`;
+  it is never `QUEUED` again.
+- The task's identifier stays the same; its logs are those of the last
+  stage (with fewer executor logs if a plugin keeps only some).
+- The usage record and the estimate of energy and emissions add up all
+  stages; the provenance names the later stages (`stages`).
+- `on_task_finished` fires once, after the last stage.
+
+Rules of the stages:
+
+- A task has at most `custom.task_stages.max_stages` stages (2 by default,
+  at most 10), the first one included: an answer that would start one more
+  is logged and ignored, and the task finishes as its last stage did.
+- A poll acts only on the current stage: polls of an earlier stage, late or
+  delivered again, change nothing.
+- If the owner cancels the task between stages, the next stage isn't sent,
+  and the task ends as `CANCELED`; a stage sent while the cancel request
+  came in is canceled at the TES instance.
+- If the TES instance refuses the next stage, the task ends as
+  `SYSTEM_ERROR`. If a worker was lost while it sent a stage, so that it is
+  unknown whether the instance has it, the task also ends as
+  `SYSTEM_ERROR`, after 300 seconds, and is never sent again.
+- A next stage that can't be relayed (for example, a task that the TES
+  version of the instance can't express) is logged, and the task finishes
+  as its last stage did.
+
+The next stage is not checked against task limits or access rules, as the
+pipeline isn't run again: plugins are trusted with it as with the changes
+that they make to tasks in the pipeline. Plugins must not serve what they
+learn from stages to anyone but the owner (see [Finished
+tasks](#finished-tasks)).
+
+The event, the answers and the calls (`pro_tes.stages.event`,
+`pro_tes.stages.hooks`) depend on FOCA only, so that they can move to
+FOCA's plugin engine; the stages themselves come from the task tracking of
+proTES' Celery worker (`pro_tes.stages.source`).
+
 ## Pipelines
 
 A pipeline is a list of steps, each with alternatives (plugins with

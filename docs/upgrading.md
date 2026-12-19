@@ -100,6 +100,20 @@ routing by distance, which the worker needs only if a plugin defines
 `protes.topologySpreadConstraints`, `protes.ingress.https.issuerKind` and
 `worker.startupProbe`.
 
+**Plugins see finished stages (new hook and setting):** a plugin that
+defines the optional hook `on_stage_finished(event, store)` sees each
+finished task before anything of it is stored, and may hide executor logs
+from its owner or have proTES send one more task, a further stage, to the
+same TES instance (see [Finished stages](plugins.md#finished-stages)).
+Nothing changes without such a plugin. With one, new tasks get the field
+`stages`, and a cancel request is stored as `tracking.cancel_requested`
+first (see [Task stages](operations.md#task-stages)); tasks created
+before get no stages. Workers of 0.10.0 don't know stages: they would
+finish such a task with its first stage and never ask the plugins, so stop
+all of them before a plugin with the hook is enabled. Instances of 0.10.0
+refuse the new setting `custom.task_stages`: add it to a config that they
+share only once no instance of 0.10.0 runs anymore.
+
 ## To version 0.10.0
 
 **`503` from a TES instance sends the task to the next one (behaviour
