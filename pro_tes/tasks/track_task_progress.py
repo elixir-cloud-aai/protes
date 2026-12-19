@@ -1678,6 +1678,8 @@ def _after_stage(
             failures=0,
             unfinished=True,
         )
+    elif isinstance(outcome, stages.Waiting):
+        _schedule(collection=collection, kwargs=kwargs, claim=claim, failures=0)
 
 
 def _finish(
@@ -1708,6 +1710,7 @@ def _finish(
     worker_id = kwargs["worker_id"]
     # not if the poll started before: getting the logs may have cost its worker
     # (e.g., out of memory), which must not keep the task from finishing
+    got_full = False
     if redelivered:
         # a poll that counted a contradicted final state, and was lost before
         # the next poll took over, is polled again, without the view `FULL`
@@ -1721,6 +1724,9 @@ def _finish(
         )
         disagreed = full.state != response.state
         if not disagreed:
+            # `_full_task` serves the task of the poll if it can't get the
+            # view `FULL`
+            got_full = full is not response
             response = full
     if disagreed and _repoll_on_disagreement(
         collection=collection, kwargs=kwargs, claim=claim, state=response.state
@@ -1733,7 +1739,7 @@ def _finish(
             kwargs=kwargs,
             claim=claim,
             response=response,
-            full=not (redelivered or disagreed),
+            full=got_full,
         )
         if not isinstance(outcome, stages.Done):
             _after_stage(

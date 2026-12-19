@@ -242,8 +242,8 @@ one answers something other than `None`. The event
 | `backend` | URL of the TES instance that ran the stage. |
 | `stage`, `number` | Name and number of the stage (`first`, 0 for the first one). |
 | `task` | The task as its owner created it, without identifier, state, logs and creation time. |
-| `remote` | The finished remote task as the TES instance serves it (as JSON), logs included. |
-| `full` | Whether `remote` is in the view `FULL`; `False` if the poll couldn't fetch it consistently (for example, a poll delivered again), then without standard output and error. |
+| `remote` | The finished remote task as the TES instance serves it (as JSON), logs included, without credentials in the URLs of inputs and outputs (as proTES stores it). |
+| `full` | Whether `remote` is in the view `FULL`; `False` if the poll didn't get that view (for example, a poll delivered again, a failed request, `post_task.max_log_size: 0`), then without standard output and error. |
 | `plugins` | Identifiers of the plugins that ran when the task was created, sorted. |
 
 Answers:
@@ -290,7 +290,10 @@ Rules of the stages:
   at most 10), the first one included: an answer that would start one more
   is logged and ignored, and the task finishes as its last stage did.
 - A poll acts only on the current stage: polls of an earlier stage, late or
-  delivered again, change nothing.
+  delivered again, change nothing. If proTES ended the tracking of a task
+  (for example, as `SYSTEM_ERROR` after a timeout), a late poll still
+  stores the final state of the current stage, but starts no further
+  stage.
 - If the task is being canceled when a plugin asks for the next stage (its
   owner canceled it, or proTES did, for example after it was stuck), the
   next stage isn't sent, and the task ends as `CANCELED`; a stage sent

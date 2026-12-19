@@ -56,6 +56,7 @@ from pro_tes.ga4gh.tes.versions import CANONICAL, TesVersion
 from pro_tes.gateway import relayed_task
 from pro_tes.stages.event import FIRST, Finish, NextStage, StageFinished
 from pro_tes.stages.hooks import ask, enabled
+from pro_tes.utils.misc import has_credentials, strip_auth
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +97,7 @@ PROJECTION = {
     "tes_endpoint": True,
     STAGES_FIELD: True,
     CANCEL_REQUESTED_FIELD: True,
+    POLL_FIELD: True,
 }
 
 
@@ -132,6 +134,11 @@ class Stale:
 
 
 @dataclass(frozen=True)
+class Waiting:
+    """Poll again: another run sends the next stage, or was lost doing so."""
+
+
+@dataclass(frozen=True)
 class Failed:
     """End the tracking as `SYSTEM_ERROR`.
 
@@ -155,7 +162,7 @@ class Started:
     remote_task_id: str
 
 
-Outcome = Done | Stale | Failed | Started
+Outcome = Done | Stale | Waiting | Failed | Started
 
 
 def _json(response: Any) -> dict[str, Any]:
@@ -172,6 +179,45 @@ def _json(response: Any) -> dict[str, Any]:
     except Exception:
         return {}
     return value if isinstance(value, dict) else {}
+
+
+def _strip_url(item: Any) -> None:
+    """Remove credentials from the URL of an input or output, if any.
+
+    Args:
+        item: Input or output (JSON); changed in place.
+    """
+    url = item.get("url") if isinstance(item, dict) else None
+    if not isinstance(url, str):
+        return
+    try:
+        found = has_credentials(url)
+    except ValueError:
+        return
+    if found:
+        item["url"] = strip_auth(url)
+
+
+def _without_credentials(remote: dict[str, Any]) -> dict[str, Any]:
+    """Remove credentials from the URLs of a remote task, as proTES stores it.
+
+    Of its inputs and outputs, and of the outputs in its logs (cf.
+    :py:func:`pro_tes.tasks.track_task_progress._store_final`), so that
+    plugins never see credentials that backends report.
+
+    Args:
+        remote: Remote task (JSON); changed in place.
+
+    Returns:
+        The task.
+    """
+    items = [*(remote.get("inputs") or []), *(remote.get("outputs") or [])]
+    for log in remote.get("logs") or []:
+        if isinstance(log, dict):
+            items.extend(log.get("outputs") or [])
+    for item in items:
+        _strip_url(item)
+    return remote
 
 
 def _owner_task(document: dict[str, Any]) -> dict[str, Any]:
@@ -406,6 +452,17 @@ def finished(
     )
     if document is None:
         return Stale()
+    if (document.get("tracking") or {}).get("poll") == TRACKING_ENDED:
+        # a late poll stores the final state of the current stage that the
+        # backend reports, also after proTES ended the tracking (e.g., as
+        # `SYSTEM_ERROR` after a timeout), but starts no further stage
+        if (document.get("tes_endpoint") or {}).get("task_id") != kwargs[
+            "remote_task_id"
+        ]:
+            return Stale()
+        answer = _ask(document, kwargs, response, full)
+        keep = answer.keep if isinstance(answer, Finish) else None
+        return Done(response if keep is None else _with_executor_logs(response, keep))
     blocked = _blocked(document, kwargs)
     if blocked is not None:
         return blocked
@@ -491,8 +548,9 @@ def _blocked(document: dict[str, Any], kwargs: dict[str, Any]) -> Outcome | None
     Returns:
         `Started` with the current stage if the poll is of an earlier one
         (the run that holds the tracking polls the current stage next);
-        `Stale` if another run may still send the next stage; `Failed` if a
-        lost run may have sent it; `None` if the poll may act.
+        `Stale` if the poll is of an earlier stage while the next one is
+        sent; `Waiting` if another run may still send the next stage;
+        `Failed` if a lost run may have sent it; `None` if the poll may act.
     """
     worker_id = kwargs["worker_id"]
     sending = (document.get(STAGES_FIELD) or {}).get("sending")
@@ -509,8 +567,10 @@ def _blocked(document: dict[str, Any], kwargs: dict[str, Any]) -> Outcome | None
     if not sending:
         return None
     if time.time() - sending.get("at", 0) < SENDING_GRACE:
+        # polled again, so that a lost run is noticed after the grace time;
+        # a run that stores the stage takes the tracking back (cf. `_start`)
         logger.debug("[%s] Next stage being sent by another run", worker_id)
-        return Stale()
+        return Waiting()
     return Failed(
         query={"worker_id": worker_id, SENDING_FIELD: sending},
         message=(
@@ -545,7 +605,7 @@ def _ask(
         stage=stages.get("name", FIRST),
         number=stages.get("number", 0),
         task=_owner_task(document),
-        remote=_json(response),
+        remote=_without_credentials(_json(response)),
         full=full,
         plugins=tuple(_plugins(document)),
     )

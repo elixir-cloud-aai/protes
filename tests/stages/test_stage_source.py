@@ -469,7 +469,8 @@ def test_lost_while_sending(
     """A stage being sent by a lost run: its outcome is unknown, `SYSTEM_ERROR`.
 
     Not before `SENDING_GRACE` seconds, while another run may still send it:
-    the poll then changes nothing, and the plugins aren't asked again.
+    the poll then changes nothing, and the plugins aren't asked again, but
+    the task is polled again, so that a lost run is noticed.
     """
     staged(tasks)
     sending = {"name": "normal", "number": 1, "at": time.time()}
@@ -479,11 +480,13 @@ def test_lost_while_sending(
     run()
     assert stored(tasks)["task"]["state"] == "QUEUED"
     assert not CALLS
+    (call,) = scheduled
+    scheduled.clear()
     tasks.update_one(
         {"worker_id": ARGS["worker_id"]},
         {"$set": {"stages.sending.at": time.time() - source.SENDING_GRACE - 1}},
     )
-    redelivered()
+    run(**call["kwargs"])
     document = stored(tasks)
     assert document["task"]["state"] == "SYSTEM_ERROR"
     assert "identifier there is unknown" in str(document["task"]["logs"])
@@ -974,10 +977,10 @@ def test_poll_of_earlier_stage_while_sending(
     forwarded: SimpleNamespace,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A poll of the earlier stage that runs while a stage is sent stops the chain.
+    """A poll of the earlier stage that runs while a stage is sent waits.
 
-    The run that sends the stage then passes the tracking on: the stage is
-    tracked until the task finishes.
+    The run that sends the stage takes the tracking back and passes it on:
+    the stage is tracked until the task finishes, by one chain of polls.
     """
     staged(tasks)
     ANSWERS["a.stager"] = NEXT
@@ -995,7 +998,6 @@ def test_poll_of_earlier_stage_while_sending(
         (call,) = scheduled
         scheduled.clear()
         run(**call["kwargs"])
-        assert not scheduled
 
     forwarded.during = during
     forwarded.states = ["RUNNING", "COMPLETE"]
@@ -1088,3 +1090,88 @@ def test_blocked_poll_of_earlier_stage(
     """
     document = {"stages": stages, "tes_endpoint": endpoint}
     assert source._blocked(document, {**ARGS, "remote_task_id": "remote-1"}) == expected
+
+
+def test_no_credentials_for_plugins(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    host: PluginHost,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Plugins never see credentials in URLs that the backend reports."""
+    staged(tasks)
+    monkeypatch.setattr(
+        client_class,
+        "outputs",
+        [tes.OutputFileLog(url="https://u:p@data.example.org/o", path="/o")],
+    )
+    track(scheduled)
+    (event,) = events()
+    assert event.remote["logs"][0]["outputs"][0]["url"] == (
+        "https://data.example.org/o"
+    )
+
+
+def test_full_view_not_got(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    host: PluginHost,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Plugins learn that the view `FULL` couldn't be got."""
+    staged(tasks)
+    monkeypatch.setattr(client_class, "full_error", requests.ConnectionError("x"))
+    track(scheduled)
+    (event,) = events()
+    assert not event.full
+
+
+def test_late_final_state_after_tracking_ended(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    host: PluginHost,
+    forwarded: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A late poll stores the final state after the tracking ended.
+
+    As for tasks without stages; it starts no further stage.
+    """
+    staged(tasks)
+    ANSWERS["a.stager"] = NEXT
+
+    def ended() -> None:
+        """End the tracking, as proTES does after a timeout."""
+        tasks.update_one(
+            {"worker_id": ARGS["worker_id"]},
+            {"$set": {"tracking.poll": "ended", "task.state": "SYSTEM_ERROR"}},
+        )
+
+    monkeypatch.setattr(client_class, "on_full", ended)
+    run()
+    assert not forwarded.requests
+    assert len(events()) == 1
+    assert stored(tasks)["task"]["state"] == "COMPLETE"
+
+
+def test_late_poll_of_earlier_stage_after_tracking_ended(
+    tasks: Collection[dict[str, Any]], client_class: type[FakeClient]
+) -> None:
+    """A late poll of an earlier stage stores nothing after the tracking ended."""
+    staged(tasks)
+    tasks.update_one(
+        {"worker_id": ARGS["worker_id"]},
+        {"$set": {"tracking.poll": "ended", "tes_endpoint.task_id": "remote-2"}},
+    )
+    outcome = source.finished(
+        collection=tasks,
+        cli=None,
+        kwargs=dict(ARGS),
+        claim="claim",
+        response=None,
+        full=True,
+    )
+    assert outcome == source.Stale()
