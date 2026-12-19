@@ -28,7 +28,6 @@ from pro_tes.config_models import (
     TesServiceEntry,
 )
 from pro_tes.gateway import relayed_task
-from pro_tes.stages import source as stage_source
 from pro_tes.identity import (
     PREFIX,
     ActingFor,
@@ -36,6 +35,7 @@ from pro_tes.identity import (
     sends_identity,
     strip_identity_tags,
 )
+from pro_tes.stages import source as stage_source
 from tests.conftest import (
     DB,
     ISSUER,

@@ -18,7 +18,7 @@ from pro_tes.config_models import CustomConfig
 from pro_tes.stages import FIRST, StageFinished, hooks, source
 from tests.conftest import DB
 from tests.events.test_delivery import WithoutHook, make_host
-from tests.stages.test_event import ANSWERS, CALLS, Stager
+from tests.stages.test_stage_event import ANSWERS, CALLS, Stager
 from tests.tasks.test_track_task_progress import (
     ARGS,
     START,
@@ -613,3 +613,63 @@ def test_start_fields(monkeypatch: pytest.MonkeyPatch) -> None:
     assert source.start_fields(IDENTITY) == {
         "stages": {"number": 0, "name": FIRST, "identity": IDENTITY}
     }
+
+
+def test_no_plugin_ran(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    host: PluginHost,
+) -> None:
+    """A task for which no plugin ran finishes without asking any."""
+    staged(tasks, plugins={})
+    track(scheduled)
+    assert not CALLS
+    assert stored(tasks)["task"]["state"] == "COMPLETE"
+
+
+def test_finished_task_gone(
+    tasks: Collection[dict[str, Any]], client_class: type[FakeClient]
+) -> None:
+    """A stage of a task that is no longer stored changes nothing."""
+    tasks.delete_many({})
+    outcome = source.finished(
+        collection=tasks,
+        cli=None,
+        kwargs=dict(ARGS),
+        claim="claim",
+        response=None,
+        full=True,
+    )
+    assert outcome == source.Stale()
+
+
+def test_without_earlier_stages(tasks: Collection[dict[str, Any]]) -> None:
+    """The final view of a task without earlier stages is used as it is."""
+    staged(tasks)
+    response = SimpleNamespace(state="COMPLETE", logs=[])
+    assert source.with_earlier_stages(tasks, ARGS["worker_id"], response) is response
+
+
+class _Unserializable:
+    """A task of a backend that can't be converted to JSON."""
+
+    def as_json(self) -> str:
+        """Fail to convert.
+
+        Raises:
+            ValueError: Always.
+        """
+        raise ValueError("no JSON")
+
+
+@pytest.mark.parametrize("value", [None, 1, "not a time"])
+def test_invalid_stored_times(value: Any) -> None:
+    """Missing or invalid times of earlier stages count as unknown."""
+    assert source._parsed(value) is None
+
+
+def test_unserializable_remote_task() -> None:
+    """A remote task that can't be converted is seen as empty."""
+    assert source._json(_Unserializable()) == {}
+    assert source._json(SimpleNamespace(as_json=lambda: "[]")) == {}

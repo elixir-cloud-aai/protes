@@ -5,7 +5,7 @@ The fake TES client and the stored task of the tests of the task tracking
 source of finished stages, as for the events of finished tasks.
 """
 
-from tests.stages.test_event import answers
+from tests.stages.test_stage_event import answers
 from tests.tasks.test_track_task_progress import (
     accounting,
     client_class,
