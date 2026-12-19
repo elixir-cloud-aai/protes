@@ -1175,3 +1175,17 @@ def test_late_poll_of_earlier_stage_after_tracking_ended(
         full=True,
     )
     assert outcome == source.Stale()
+
+
+def test_without_credentials() -> None:
+    """URLs of inputs and outputs lose their credentials; others are kept."""
+    remote = {
+        "inputs": [{"content": "x"}, {"url": "http://[bad"}],
+        "outputs": [{"url": "https://u:p@data.example.org/o"}],
+        "logs": [{"outputs": [{"url": "s3://bucket/o"}]}, "not a log"],
+    }
+    assert source._without_credentials(remote) == {
+        "inputs": [{"content": "x"}, {"url": "http://[bad"}],
+        "outputs": [{"url": "https://data.example.org/o"}],
+        "logs": [{"outputs": [{"url": "s3://bucket/o"}]}, "not a log"],
+    }
