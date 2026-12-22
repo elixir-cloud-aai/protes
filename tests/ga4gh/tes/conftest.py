@@ -280,14 +280,19 @@ def with_plugins(
     Returns:
         Function that takes the plugin classes by identifier, the pipeline
         (`plugins.pipeline`; FOCA's default if not given) and other settings
-        of `plugins` (and `server` settings as `server`), creates the app,
-        and returns a client of it that sends the access token of `USER`.
+        of `plugins` (and `server` settings as `server`, a config overlay
+        applied before these settings as `config_overlay`, and further
+        settings of the entries of `custom.tes.backends` by URL as
+        `backend_settings`, e.g., a `location`), creates the app, and
+        returns a client of it that sends the access token of `USER`.
     """
 
     def create(
         plugins: dict[str, type[Plugin[Any, Any]]],
         pipeline: list[dict[str, Any]] | None = None,
         server: dict[str, Any] | None = None,
+        config_overlay: dict[str, Any] | None = None,
+        backend_settings: dict[str, dict[str, Any]] | None = None,
         **settings: Any,
     ) -> FlaskClient:
         """Create the app, and get a client of it."""
@@ -313,7 +318,12 @@ def with_plugins(
             "custom": {
                 "tes": {
                     "backends": [
-                        {"type": "ga4gh-tes", "url": url, "auth": "none"}
+                        {
+                            "type": "ga4gh-tes",
+                            "url": url,
+                            "auth": "none",
+                            **(backend_settings or {}).get(url, {}),
+                        }
                         for url in BACKENDS
                     ]
                 }
@@ -323,9 +333,15 @@ def with_plugins(
             conf["plugins"]["pipeline"] = pipeline
         if server is not None:
             conf["server"] = server
+        overlays: list[Path] = []
+        if config_overlay is not None:
+            extra = tmp_path / "config.yaml"
+            extra.write_text(yaml.safe_dump(config_overlay))
+            overlays.append(extra)
+        # the settings of the plugins last, after the extra overlay
         overlay = tmp_path / "plugins.yaml"
         overlay.write_text(yaml.safe_dump(conf))
-        set_overlays(monkeypatch, overlay)
+        set_overlays(monkeypatch, *overlays, overlay)
         reset_gateway()
         app = init_app()
         client = app.app.test_client()

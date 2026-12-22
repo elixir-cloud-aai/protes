@@ -4,13 +4,17 @@ Tasks are created through the API with fake plugins and backends, so that
 their provenance is the one that FOCA stores; their usage is then recorded
 as when they finish (#597). A fake routing plugin, registered under the identifier
 of the distance routing plugin of foca-plugins, annotates its call as that
-plugin does with `measure_input_bytes`.
+plugin does with `measure_input_bytes`; the plugin itself, as installed in
+the image, checks that its annotations are those that proTES reads.
 """
 
+from pathlib import Path
 from typing import Any
 
 from flask.testing import FlaskClient
-from foca.plugins import Backend, Context, Plugin
+from foca.plugins import Backend, Context, Location, Plugin
+from foca.utils.http import GuardedClient, HttpResponse
+from foca_plugins.tes.routing import distance
 from pymongo import MongoClient
 import pytest
 import tes
@@ -126,3 +130,98 @@ def test_no_estimate_with_default_routing(
 ) -> None:
     """Tasks routed by proTES' default pipeline (random routing) have none."""
     assert finish(mongo_client, client.post(f"{BASE_PATH}/tasks", json=TASK)) is None
+
+
+# Locations of the backends of `BACKENDS`, in order (Helsinki, Prague)
+LOCATIONS = [(60.17, 24.94), (50.08, 14.43)]
+# Inputs of the task for the real plugin: sizes of the `http(s)` inputs by
+# URL, and the location of each input's host (`None`: not located)
+SIZES = {
+    "https://8.8.8.8/a": 400,
+    "https://8.8.8.8/b": 200,
+    "https://1.1.1.1/c": 300,
+    "https://9.9.9.9/d": 100,
+}
+HOSTS: dict[str, tuple[float, float] | None] = {
+    "8.8.8.8": LOCATIONS[0],
+    "1.1.1.1": LOCATIONS[1],
+    "9.9.9.9": None,
+}
+
+
+class FakeGeoIp:
+    """GeoIP database of the offline provider: the locations of `HOSTS`."""
+
+    def __init__(self, database: Any) -> None:
+        """Open nothing."""
+
+    def locate(self, address: str, ctx: Context) -> Location | None:
+        """Locate an address of `HOSTS`."""
+        place = HOSTS.get(address)
+        return None if place is None else Location(*place)
+
+    def close(self) -> None:
+        """Close nothing."""
+
+
+def head(client: GuardedClient, method: str, url: str, **kwargs: Any) -> HttpResponse:
+    """Answer the `HEAD` requests of the plugin with the sizes of `SIZES`."""
+    assert method == "HEAD"
+    return HttpResponse(status=200, headers={"content-length": str(SIZES[url])})
+
+
+@pytest.mark.parametrize(("failing", "local"), [(False, 600), (True, 300)])
+def test_estimate_from_distance_plugin(
+    with_plugins: PluginClient,
+    backend: type[FakeBackend],
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    failing: bool,
+    local: int,
+) -> None:
+    """Estimates from the annotations of the real distance routing plugin.
+
+    The plugin of the image (`foca-plugin-tes-routing-distance`, with
+    `measure_input_bytes`) ranks the backend near most bytes first; only its
+    GeoIP database and the servers of the inputs are fakes. The task has
+    600 bytes near the first backend, 300 near the second, 100 at an
+    unlocated host, and an input without size (`s3://`).
+    """
+    monkeypatch.setattr(distance, "OfflineProvider", FakeGeoIp)
+    monkeypatch.setattr(GuardedClient, "request", head)
+    database = tmp_path / "geoip.mmdb"
+    database.write_bytes(b"")
+    if failing:
+        backend.failing.add(BACKENDS[0])
+    client = with_plugins(
+        {PLUGIN_ID: distance.Distance},
+        pipeline=[step(PLUGIN_ID)],
+        available={
+            PLUGIN_ID: {
+                "config": {
+                    "provider": "offline",
+                    "database": str(database),
+                    "locate_backends": False,
+                    "measure_input_bytes": True,
+                }
+            }
+        },
+        backend_settings={
+            url: {"location": {"latitude": lat, "longitude": lon}}
+            for url, (lat, lon) in zip(BACKENDS, LOCATIONS, strict=True)
+        },
+    )
+    inputs = [
+        {"url": url, "path": f"/in/{index}", "type": "FILE"}
+        for index, url in enumerate([*SIZES, "s3://bucket/e"])
+    ]
+    response = client.post(f"{BASE_PATH}/tasks", json={**TASK, "inputs": inputs})
+    assert finish(mongo_client, response) == {
+        "sized_inputs": 4,
+        "unsized_inputs": 1,
+        "input_bytes": 1000,
+        "located_input_bytes": 900,
+        "local_input_bytes": local,
+        "cross_site_input_bytes": 1000 - local,
+    }
