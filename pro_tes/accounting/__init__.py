@@ -29,6 +29,14 @@ CPU cores and RAM times the run time and the values of its TES instance
 measurement. Callers get the sums with their totals; the owner of a task
 gets its record (`GET /tasks/{id}/usage`).
 
+Records also hold an estimate of the input data that the task moved between
+sites, if the distance routing plugin measured the sizes of its inputs
+(annotations in the provenance of the task, cf.
+:py:mod:`pro_tes.accounting.transfer`): counts and bytes only, no hosts,
+URLs or locations. Callers get the sums with their totals; in the
+anonymous totals of admins, sums over fewer tasks with an estimate (or a
+known site) than the minimum are withheld.
+
 Admins also get the records as execution reports of the Tool Execution
 Report format of ELIXIR Compute (`GET /usage/reports`, cf.
 :py:mod:`pro_tes.accounting.reports`): one per attempt of a task, with the
@@ -46,7 +54,7 @@ its final state is stored, and the controllers of `GET /usage` and `GET
 :py:func:`aggregate_totals` and :py:func:`execution_reports`. It uses no
 other part of proTES than the fields of stored tasks (`user_id`,
 `acting_for`, `task.id`, `task.resources`, `task.executors[].image`,
-`task.tags`).
+`task.tags`, and the parts of `provenance` that the estimate needs).
 """
 
 from pro_tes.accounting.config import Accounting, ExecutionReports

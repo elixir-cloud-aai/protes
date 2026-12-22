@@ -386,6 +386,67 @@ components:
           description: >-
             Number of the tasks with an estimate of emissions (those whose
             TES instance has a known carbon intensity).
+        transfer_tasks:
+          type: integer
+          description: >-
+            Number of the tasks with an estimate of the input data they moved
+            between sites (from the sizes of their inputs that the distance
+            routing plugin measured, `measure_input_bytes`); 0 if none.
+        sized_inputs:
+          type: integer
+          nullable: true
+          description: >-
+            Estimate: number of input URLs with a size, of the tasks with an
+            estimate (null in anonymous totals if fewer than
+            `custom.accounting.min_aggregate_tasks` tasks have an estimate).
+        unsized_inputs:
+          type: integer
+          nullable: true
+          description: >-
+            Estimate: number of input URLs without a size (for example,
+            `s3://` URLs, or servers that gave none), whose bytes count in no
+            sum (null in anonymous totals if fewer than
+            `custom.accounting.min_aggregate_tasks` tasks have an estimate).
+        input_bytes:
+          type: number
+          nullable: true
+          description: >-
+            Estimate: bytes of the inputs with a size, as their servers
+            report them (null in anonymous totals if fewer than
+            `custom.accounting.min_aggregate_tasks` tasks have an estimate).
+        located_input_bytes:
+          type: number
+          nullable: true
+          description: >-
+            Estimate: bytes of the inputs with a size whose host was
+            located (null in anonymous totals if fewer than
+            `custom.accounting.min_aggregate_tasks` tasks have an estimate).
+        transfer_site_tasks:
+          type: integer
+          description: >-
+            Number of the tasks with an estimate whose site is known (the
+            bytes near the TES instance that ran them); the site sums cover
+            only these, and are 0 if there are none.
+        local_input_bytes:
+          type: number
+          nullable: true
+          description: >-
+            Estimate: bytes of the located inputs near the TES instance that
+            ran the task, over the tasks whose site is known (null in
+            anonymous totals if fewer than
+            `custom.accounting.min_aggregate_tasks` tasks have a known site,
+            or if between 1 and that minimum minus 1 tasks with an estimate
+            have no known site).
+        cross_site_input_bytes:
+          type: number
+          nullable: true
+          description: >-
+            Estimate: bytes of the inputs that moved to the TES instance that
+            ran the task (with a size, not near it, located or not), over the
+            tasks whose site is known (null in anonymous totals if fewer than
+            `custom.accounting.min_aggregate_tasks` tasks have a known site,
+            or if between 1 and that minimum minus 1 tasks with an estimate
+            have no known site).
     UserUsage:
       description: >-
         The resources that the tasks of a user used: allocations (the
@@ -404,6 +465,14 @@ components:
       - g_co2e
       - energy_tasks
       - g_co2e_tasks
+      - transfer_tasks
+      - sized_inputs
+      - unsized_inputs
+      - input_bytes
+      - located_input_bytes
+      - transfer_site_tasks
+      - local_input_bytes
+      - cross_site_input_bytes
       properties:
         user_id:
           type: string
@@ -458,6 +527,50 @@ components:
           description: >-
             Number of the tasks with an estimate of emissions (those whose
             TES instance has a known carbon intensity).
+        transfer_tasks:
+          type: integer
+          description: >-
+            Number of the tasks with an estimate of the input data they moved
+            between sites (from the sizes of their inputs that the distance
+            routing plugin measured, `measure_input_bytes`); 0 if none.
+        sized_inputs:
+          type: integer
+          description: >-
+            Estimate: number of input URLs with a size, of the tasks with an
+            estimate.
+        unsized_inputs:
+          type: integer
+          description: >-
+            Estimate: number of input URLs without a size (for example,
+            `s3://` URLs, or servers that gave none), whose bytes count in no
+            sum.
+        input_bytes:
+          type: number
+          description: >-
+            Estimate: bytes of the inputs with a size, as their servers
+            report them.
+        located_input_bytes:
+          type: number
+          description: >-
+            Estimate: bytes of the inputs with a size whose host was
+            located.
+        transfer_site_tasks:
+          type: integer
+          description: >-
+            Number of the tasks with an estimate whose site is known (the
+            bytes near the TES instance that ran them); the site sums cover
+            only these, and are 0 if there are none.
+        local_input_bytes:
+          type: number
+          description: >-
+            Estimate: bytes of the located inputs near the TES instance that
+            ran the task, over the tasks whose site is known.
+        cross_site_input_bytes:
+          type: number
+          description: >-
+            Estimate: bytes of the inputs that moved to the TES instance that
+            ran the task (with a size, not near it, located or not), over the
+            tasks whose site is known.
     TaskUsage:
       description: >-
         The resources that a task used (proTES extension): allocations (the
@@ -483,6 +596,7 @@ components:
       - ram_gb_seconds
       - disk_gb_seconds
       - footprint
+      - input_transfer_estimate
       properties:
         task_id:
           type: string
@@ -564,6 +678,59 @@ components:
             none was made (estimates off, unknown run time or no valid
             requested CPU cores, invalid labels of a discovered TES instance,
             or recorded by an earlier version).
+        input_transfer_estimate:
+          type: object
+          nullable: true
+          allOf:
+          - $ref: '#/components/schemas/InputTransferEstimate'
+          description: >-
+            The estimate of the input data that the task moved between sites;
+            null if its inputs were not measured (not routed by the distance
+            routing plugin with `measure_input_bytes`, no or invalid
+            annotations, or recorded by an earlier version).
+    InputTransferEstimate:
+      description: >-
+        Estimate of the input data that a task moved between sites (proTES
+        extension), from the sizes of its inputs that the distance routing
+        plugin measured (`measure_input_bytes`) and the TES instance that
+        accepted the task. Sizes are what the servers of the inputs report;
+        "near" is within the plugin's `local_distance_km` of locations from a
+        GeoIP database. Counts and bytes only: no hosts, URLs or locations.
+      type: object
+      required:
+      - sized_inputs
+      - unsized_inputs
+      - input_bytes
+      - located_input_bytes
+      - local_input_bytes
+      - cross_site_input_bytes
+      properties:
+        sized_inputs:
+          type: integer
+          description: Number of input URLs with a size.
+        unsized_inputs:
+          type: integer
+          description: >-
+            Number of input URLs without a size, whose bytes count in no sum.
+        input_bytes:
+          type: integer
+          description: Bytes of the inputs with a size.
+        located_input_bytes:
+          type: integer
+          description: Bytes of the inputs with a size whose host was located.
+        local_input_bytes:
+          type: integer
+          nullable: true
+          description: >-
+            Bytes of the located inputs near the TES instance that ran the
+            task; null if its site is unknown.
+        cross_site_input_bytes:
+          type: integer
+          nullable: true
+          description: >-
+            Bytes of the inputs that moved to the TES instance that ran the
+            task (with a size, not near it, located or not); null if its site
+            is unknown.
     TaskFootprint:
       description: >-
         Allocation-based estimate of the energy and the emissions of a task

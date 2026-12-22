@@ -237,6 +237,10 @@ plugins:
   #       provider: dbip
   #       # provider: offline
   #       # database: /opt/geoip/dbip-city-lite.mmdb
+  #       # sizes of inputs for the estimated input data transfers of usage
+  #       # records, with HEAD requests to the servers of inputs (from
+  #       # 0.3.0 of the plugin, foca-plugins 0.5.0)
+  #       # measure_input_bytes: true
   #     store:
   #       maxTtl: 86400
   # Steps that process each new task, in order, each with alternatives

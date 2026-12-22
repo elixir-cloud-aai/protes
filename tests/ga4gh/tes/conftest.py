@@ -280,10 +280,11 @@ def with_plugins(
     Returns:
         Function that takes the plugin classes by identifier, the pipeline
         (`plugins.pipeline`; FOCA's default if not given) and other settings
-        of `plugins` (and `server` settings as `server`, and a config
-        overlay applied before these settings as `config_overlay`), creates
-        the app, and returns a client of it that sends the access token of
-        `USER`.
+        of `plugins` (and `server` settings as `server`, a config overlay
+        applied before these settings as `config_overlay`, and further
+        settings of the entries of `custom.tes.backends` by URL as
+        `backend_settings`, e.g., a `location`), creates the app, and
+        returns a client of it that sends the access token of `USER`.
     """
 
     def create(
@@ -291,6 +292,7 @@ def with_plugins(
         pipeline: list[dict[str, Any]] | None = None,
         server: dict[str, Any] | None = None,
         config_overlay: dict[str, Any] | None = None,
+        backend_settings: dict[str, dict[str, Any]] | None = None,
         **settings: Any,
     ) -> FlaskClient:
         """Create the app, and get a client of it."""
@@ -316,7 +318,12 @@ def with_plugins(
             "custom": {
                 "tes": {
                     "backends": [
-                        {"type": "ga4gh-tes", "url": url, "auth": "none"}
+                        {
+                            "type": "ga4gh-tes",
+                            "url": url,
+                            "auth": "none",
+                            **(backend_settings or {}).get(url, {}),
+                        }
                         for url in BACKENDS
                     ]
                 }
