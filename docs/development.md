@@ -342,11 +342,9 @@ of the pinned commit); `tests/test_image_build.py` checks that every install
 of the image build is hash-checked or offline. The only exception is the
 build argument `PLUGINS` for local builds, empty for the published images
 (see [Plugin images](plugin-images.md#local-builds)). This covers Python
-packages: system packages come with the base image, pinned by digest. While
-no FOCA image has the fix of a vulnerable system package, the stage `base`
-may upgrade it from Debian's signed archive, at the version of build time,
-so that rebuilds of the same commit may get newer ones (none currently, as
-FOCA 0.24.0's image has all fixes). The image contains
+packages: system packages come with the base image, pinned by digest (the
+stage `base` upgrades none, as FOCA 0.24.0's image has the fixes it upgraded
+before). The image contains
 no pip and no uv: the FOCA base image has no pip, and uv is mounted from a
 stage pinned by digest into the steps that use it, which the smoke test of
 CI checks.

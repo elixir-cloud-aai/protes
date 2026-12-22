@@ -4,9 +4,8 @@ The image build downloads packages only with hash checks: the runtime
 dependencies and the build requirements of the app (`build-system.requires`)
 are both exported from the lock (`uv.lock`), with their hashes. The only
 exception is the build argument `PLUGINS` for local builds, empty for the
-published images. System packages that the stage `base` upgrades come from
-Debian's signed archive instead, at the versions of build time. The build
-context is tested in `tests/test_build.py`.
+published images. System packages come with the base image, pinned by
+digest. The build context is tested in `tests/test_build.py`.
 """
 
 import os
