@@ -59,8 +59,8 @@ The roles and their permissions are the policies of
 [FOCA's access control](https://foca.readthedocs.io/en/latest/access-control/)),
 named rules (`users-create-tasks`, `authenticated-list-tasks`,
 `owners-get-cancel-tasks`, `owners-get-provenance`,
-`authenticated-get-usage`, `admins-get-usage-reports`, `users-list-plugins`
-and `users-get-plugins`):
+`owners-get-task-usage`, `authenticated-get-usage`,
+`admins-get-usage-reports`, `users-list-plugins` and `users-get-plugins`):
 a config overlay adds, changes or removes (`null`) single rules by name,
 e.g., rules that let only users list their tasks, and owners only read
 them:
@@ -134,6 +134,12 @@ claim set in `security.access_control.claim_identity`) becomes its owner:
   inputs or logs of the task, but tells which plugins and TES instances
   processed it and when, i.e., details of someone's task (see
   [Provenance](api.md#provenance)).
+
+- `GET /tasks/{id}/usage` is allowed for the owner only (rule
+  `owners-get-task-usage`), as the provenance; besides, the record is
+  served only if its owner is the caller, so a rule of your own that gives
+  others the path gives them `404 Not Found` (see [Usage of a
+  task](api.md#usage-of-a-task)).
 
 - `GET /plugins` and `GET /plugins/{plugin_id}` (what users may choose per
   task, see [Choices of clients](plugins.md#choices-of-clients)) are allowed
@@ -388,7 +394,13 @@ issuer in that header with `POST /tasks`, e.g., `X-On-Behalf-Of:
   [Task owners](operations.md#task-owners)), and in its usage record
   (see below); FOCA logs the client and the user on level `DEBUG`;
 - sends it as `submitter.sub`, with `submitter.sub_source: service_client`,
-  to the TES instances that get the identity of submitters.
+  to the TES instances that get the identity of submitters;
+- passes it to [plugins](plugins.md) as the user the caller acts for
+  (`Principal.acting_for`, as stored with the task), so that plugins that
+  keep state per user (for example, a cache of jobs) can tell apart the
+  users behind one client; plugins get it as information only: unlike in
+  FOCA's description of `Principal.acting_for`, the named user doesn't own
+  the task in proTES, the client does.
 
 The client stays the owner of the task: it lists, reads and cancels it,
 the task counts against its limits and is accounted to it; the named user

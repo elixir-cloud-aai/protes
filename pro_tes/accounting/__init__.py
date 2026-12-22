@@ -21,6 +21,14 @@ and the numbers; nothing else of the task. Records are kept apart from the
 tasks, so that the retention of finished tasks (:py:mod:`pro_tes.retention`)
 doesn't remove them; operators delete them (see `docs/operations.md`).
 
+With `custom.accounting.footprint.enabled`, each record also holds an
+estimate of the energy and the emissions of the task, from the requested
+CPU cores and RAM times the run time and the values of its TES instance
+(its labels `carbon.*` and `energy.*`, cf.
+:py:mod:`pro_tes.accounting.footprint`): an allocation-based estimate, not a
+measurement. Callers get the sums with their totals; the owner of a task
+gets its record (`GET /tasks/{id}/usage`).
+
 Records also hold an estimate of the input data that the task moved between
 sites, if the distance routing plugin measured the sizes of its inputs
 (annotations in the provenance of the task, cf.
@@ -50,10 +58,18 @@ other part of proTES than the fields of stored tasks (`user_id`,
 """
 
 from pro_tes.accounting.config import Accounting, ExecutionReports
+from pro_tes.accounting.footprint import (
+    Footprint,
+    FootprintParameters,
+    InvalidLabel,
+    backend_parameters,
+    check_labels,
+)
 from pro_tes.accounting.record import record_usage, usage_record
 from pro_tes.accounting.report import (
     aggregate_totals,
     own_usage_totals,
+    task_usage,
     usage_totals,
 )
 from pro_tes.accounting.reports import TooManyRecords, execution_reports
@@ -61,11 +77,17 @@ from pro_tes.accounting.reports import TooManyRecords, execution_reports
 __all__ = [
     "Accounting",
     "ExecutionReports",
+    "Footprint",
+    "FootprintParameters",
+    "InvalidLabel",
     "TooManyRecords",
     "aggregate_totals",
+    "backend_parameters",
+    "check_labels",
     "execution_reports",
     "own_usage_totals",
     "record_usage",
+    "task_usage",
     "usage_record",
     "usage_totals",
 ]

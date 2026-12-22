@@ -49,7 +49,13 @@ phases:
 Plugins are passed the task, the request path, query and headers (without
 `Authorization`, `Cookie` and `Proxy-Authorization`) and the caller (its
 identity, roles, token claims and its validated access token), but not the
-credentials of TES instances.
+credentials of TES instances. For service clients that name the user they
+act for, the caller's `acting_for` (`Principal.acting_for`) is that user, as
+stored with the task (see [Acting for
+users](access-control.md#acting-for-users)); otherwise, it is empty. Unlike
+in FOCA's description of the field, that user doesn't own the task: the
+client does. Plugins must not grant the user access based on it (for
+example, to the task or to results they keep).
 
 !!! warning "Plugins are fully trusted code"
 
@@ -79,6 +85,248 @@ requests already sent are not cut short, so that their outcome is known). Reques
 header with the host of `server.public_url`, or `plugins.gateway_id`) are
 refused with `508 Loop Detected`; requests to TES instances carry a `Via`
 header with it.
+
+## Finished tasks
+
+The pipeline sees a task only while it is created and forwarded. To learn
+how tasks ended (for example, for a job cache, or for advice on the resources to
+request), plugins can define the optional hook `on_task_finished(event,
+store)`, a hook of proTES, not of FOCA's plugin engine. Once the Celery
+worker has stored the final state of a task that finished at its TES
+instance (`COMPLETE`, `EXECUTOR_ERROR`, `SYSTEM_ERROR`, `CANCELED` or
+`PREEMPTED`, as the TES instance reports it), it calls the hook of each
+loaded plugin (listed in `plugins.available`) that defines it, whether or
+not the plugin ran for the task. Tasks that proTES ends itself (for
+example, `SYSTEM_ERROR` after a TES instance no longer has the task, or
+held it in a state too long; see [Tasks](configuration.md#tasks)) give no
+event.
+
+```python
+from foca.plugins import Plugin, Store
+
+
+class JobCache(Plugin):
+    """Remembers completed tasks, by owner."""
+
+    data_stored = ("identifiers of completed tasks, by owner (hashed)",)
+
+    def on_request(self, request, ctx): ...
+
+    def on_task_finished(self, event, store: Store) -> None:
+        if event.state != "COMPLETE" or event.user_id is None:
+            return
+        # idempotent: an event may come more than once
+        store.set(
+            store.key_for("completed", event.user_id, event.task_id),
+            True,
+            ttl=86400,
+        )
+```
+
+The event (`pro_tes.events.TaskFinished`) is plain, read-only data with
+these fields, and nothing else of the task (no inputs, outputs, commands,
+logs or tags):
+
+| Field | Content |
+| --- | --- |
+| `task_id` | Identifier of the task. |
+| `user_id` | Owner of the task, as stored with it (`None` for tasks of versions before owners were stored). |
+| `acting_for` | User that the service client owning the task ran it for (see [Acting for users](access-control.md#acting-for-users)), if any; not an owner. |
+| `backend` | URL of the TES instance that ran the task. |
+| `state` | Final state at the TES instance. |
+| `start_time`, `end_time` | Start of the first and end of the last attempt at the TES instance whose start and end are both known (UTC), as in the usage record; `None` if there is none. |
+| `run_seconds` | Run time: the sum of the times of the attempts whose start and end are known; `None` if none is. |
+| `resources` | Requested resources: `cpu_cores`, `ram_gb`, `disk_gb` (each `None` if not requested or invalid) and `preemptible`. |
+| `plugins` | Identifiers of the plugins that ran when the task was created, from its provenance (sorted; empty if unknown). |
+| `footprint` | The recorded estimate of energy and emissions (see [Energy and emissions](configuration.md#energy-and-emissions)), as in `GET /tasks/{id}/usage`; `None` without accounting or estimate. |
+
+Only the owner of a task may see its details (see [Access
+control](access-control.md)): plugins must not serve what they learn from
+events to anyone else, for example, cache hits only to the same owner.
+
+The plugins are called in turn. Each call runs in a thread of its own (not
+in FOCA's bounded pool of the pipeline, which a hanging hook would use up),
+gets the plugin's store (as `ctx.store` in the pipeline; see
+[Plugins](configuration.md#plugins)), and is abandoned after
+`custom.task_events.timeout` seconds (5 by default, at most 60), which
+bound its store calls too. A call that is abandoned may still run on in its
+thread, as Python can't stop threads: while it runs, that plugin is skipped
+for further events. Errors, timeouts and skips are logged (without the
+event) and never keep the task from finishing or other plugins from getting
+the event; return values are ignored. A call that fails, times out or is
+skipped is not retried: that plugin misses the event. Times in events are
+in UTC, with time zone.
+
+Delivery is at least once otherwise: a poll that is run again (for example,
+retried while MongoDB is unavailable, or delivered again after its worker
+was lost before all plugins were called) may deliver the event again, so
+plugins must be idempotent (for example, by task identifier). If workers
+are lost while they call the plugins (for example, a hook runs out of
+memory), proTES gives up on that task after three attempts, so that a hook
+can't take down worker after worker. Plugins that can't be loaded in the worker, or
+errors reading the task, are logged, and that task's event is not
+delivered.
+
+The worker loads the plugins only if a plugin of `plugins.available`
+defines the hook. Then it loads all of them, with their admin settings, so
+it needs the files that they check (for example, the GeoIP database of
+routing by distance, see [Volumes of your
+own](deployment.md#volumes-of-your-own)).
+
+FOCA requires every plugin to define at least one hook of the pipeline. As
+long as `on_task_finished` isn't part of FOCA's plugin engine, a plugin that
+only observes finished tasks defines an `on_request` that does nothing (as
+above); it needn't be part of a pipeline.
+
+The event and its delivery depend on FOCA only (`pro_tes.events.event` and
+`pro_tes.events.delivery`), so that they can move to FOCA's plugin engine
+and serve other gateways with the same plugins. The events come from the
+task tracking of proTES' Celery worker (`pro_tes.events.source`): a slim
+gateway without workers or database would have to get finished tasks
+elsewhere (for example, from the TES instances), so that plugins keep
+getting the same event with the same guarantees.
+
+## Finished stages
+
+`on_task_finished` comes after the final state of a task is stored, and its
+return value is ignored. A plugin that must see a finished task **before**
+its owner does (for example, a job cache that adds a step to tasks and
+reads its line from the logs) defines the optional hook
+`on_stage_finished(event, store)`, also a hook of proTES, not of FOCA's
+plugin engine. Its answer decides what follows: the task finishes as its
+TES instance reports it, it finishes with fewer executor logs, or proTES
+sends one more task, a new **stage**, to the same TES instance.
+
+Each task has one remote task per stage. The first stage (`first`) is the
+task as proTES forwarded it; a plugin may start further stages. Only tasks
+created while a plugin listed in `plugins.available` defines the hook have
+stages (the field `stages` of their document, see [Task
+stages](operations.md#task-stages)); without such a plugin, nothing
+changes.
+
+```python
+from foca.plugins import Plugin, Store
+
+
+class StepRemover(Plugin):
+    """Adds a first executor to tasks, and hides its log from owners."""
+
+    def on_request(self, request, ctx): ...  # adds the executor
+
+    def on_stage_finished(self, event, store: Store):
+        if not event.full or not event.remote.get("logs"):
+            return None  # finish, as the TES instance reports it
+        if self.user_command_started(event.remote):
+            # owners see all executor logs but the added one
+            return {
+                "keep_executor_logs": [
+                    list(range(1, len(log.get("logs") or [])))
+                    for log in event.remote["logs"]
+                ]
+            }
+        # run the owner's task once more, without the added executor
+        return {"next_stage": {"name": "normal", "task": dict(event.task)}}
+```
+
+Once a poll of the Celery worker finds the current stage finished and has
+fetched it in the view `FULL`, and before anything of it is stored, the
+worker calls the hook of the plugins that ran when the task was created
+(from its provenance) and define it, in turn, sorted by identifier, until
+one answers something other than `None`. The event
+(`pro_tes.stages.StageFinished`) is plain, read-only data:
+
+| Field | Content |
+| --- | --- |
+| `task_id` | Identifier of the task, as its owner knows it. |
+| `user_id`, `acting_for` | Owner of the task, and the user that the service client owning it ran it for, as in `on_task_finished`. |
+| `backend` | URL of the TES instance that ran the stage. |
+| `stage`, `number` | Name and number of the stage (`first`, 0 for the first one). |
+| `task` | The task as its owner created it, without identifier, state, logs and creation time. |
+| `remote` | The finished remote task as the TES instance serves it (as JSON), logs included, without credentials in the URLs of inputs and outputs (as proTES stores it). |
+| `full` | Whether `remote` is in the view `FULL`; `False` if the poll didn't get that view (for example, a poll delivered again, a failed request, `post_task.max_log_size: 0`), then without standard output and error. |
+| `plugins` | Identifiers of the plugins that ran when the task was created, sorted. |
+
+Answers:
+
+- `None`: the task finishes as the TES instance reports it.
+- `{"keep_executor_logs": [[0, 2], ...]}`: the task finishes, and its owner
+  sees only these executor logs, one list of increasing indexes per task log
+  of `remote`. proTES checks that the answer only removes executor logs;
+  nothing else of the logs can be changed.
+- `{"next_stage": {"name": "<name>", "task": {...}}}`: proTES sends the
+  task (a TES task as JSON) to the same TES instance, as a further stage of
+  the same task. The name matches `[a-z][a-z0-9_-]{0,31}` and isn't
+  `first`. proTES relays it as it relays the first stage (in the TES
+  version of the instance, without reserved tags and credentials in URLs),
+  adds the identity tags of the submitter that the first stage was sent
+  with, and sends it with its own credentials for the instance: plugins
+  never see them.
+
+Errors, timeouts and answers of another form are logged (without the event)
+and count as `None`. The hook may be called more than once for the same
+stage (for example, if a worker is lost after the call, or a poll is
+delivered again), so plugins must be idempotent; once the next stage was
+sent, further calls for the earlier one are not made, and their answers
+would change nothing. Each call runs in a thread of its own with the
+plugin's store, for at most `custom.task_stages.timeout` seconds (5 by
+default, at most 60; see [Plugins](configuration.md#plugins)). As for
+finished tasks, the worker then loads all plugins of `plugins.available`,
+so it needs the files that they check; if they can't be loaded, the stage
+finishes the task, logged.
+
+What the owner sees:
+
+- While a later stage is queued or initializing, the task stays `RUNNING`;
+  it is never `QUEUED` again.
+- The task's identifier stays the same; its logs are those of the last
+  stage (with fewer executor logs if a plugin keeps only some).
+- The usage record, and so its estimate of energy and emissions, adds up
+  all stages; the provenance names the later stages (`stages`).
+- `on_task_finished` fires once, after the last stage.
+
+Rules of the stages:
+
+- A task has at most `custom.task_stages.max_stages` stages (2 by default,
+  at most 10), the first one included: an answer that would start one more
+  is logged and ignored, and the task finishes as its last stage did.
+- A poll acts only on the current stage: polls of an earlier stage, late or
+  delivered again, change nothing. If proTES ended the tracking of a task
+  (for example, as `SYSTEM_ERROR` after a timeout), a late poll still
+  stores the final state of the current stage, but starts no further
+  stage.
+- If the task is being canceled when a plugin asks for the next stage (its
+  owner canceled it, or proTES did, for example after it was stuck), the
+  next stage isn't sent, and the task ends as `CANCELED`; a stage sent
+  while the cancel came in is canceled at the TES instance and tracked
+  until it ended. If that cancel fails, it isn't sent again, as for tasks
+  that their owners canceled: the task stays `CANCELING` until the stage
+  ends or `max_cancel_time` passes (see [Tasks](configuration.md#tasks)). Plugins that answer `None` or keep executor logs finish
+  the task in the stage's own final state, as without stages. A cancel
+  request is kept even if canceling the current stage at its TES instance
+  failed (the owner gets an error): no further stage is sent for the task.
+- If sending the next stage fails (the TES instance refuses it, or its
+  answer proves neither that it has the stage nor that it hasn't, for
+  example a server error or a timeout), the task ends as `SYSTEM_ERROR`. If
+  a worker was lost while it sent a stage, the task also ends as
+  `SYSTEM_ERROR`, after 300 seconds, and the stage is never sent again. In
+  both cases of an unknown outcome, the stage may run at the TES instance
+  without being tracked, as a first stage may whose forwarding had an
+  unknown outcome.
+- A next stage that can't be relayed (for example, a task that the TES
+  version of the instance can't express) is logged, and the task finishes
+  as its last stage did.
+
+The next stage is not checked against task limits or access rules, as the
+pipeline isn't run again: plugins are trusted with it as with the changes
+that they make to tasks in the pipeline. Plugins must not serve what they
+learn from stages to anyone but the owner (see [Finished
+tasks](#finished-tasks)).
+
+The event, the answers and the calls (`pro_tes.stages.event`,
+`pro_tes.stages.hooks`) depend only on FOCA and on the events of finished
+tasks (`pro_tes.events`), so that they can move to FOCA's plugin engine
+with them; the stages themselves come from the task tracking of
+proTES' Celery worker (`pro_tes.stages.source`).
 
 ## Pipelines
 
@@ -163,8 +411,14 @@ database in MaxMind DB format (e.g., DB-IP's free IP to City Lite; see the
 [plugin's
 README](https://github.com/elixir-cloud-aai/foca-plugins/tree/dev/plugins/tes/routing/distance)),
 which the image doesn't contain: add it in an image derived from that of
-proTES (see [Plugin images](plugin-images.md)), and set it in the overlay
-(`offline` is the default provider of the plugin; it needs the database):
+proTES (see [Plugin images](plugin-images.md)), or, with the Helm chart,
+mount it read-only from a volume of your own into the app (see [Volumes of
+your own](deployment.md#volumes-of-your-own); the Celery worker runs no
+plugins and needs no copy, unless a plugin defines `on_task_finished` or
+`on_stage_finished`, see [Finished tasks](#finished-tasks) and [Finished
+stages](#finished-stages)), and set it in the overlay (`offline` is
+the default provider of the plugin; it needs the database, and the app
+doesn't start without the file):
 
 ```yaml
 plugins:
@@ -181,17 +435,17 @@ plugins:
         - plugin: generic.routing.random
 ```
 
-Versions of the plugin with the setting `measure_input_bytes` (off by
-default) can also measure the sizes of the inputs of the tasks they route,
-with `HEAD` requests to the servers of the inputs; with [accounting of
-resource usage](configuration.md#accounting-of-resource-usage), proTES then
-records an estimate of the input data that each task moved between sites
-(see [Estimated input data
+From version 0.3.0 (foca-plugins 0.5.0, in the image), the plugin's
+setting `measure_input_bytes` (off by default) lets it also measure the
+sizes of the inputs of the tasks it routes; with [accounting of resource
+usage](configuration.md#accounting-of-resource-usage), proTES then records
+an estimate of the input data that each task moved between sites (see
+[Estimated input data
 transfers](configuration.md#estimated-input-data-transfers)). The gateway
 then sends one `HEAD` request per input URL, to public hosts only, through
 FOCA's guarded HTTP client, and measures nothing where private addresses
 are allowed (see [Input bytes per
-location](https://github.com/elixir-cloud-aai/foca-plugins/tree/dev/plugins/tes/routing/distance#input-bytes-per-location-opt-in)
+location](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugins-v0.5.0/plugins/tes/routing/distance#input-bytes-per-location-opt-in)
 in the plugin's README).
 
 ### Routing by order
@@ -224,6 +478,9 @@ or doesn't support the TES API.
 The routing plugins are examples of plugins from
 foca-plugins; further ones need a derived image. To enable a plugin that the
 image contains, list it in `plugins.available` (installed is not enabled).
+The image also contains the carbon-aware routing plugins of the release
+train (`generic.routing.carbon` and `tes.routing.carbon`, since proTES
+0.11.0), which are not enabled either.
 
 ## Choices of clients
 
@@ -321,6 +578,93 @@ To run a fetched task again, drop the tags that proTES wrote (all under
 `gateway.` except `gateway.pipeline` and `gateway.backends`, see [Gateway
 tags](api.md#gateway-tags)) and the fields that TES servers set (e.g.,
 `id`, `state`, `logs`, `creation_time`); otherwise, the task is rejected.
+
+### Presets for roles
+
+To let clients choose among pipelines that you wrote, without letting them
+send pipelines of their own, enable client pipelines for presets only
+(`allowed: [presets]`) and limit the plugins of each preset to the roles
+that may use it (`roles` in `plugins.available`; an empty list, the
+default, means any authenticated caller). Tasks without the tag
+`gateway.pipeline` keep the default pipeline. For example, a preset
+`locality` that routes by distance to the input data, for callers with the
+role `user`, with random routing as the default and as the fallback (for
+the database, see [Routing by distance to the data](#routing-by-distance-to-the-data-opt-in)):
+
+```yaml
+plugins:
+  available:
+    generic.routing.random:
+      distribution: foca-plugin-generic-routing-random
+    tes.routing.distance:
+      distribution: foca-plugin-tes-routing-distance
+      roles: [user]
+      config:
+        provider: offline
+        database: /opt/geoip/dbip-city-lite.mmdb
+  pipeline:
+    - id: route
+      alternatives:
+        - plugin: generic.routing.random
+  presets:
+    locality:
+      - id: route
+        alternatives:
+          - plugin: tes.routing.distance
+          - plugin: generic.routing.random
+  client_pipelines:
+    enabled: true
+    allowed: [presets]
+```
+
+A client then opts a task into the preset with the tag
+`"gateway.pipeline": "locality"`. A caller who may create tasks but lacks
+the preset's role gets `400 Bad Request`; a caller who may not create tasks
+at all (under the default access-control policy, one without the `user`
+role) gets `403 Forbidden` before the preset is checked.
+`GET /ga4gh/tes/v1/plugins` lists the presets that the caller may choose. A preset replaces the default pipeline, so steps that
+must run for every task, such as policies, belong in each preset too, or
+in `plugins.client_pipelines.prepend` (see [per-request
+choices](https://foca.readthedocs.io/en/latest/configuration/plugins/#per-request-choices)
+in FOCA's documentation). With the example above, the app warns on startup
+that `client_pipelines.prepend` lacks the step `route`: this is expected,
+as the preset routes the task itself and the default pipeline has no
+other steps.
+
+### Tag contract for clients
+
+The tags below are a contract between clients and proTES, not part of the
+TES specification: TES tags are a string map that any TES client can set,
+and the specification leaves their meaning to implementations. A client
+that sends a task to proTES and opts into a preset accepts that proTES may
+change the task as the preset says (for example, which TES instance runs
+it); TES instances run the task that they get. The contract is **experimental**:
+names and values may change, and it may later become a formal extension of
+proTES (data models or endpoints) once the tags have been used in practice.
+
+| | `gateway.pipeline` | `data.release` |
+| --- | --- | --- |
+| Values | the name of a preset (for example `locality`), or, if the admin allows inline pipelines, a pipeline as JSON | `true` (planned; may change with the plugin below) |
+| Set by | the client that submits the task, for all tasks of a run or per task | the author of the workflow, on the steps whose outputs may leave the site that computed them (for example, the step that writes an anonymized summary) |
+| Who may use it | the deployment's admin decides: which presets exist, and which roles may choose them (see [Presets for roles](#presets-for-roles)) | anyone; the tag is a statement of the workflow's author, not a permission |
+| What proTES does | runs the preset instead of the default pipeline and records it in the gateway tags (`gateway.pipeline_source`, see [Gateway tags](api.md#gateway-tags)); TES instances don't get the tag | nothing yet: it stores the tag with the task and passes it to the TES instance like any other tag of the client |
+| Status | available | planned: an egress policy plugin that routes a task to the site of its inputs that are not releasable, or refuses it ([foca-plugins#117](https://github.com/elixir-cloud-aai/foca-plugins/issues/117)) |
+
+How clients set the tags:
+
+- **TES clients**, such as `curl` or py-tes, set them in the task's `tags`
+  (see the examples above).
+- **Workflow engines** that send tasks to a TES set the tags of their
+  configuration on each task, for example Nextflow's
+  [nf-ga4gh](https://github.com/nextflow-io/nf-ga4gh#readme) plugin
+  (`tags` in its `tes` scope). That fits `gateway.pipeline`, which usually
+  applies to all tasks of a run. Marking single steps with `data.release`
+  needs tags per step, which depends on what the engine offers.
+- **WES servers** that send the tasks of their runs to proTES can copy
+  tags of a run onto its tasks, for example the `forward_run_tags` setting
+  of the [elixir-cloud-aai fork of
+  Conquest](https://github.com/elixir-cloud-aai/conquest#readme), so that
+  users choose the preset when they start a run.
 
 ### Pinning tasks to a TES instance
 

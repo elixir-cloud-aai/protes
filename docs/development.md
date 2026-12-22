@@ -342,10 +342,9 @@ of the pinned commit); `tests/test_image_build.py` checks that every install
 of the image build is hash-checked or offline. The only exception is the
 build argument `PLUGINS` for local builds, empty for the published images
 (see [Plugin images](plugin-images.md#local-builds)). This covers Python
-packages: system packages that the stage `base` upgrades while no FOCA
-image has their fixes (see the `Dockerfile`) come from Debian's signed
-archive, at the versions of build time, so that rebuilds of the same commit
-may get newer ones. The image contains
+packages: system packages come with the base image, pinned by digest (the
+stage `base` upgrades none, as FOCA 0.24.0's image has the fixes it upgraded
+before). The image contains
 no pip and no uv: the FOCA base image has no pip, and uv is mounted from a
 stage pinned by digest into the steps that use it, which the smoke test of
 CI checks.
@@ -380,13 +379,16 @@ shows how a commit pin is built into the image.
 
 The [Helm chart](deployment.md) in `deployment/` is a thin chart over FOCA's
 library chart `foca-common` (see the [library chart's
-documentation](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.4.0/docs/helm-chart.md)):
+documentation](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md)):
 its templates are one-line includes of the library's templates, with the
 app's settings and checks in `templates/_helpers.tpl` (`protes.settings`,
 `protes.validate`), and templates of its own for Flower. `values.yaml` has
 all values of the library chart, and `values.schema.json` is the library's
-`app-values.schema.json` with the app's key (`protes`, plus `extraEnv`) and
-`flower` added; update both with the library chart (the schema's
+`app-values.schema.json` with the app's key (`protes`, with the types of
+`value` and `valueFrom` of `extraEnv`, which the library leaves open) and the
+TES backends (`tes`) added, and the app's stricter schemas of `flower`,
+`publicUrl` and `plugins`, which the app's templates render (not the
+library's); update both with the library chart (the schema's
 `$comment` names its version, `foca-common X.Y.Z`, as the release pin check
 requires, see [Versioning and releases](#versioning-and-releases)). The
 tests in `tests/test_chart.py` render the chart with `helm template` and need

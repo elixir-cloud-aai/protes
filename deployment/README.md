@@ -6,7 +6,7 @@ MongoDB database and a RabbitMQ broker, and optionally Flower, the monitoring
 UI of the worker. It is a thin chart over FOCA's library chart `foca-common`
 (the version in `Chart.yaml`), which renders most resources from the values
 described here and in `values.yaml` (see the [library chart's
-documentation](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.4.0/docs/helm-chart.md)).
+documentation](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md)).
 The chart in the repository downloads the library chart with `helm
 dependency build` (see [Installation](#installation)).
 
@@ -124,14 +124,16 @@ of the config:
   plugin's identifier, or `plugin` and `params`).
 - Empty values are left out, so that the app's defaults apply: random
   routing (`generic.routing.random` of foca-plugins, which the image
-  contains), which makes no third-party location lookups. Routing by the distance
-  to the input data (`tes.routing.distance`, also in the image) is an opt-in:
-  see the example below. With `provider: dbip`, the public addresses of the
-  hosts of task inputs (and of TES instances without a `location`) go to
-  DB-IP and Nominatim, third-party services (see [Plugins](https://protes.readthedocs.io/en/latest/plugins/#pipelines)
-  for what is sent); `provider: offline` uses a GeoIP database that your
-  image adds, and sends nothing. 0.4.0 enabled the lookups by default; see
-  the upgrade notes.
+  contains), which makes no third-party location lookups. Routing by the
+  distance to the input data (`tes.routing.distance`, also in the image) is
+  an opt-in: see the example below. With `provider: dbip`, the public
+  addresses of the hosts of task inputs (and of TES instances without a
+  `location`) go to DB-IP and Nominatim, third-party services (see
+  [Plugins](https://protes.readthedocs.io/en/latest/plugins/#pipelines) for
+  what is sent); `provider: offline` uses a GeoIP database that your image
+  adds or that you mount (see [Volumes of your own](#volumes-of-your-own)),
+  and sends nothing. 0.4.0 enabled the lookups by default; see the upgrade
+  notes.
 - Other settings of the app's `plugins` (e.g., `defaults`, with the
   defaults of the plugin store, `defaults.store`, and `gateway_id`) are
   set in `config.plugins`. The app's base config sets
@@ -144,7 +146,7 @@ of the config:
   `config.plugins`, and on `config.custom.middlewares`, which the plugins
   replaced.
 
-Plugins other than FOCA's built-in ones and the two routing plugins must be
+Plugins other than FOCA's built-in ones and the four routing plugins must be
 installed in the image: build an image derived from that of proTES, with the plugins pinned by hash
 (see [Plugin
 images](https://protes.readthedocs.io/en/latest/plugin-images/)), and set
@@ -271,7 +273,7 @@ Always`), so that moving tags such as `dev` deploy the latest image; set
 the nodes (e.g., with `kind load`). The images of MongoDB, RabbitMQ and
 Flower are pinned to patch versions and pulled only if missing.
 
-The chart needs images of its release, built with FOCA 0.23 (installed as a
+The chart needs images of its release, built with FOCA 0.24 (installed as a
 package, with the worker entry point `pro_tes.celery_worker`,
 `security.access_control.require_admin`, and the store settings of plugins,
 `plugins.available.<id>.store` and `config.plugins.defaults.store`, which
@@ -379,7 +381,102 @@ together.
 Helm does not restart pods when a Secret changes (only when the config
 changes), as the chart does not manage the Secrets: restart them after
 changing one (`kubectl rollout restart deploy/<app> deploy/<app>-worker -n
-<namespace>`, `<app>` as in [Names and labels](#names-and-labels)).
+<namespace>`, `<app>` as in [Names and labels](#names-and-labels)), or
+list the Secrets in `protes.rolloutOnSecrets`, so that the next `helm
+upgrade` after a change rolls the app's and the worker's pods (Helm must be
+allowed to read them; `helm template` and Argo CD render nothing, see
+[Deployment
+notes](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md#deployment-notes)
+of the library chart). The checksum is an unsalted hash of the Secrets'
+data in an annotation of the pods, which those who can read Deployments can
+test guesses against: use it for Secrets with long random values, not for
+weak passwords. Helm reads the Secrets when it renders: a Secret changed
+during a `helm upgrade` that changes nothing else may be missed, so the pods
+keep the old values; change Secrets between upgrades, or run another
+upgrade after a change that overlapped one.
+
+`protes.extraEnvFrom` (Kubernetes `EnvFromSource`s) takes all keys of a
+Secret or ConfigMap as environment variables of the app and the worker;
+variables that the chart sets win. The chart can't see the keys at render
+time, so it can't check them as it checks `protes.extraEnv`: the sources
+must not contain the names that `protes.extraEnv` must not set (see
+`values.yaml`), in particular `MONGO_DBNAME`, which would move the app to a
+database that the chart doesn't provision.
+
+## Volumes of your own
+
+`protes.extraVolumes` (Kubernetes `Volume`s) and `protes.extraVolumeMounts`
+(`VolumeMount`s) add volumes to the app's pods and mount them in its
+container, e.g., read-only data that doesn't fit a ConfigMap (1 MiB),
+without an image of your own, so that the deployment keeps the signed
+release images. The worker gets the same volumes and mounts, unless
+`worker.extraVolumes` or `worker.extraVolumeMounts` is set: then it gets
+only its own (the one not set is empty, and `[]` is none). The worker runs
+no plugins (they run in the app, when tasks are created), so it needs no
+mount of their data; it needs files that it reads itself, e.g., a CA bundle
+of TES instances that `protes.extraEnv` points to. Rendering fails for the
+volume names `config` and `tmp`, a volume name used twice, a mount of a
+volume that the pod doesn't have, relative mount paths, a path mounted
+twice, and mounts at `/`, at `/tmp` or at or below `/etc/protes` (the
+config overlay), which the chart uses (see [Deployment
+notes](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md#deployment-notes)
+of the library chart, "Volumes of your own").
+
+For example, to locate inputs with a GeoIP database (routing by distance
+with `provider: offline`, see [Plugins](https://protes.readthedocs.io/en/latest/plugins/#routing-by-distance-to-the-data-opt-in)),
+put the database (in MaxMind DB format, e.g., DB-IP's free IP to City
+Lite) on a PersistentVolumeClaim of your own (here `geoip`), mount it
+read-only in the app, keep it out of the worker, and set its path in the
+plugin's config:
+
+```yaml
+protes:
+  extraVolumes:
+    - name: geoip
+      persistentVolumeClaim:
+        claimName: geoip
+        readOnly: true
+  extraVolumeMounts:
+    - name: geoip
+      mountPath: /data/geoip
+      readOnly: true
+worker:
+  # The worker runs no plugins, so it needs no GeoIP database (unless a
+  # plugin defines the hook `on_task_finished` or `on_stage_finished`, see
+  # below)
+  extraVolumes: []
+plugins:
+  available:
+    tes.routing.distance:
+      distribution: foca-plugin-tes-routing-distance
+      config:
+        provider: offline
+        database: /data/geoip/dbip-city-lite.mmdb
+  pipeline:
+    - id: route
+      alternatives:
+        - plugin: tes.routing.distance
+        - plugin: generic.routing.random
+```
+
+The app refuses to start if the file is missing (the plugin checks the path
+of `database`). Every pod that mounts the claim must be able to: with one
+app pod (`protes.replicas: 1`, the default) and `worker.extraVolumes: []`,
+`ReadWriteOnce` works; with several app pods (`protes.replicas` or
+`protes.autoscaling`) on different nodes, the claim needs `ReadOnlyMany`
+(or `ReadWriteMany`), or `ReadWriteOnce` with all of them on one node.
+Without `worker.extraVolumes: []`, the worker mounts the claim too, so a
+`ReadWriteOnce` claim then needs the app and the worker on one node, which
+the chart doesn't arrange. If a plugin of `plugins.available` defines the
+hook `on_task_finished` or `on_stage_finished` (see [Finished
+tasks](https://protes.readthedocs.io/en/latest/plugins/#finished-tasks)
+and [Finished
+stages](https://protes.readthedocs.io/en/latest/plugins/#finished-stages)),
+the worker loads all plugins and needs the claim: leave out
+`worker.extraVolumes`. Don't use `ReadWriteOncePod`: a rolling update
+starts the new app pod while the old one still holds the claim. Fill the
+claim before installing, e.g., with a pod of your own that mounts it
+writable, and restart the app's pods after replacing the file.
 
 ## Names and labels
 
@@ -423,7 +520,7 @@ kubectl get pods -n <namespace> -l app.kubernetes.io/instance=protes
 
 The chart exposes the app for `hostName` in one of three ways (see
 [Exposing the
-app](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.4.0/docs/helm-chart.md#exposing-the-app) in
+app](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md#exposing-the-app) in
 the library chart's documentation for TLS, body size and rate limits,
 NetworkPolicy peers and keep-alive settings of ingress-nginx, Traefik, the
 Gateway API, OpenShift and cloud load balancers):
@@ -432,8 +529,8 @@ Gateway API, OpenShift and cloud load balancers):
   controller; `className` sets its class, `annotations` its annotations
   (e.g., for the ingress controller; they take precedence over those set
   by the chart for `https`, `null` removes one), and `https.enabled`
-  requests a certificate from cert-manager (via the ClusterIssuer
-  `https.issuer`);
+  requests a certificate from cert-manager (via `https.issuer`, a
+  ClusterIssuer, or a namespaced Issuer with `https.issuerKind: Issuer`);
 - a Gateway API HTTPRoute (`protes.httpRoute`), attached to an existing
   Gateway (`parentRefs`), optionally with a second HTTPRoute that redirects
   HTTP to HTTPS (`httpsRedirect`); set `protes.ingress.enabled: false` to use
@@ -523,6 +620,11 @@ protes:
       nginx.ingress.kubernetes.io/proxy-body-size: 8m
 ```
 
+Rendering fails if that annotation is set below the app's limit (or is not
+a size of ingress-nginx), as ingress-nginx would refuse requests that the
+app accepts; the error names the value to set (`0` for no limit). Without
+the annotation, nothing is checked.
+
 The app has no rate limits of its own, and the chart sets none at the
 proxy. For production, limit the rate of requests per client at the
 ingress controller or Gateway (e.g., with the annotations
@@ -536,9 +638,11 @@ engines that poll many tasks).
 
 The worker (`worker`, enabled by default) runs the app's image with
 `worker.command` (`celery --app pro_tes.celery_worker worker`), with the
-app's config overlay, MongoDB credentials, `protes.extraEnv` and security
-contexts. It polls each unfinished task every few seconds, one short poll
-per process at a time (`--concurrency=2` by default), so a few processes
+app's config overlay, MongoDB credentials, `protes.extraEnv`,
+`protes.extraEnvFrom`, security contexts and volumes of your own (see
+[Volumes of your own](#volumes-of-your-own)). It polls each unfinished task
+every few seconds, one short poll per process at a time
+(`--concurrency=2` by default), so a few processes
 track many tasks: raise the concurrency, `worker.replicas` and
 `worker.resources` if polls wait in the queue (see [Task
 tracking](https://protes.readthedocs.io/en/latest/operations/#task-tracking)).
@@ -587,7 +691,7 @@ and only `broker.existingSecret` (with `broker-url`): RabbitMQ 3.10 or
 later, with the permissions in [Task
 tracking](https://protes.readthedocs.io/en/latest/operations/#task-tracking).
 See [Deployment
-notes](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.4.0/docs/helm-chart.md#deployment-notes)
+notes](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md#deployment-notes)
 of the library chart for the persistence of queued tasks and the result
 backend (key `result-backend`; by default `jobs.backend` of the config).
 
@@ -706,7 +810,7 @@ them allows.
   There are none by default, as they depend on the cluster: when enabling
   the policy, set them to the pods of the cluster's ingress controller,
   Gateway or OpenShift router (see [NetworkPolicy
-  peers](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.4.0/docs/helm-chart.md#networkpolicy-peers)
+  peers](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md#networkpolicy-peers)
   in the library chart's documentation), and add other clients in the
   cluster that call the app's Service directly; otherwise, the app is
   unreachable through the Ingress (or Route). Rendering fails if the
@@ -760,10 +864,14 @@ worker has its own, `worker.replicas`. With more than one, the chart renders
 a PodDisruptionBudget, so that voluntary disruptions (e.g., node drains)
 evict at most one pod at once; set `protes.podDisruptionBudget.minAvailable`
 or `maxUnavailable` to change that, or `enabled: false` to render none.
+`protes.autoscaling` scales the app's pods on CPU and memory with a
+HorizontalPodAutoscaler instead (needs metrics-server and
+`protes.resources.requests`), and `protes.topologySpreadConstraints`
+spreads them across nodes or zones.
 Task state is kept in MongoDB. Plugins that cache per process don't share
 their caches between pods, and the plugin store's secret must be the same
 in all of them. See [Several
-replicas](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.4.0/docs/helm-chart.md#several-replicas)
+replicas](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md#several-replicas)
 in FOCA's docs for the caveats.
 
 ## Probes
@@ -790,7 +898,9 @@ in FOCA's docs for the caveats.
   (Kubernetes probe specs) are merged into these defaults by Helm (unlike
   the app's probes, which replace them): set one
   to `null` for none, and its `exec` to `null` for a probe of another type
-  (e.g., `tcpSocket`); rendering fails if a probe has two handlers. The
+  (e.g., `tcpSocket`); rendering fails if a probe has two handlers or none.
+  `worker.startupProbe` (none by default) adds a startup probe, checked
+  the same way. The
   probes ping Celery's default node name of the worker (`celery@<hostname>`,
   the pod's name): if `worker.command` sets another one (`--hostname`),
   change their command too. They need `sh` and `celery` in the image, as
@@ -849,7 +959,7 @@ the app user gets access to it too, for new databases; for existing ones,
 grant it with `mongosh` as the root user. Changing the Secret does not change
 the users: change a password in MongoDB first, then in the Secret, and
 restart the app and the worker. See [Deployment
-notes](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.4.0/docs/helm-chart.md#deployment-notes)
+notes](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md#deployment-notes)
 of the library chart for creating the users of an existing database.
 
 ### Persistence

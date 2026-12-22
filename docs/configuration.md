@@ -609,6 +609,51 @@ plugins:
         enabled: false
 ```
 
+Host name lookups of FOCA's guarded HTTP client (requests of plugins, reads
+of registries and requests to discovered TES instances) share one limit per
+process (`plugins.defaults.http`, FOCA 0.24): at most `resolve_threads`
+lookups at the same time (by default 64); a request that needs another one
+while DNS is slow fails at once (FOCA's `ResolverBusy`) instead of waiting,
+and a warning naming `resolve_threads` is logged. `resolve_failure_ttl`
+(in seconds, by default 0, i.e., off) remembers failed lookups for that
+long. For example:
+
+```yaml
+plugins:
+  defaults:
+    http:
+      resolve_threads: 128
+```
+
+Plugins that define the hook `on_task_finished` are told when tasks finish
+at their TES instances (see [Finished tasks](plugins.md#finished-tasks)).
+The Celery worker calls them in turn, each for at most
+`custom.task_events.timeout` seconds (more than 0, at most 60; 5 by
+default), so a finished task may take this long times the number of such
+plugins before its poll ends; calls that time out or fail are logged:
+
+```yaml
+custom:
+  task_events:
+    timeout: 2
+```
+
+Plugins that define the hook `on_stage_finished` see each finished stage of
+a task before anything of it is stored, and may start another stage at the
+same TES instance (see [Finished stages](plugins.md#finished-stages)).
+`custom.task_stages` sets the most stages of one task, the first one
+included (`max_stages`, 1 to 10; 2 by default), and how long each call may
+take (`timeout`, more than 0, at most 60 seconds; 5 by default). Only tasks
+created while such a plugin is configured have stages; the settings are
+ignored otherwise:
+
+```yaml
+custom:
+  task_stages:
+    max_stages: 2
+    timeout: 2
+```
+
 ## Tasks
 
 `custom.controllers` sets how tasks are created and listed:
@@ -679,9 +724,9 @@ plugins:
 - `post_task.on_behalf_of_header`: the header in which service clients
   allowed to act for users (`on_behalf_of`) name the user that a task is for,
   e.g., `X-On-Behalf-Of` (default: none, off; names with `_` are refused, as
-  many proxies drop such headers); for accounting and audit only,
-  the client stays the owner (see [Acting for
-  users](access-control.md#acting-for-users));
+  many proxies drop such headers); for accounting, audit and plugins
+  (as `Principal.acting_for`) only, the client stays the owner (see
+  [Acting for users](access-control.md#acting-for-users));
 - `post_task.max_inline_content`: the maximum size of the inline content
   of each input of a task (`inputs[].content`), in bytes of UTF-8 (default
   131072, i.e., 128 KiB, the minimum that the TES specification recommends
@@ -944,22 +989,142 @@ custom:
     min_aggregate_tasks: 20
 ```
 
+### Energy and emissions
+
+With accounting, proTES can also estimate the energy and the greenhouse gas
+emissions of each task (off by default). These are **allocation-based
+estimates**, not measurements: TES instances don't report what tasks
+consumed, so the CPU cores and RAM that a task requested count as fully
+used for its whole run time. Each caller gets the sums with their totals,
+admins with the anonymous totals, under the same rules (see
+[Usage](api.md#usage)); the owner of a task gets its estimate (see [Usage
+of a task](api.md#usage-of-a-task)).
+
+```yaml
+custom:
+  accounting:
+    enabled: true
+    footprint:
+      enabled: true
+      # gCO2e/kWh, life-cycle, yearly averages of 2024: Electricity Maps
+      # (2025), via Green Algorithms' data (ODbL); see "Data" below
+      intensities:
+        SE: 22.6
+        FI: 75.71
+        DE: 333.77
+  tes:
+    backends:
+      - type: ga4gh-tes
+        url: https://tes.example.org
+        auth: none
+        labels: {carbon.zone: SE, energy.pue: "1.2"}
+      - type: ga4gh-tes
+        url: https://tes.example.com
+        auth: none
+        labels: {carbon.zone: DE}
+      - type: ga4gh-tes
+        url: https://tes.example.net  # location unknown: energy only
+        auth: none
+```
+
+The model (`CFP = E x PUE x C`) is that of [Green
+Algorithms](https://www.green-algorithms.org/) (Lannelongue, Grealey and
+Inouye 2021, [doi:10.1002/advs.202100707](https://doi.org/10.1002/advs.202100707)),
+applied to allocations: the requested CPU cores and RAM count as fully used
+for the whole run time, and each estimate is labelled as such
+(`estimate: allocation-based`):
+
+- energy (kWh) = (CPU cores x power per core + RAM (GB) x power per GB) x
+  PUE x run time (h) / 1000;
+- emissions (gCO2e) = energy x carbon intensity of the grid (gCO2e/kWh).
+
+Embodied emissions of the hardware (manufacturing, transport, disposal) are
+not included. Tasks whose TES instance has no known carbon intensity get the
+energy only. Tasks of unknown run time, without valid requested CPU
+cores, or with an invalid amount of requested RAM, get no estimate (it
+would be 0 or too low, not unknown); RAM that a task doesn't request
+counts 0.
+
+The values of each TES instance are labels of its entry in
+`custom.tes.backends` (for TES instances discovered in a service registry,
+of the registry's entry), the same that the carbon routing plugins of FOCA
+read (`tes.routing.carbon` of foca-plugins), so that routing and footprints
+agree. Labels are strings (numbers written as such, e.g., `"1.2"`) and
+public in the service info (unless `service_info.list_backends` is off).
+With estimates on, proTES refuses to start if a configured entry has an
+invalid value; a discovered TES instance with an invalid value gets no
+estimate (logged as `Footprint of the task not estimated`). A zone that
+`intensities` doesn't list is not invalid: the TES instance then has no
+known carbon intensity, as for the carbon routing plugins.
+
+| Label | Unit | Description |
+| --- | --- | --- |
+| `carbon.zone` | | grid zone of the TES instance, a key of `intensities` (e.g., a country code), compared without regard to case and surrounding spaces |
+| `carbon.intensity` | gCO2e/kWh, 0 to 5000 | carbon intensity of its electricity; takes precedence over `carbon.zone`, e.g., for a data centre with its own supply |
+| `energy.pue` | 1 to 10 | power usage effectiveness of its data centre; default `pue` |
+| `energy.power_per_core` | W, above 0 to 1000 | power draw per CPU core, e.g., the CPU's TDP divided by its cores; default `power_per_core` |
+| `energy.power_per_gb` | W/GB, 0 to 100 | power draw per GB of memory; default `power_per_gb` |
+
+| Setting (`custom.accounting.footprint.`) | Default | Description |
+| --- | --- | --- |
+| `enabled` | `false` | whether records of finishing tasks get estimates (with `custom.accounting.enabled`) |
+| `intensities` | `{}` | carbon intensity of each grid zone, in gCO2e/kWh (0 to 5000); zones are 1 to 32 letters, digits, `_` and `-`, starting with a letter or digit (e.g., `FI`, `SE-SE3`) |
+| `pue` | `1.56` | PUE of TES instances without `energy.pue` |
+| `power_per_core` | `12.0` | power draw per core, in W, of TES instances without `energy.power_per_core` |
+| `power_per_gb` | `0.3725` | power draw per GB of memory, in W/GB, of TES instances without `energy.power_per_gb` |
+
+The defaults are those of Green Algorithms, as in the carbon routing
+plugins: PUE 1.56, the global average of the [Uptime Institute's 2024
+survey](https://datacenter.uptimeinstitute.com/rs/711-RIA-145/images/2024.GlobalDataCenterSurvey.Report.pdf)
+([`v3.1/data-centres/default-PUE_2024.csv`](https://github.com/Cambridge-Sustainable-Computing-Lab/Green-Algorithms-data/blob/0a1d169b22af38e020fadc5c61409030a8d086ca/v3.1/data-centres/default-PUE_2024.csv)),
+12 W per core for an unknown CPU
+([`v2.2/CPUs.csv`](https://github.com/Cambridge-Sustainable-Computing-Lab/Green-Algorithms-data/blob/0a1d169b22af38e020fadc5c61409030a8d086ca/v2.2/CPUs.csv), model `Any`) and 0.3725 W per GB
+of memory ([`v3.1/hardware-impacts.csv`](https://github.com/Cambridge-Sustainable-Computing-Lab/Green-Algorithms-data/blob/0a1d169b22af38e020fadc5c61409030a8d086ca/v3.1/hardware-impacts.csv),
+`memoryPower`). Replace them with the values of your TES instances where you
+know them (e.g., the PUE that the data centre publishes, and the TDP of its
+CPUs). There are no default carbon intensities, and proTES contains no
+carbon data: leave out the labels of a TES instance whose location or
+electricity you don't know, rather than guess.
+
+**Data:** use static values that you may publish (labels are public) and
+cite their source, one basis (direct or life-cycle, one year) for all
+zones, and the same values in the carbon routing plugins. For example, the
+yearly averages per zone of [Electricity
+Maps](https://www.electricitymaps.com/), direct and life-cycle, for 2024
+under the [Open Database
+License](https://opendatacommons.org/licenses/odbl/1-0/), as redistributed
+by Green Algorithms
+([`v3.1/carbon-intensity/electricitymap/CI-electricitymap-yearly_2024.csv`](https://github.com/Cambridge-Sustainable-Computing-Lab/Green-Algorithms-data/blob/0a1d169b22af38e020fadc5c61409030a8d086ca/v3.1/carbon-intensity/electricitymap/CI-electricitymap-yearly_2024.csv);
+attribution: "Electricity Maps (2025). 2024 Yearly Carbon Intensity Data
+(Version January 27, 2025)"). Its life-cycle values (gCO2e/kWh) of some
+European countries:
+
+| Zone | Life-cycle | Direct |
+| --- | --- | --- |
+| `CH` | 40.76 | 18.63 |
+| `CZ` | 480.57 | 439.39 |
+| `DE` | 333.77 | 276.61 |
+| `FI` | 75.71 | 43.35 |
+| `FR` | 33.44 | 18.4 |
+| `GR` | 325.55 | 261.85 |
+| `NL` | 262.93 | 199.15 |
+| `SE` | 22.6 | 4.09 |
+
+Each record holds the estimate with the values it used (`footprint`, see
+[Usage of a task](api.md#usage-of-a-task)), so later changes of the values
+don't change earlier estimates. Records of tasks that finished while
+estimates were off, or before proTES 0.11.0, have none, and count 0 in the
+sums (`energy_tasks` and `g_co2e_tasks` count the tasks with estimates).
+
 ### Estimated input data transfers
-
-!!! note "Needs a newer distance routing plugin"
-
-    The estimate is filled only once the image has a release of the
-    distance routing plugin with the setting `measure_input_bytes`. The
-    image has `foca-plugin-tes-routing-distance` 0.2.0, which hasn't got
-    it, so until then no task has an estimate and the sums of `GET /usage`
-    stay 0.
 
 Records also hold an **estimate** of the input data that each task moved
 between sites (`input_transfer_estimate`), if the [distance routing
 plugin](plugins.md#routing-by-distance-to-the-data-opt-in) measured the
 sizes of its inputs when it routed the task: the plugin's setting
-`measure_input_bytes` must be on, in the pipeline that routed the task
-(the default pipeline or a preset):
+`measure_input_bytes` (from `foca-plugin-tes-routing-distance` 0.3.0, in
+the image with foca-plugins 0.5.0) must be on, in the pipeline that routed
+the task (the default pipeline or a preset):
 
 ```yaml
 plugins:
@@ -977,7 +1142,7 @@ sizes and records, in the provenance of the task, the bytes of the inputs
 in total, of those whose host it located, and of the located ones near
 each TES instance it ranked (within its `local_distance_km`, by default
 50 km; see the [plugin's
-README](https://github.com/elixir-cloud-aai/foca-plugins/tree/dev/plugins/tes/routing/distance#input-bytes-per-location-opt-in)).
+README](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugins-v0.5.0/plugins/tes/routing/distance#input-bytes-per-location-opt-in)).
 When the task finishes, proTES takes the TES instance that accepted it from
 the provenance and records, as the plugin's README defines them:
 
@@ -1025,6 +1190,8 @@ of admins, the sums are `null` if fewer than `min_aggregate_tasks` tasks
 have an estimate; the site sums also if fewer have a known site, or if
 between 1 and `min_aggregate_tasks - 1` tasks with an estimate have no
 known site.
+The owner of a task gets its estimate with the record of the task (see
+[Usage of a task](api.md#usage-of-a-task)).
 
 ### Execution reports
 

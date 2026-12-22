@@ -16,14 +16,154 @@ images tagged by date, on FOCA 0.12 ([From versions before
 
 ## To version 0.11.0
 
+**FOCA 0.24 (all deployments):** proTES now requires FOCA 0.24.0, on the
+FOCA 0.24.0 image, with the release train `foca-plugins` 0.5.0 (was 0.4.0;
+its plugins `foca-plugin-generic-routing-random` and
+`foca-plugin-tes-routing-distance` 0.3.0 allow FOCA 0.24 only; see FOCA's
+[release notes of 0.24.0](https://github.com/elixir-cloud-aai/foca/releases/tag/v0.24.0),
+its [migration guide to 0.24](https://foca.readthedocs.io/en/v0.24.0/migration-0.24/)
+and the [release notes of foca-plugins
+0.5.0](https://github.com/elixir-cloud-aai/foca-plugins/releases/tag/foca-plugins-v0.5.0)).
+What this changes:
+
+- **Admin scripts (permissions API):** users without the namespace of a
+  trusted issuer (for example, `user:<sub>` while the issuer namespaces its
+  subjects) are refused where they would get rules or roles, with `400`
+  and the code `unknown-user`. Such rules have applied to nobody since
+  0.7.0 (FOCA 0.23), but were still stored; name users as
+  `<namespace>|<subject>` (see [Admin
+  scripts](#to-version-070)). Stored rules of such users can still be
+  deleted.
+- **Host name lookups:** lookups of FOCA's guarded HTTP client (requests of
+  plugins, reads of registries and requests to discovered TES instances)
+  share a limit of 64 at the same time per process; a request that needs
+  another one while DNS is slow fails at once instead of waiting (see
+  `resolve_threads` in [Plugins](configuration.md#plugins)).
+- **Plugins:** routing works as before by default (distance routing can
+  now record the input bytes of tasks per location, off by default). The
+  image also contains the carbon-aware routing plugins of the train,
+  `generic.routing.carbon` and `tes.routing.carbon`, which are not
+  enabled. Resolving plugins that cap `foca<0.24` against this image
+  fails: rebuild derived images and resolve `plugins.in` again (see
+  [Plugin images](plugin-images.md)).
+- **Image:** FOCA's image has the fixes of OpenSSL, glibc and shadow that
+  the image of proTES upgraded on top of FOCA 0.23.0's image, so it no
+  longer upgrades system packages itself.
+
+**Plugins learn when tasks finish (new hook and setting):** the Celery
+worker calls the optional hook `on_task_finished(event, store)` of loaded
+plugins once it stored the final state of a task that finished at its TES
+instance (see [Finished tasks](plugins.md#finished-tasks)), each call for
+at most `custom.task_events.timeout` seconds (5 by default). Nothing
+changes for plugins without the hook. Stored tasks get the fields
+`tracking.finished_attempts` before and `tracking.finished_notified` after
+plugins were told. Workers of 0.10.0 don't call the hook, so tasks that
+they finish during a rolling upgrade give no event: if a plugin must not
+miss any, stop all workers of 0.10.0 before starting those of 0.11.0 (the
+polls wait in the queue meanwhile). With a plugin that defines the hook, the worker loads
+all plugins of `plugins.available`, so it needs their files too (for
+example, a GeoIP database that only the app mounted so far). Instances of
+0.10.0 refuse the new setting: add `custom.task_events` to a config that
+they share only once no instance of 0.10.0 runs anymore.
+
+**Estimates of energy and emissions (new settings, opt-in):** with
+`custom.accounting.footprint.enabled`, usage records of finishing tasks
+hold an allocation-based estimate of their energy and emissions, from the
+labels `carbon.zone`, `carbon.intensity`, `energy.pue`,
+`energy.power_per_core` and `energy.power_per_gb` of their TES instances
+(see [Energy and emissions](configuration.md#energy-and-emissions)). It is
+off by default; earlier records get no estimate. With estimates on, proTES
+refuses to start if a configured entry of `custom.tes.backends` has one of
+the numeric labels with an invalid value (e.g., `energy.pue: "0.9"`).
+Instances of 0.10.0 refuse the new settings: add
+`custom.accounting.footprint` to a config that they share only once no
+instance of 0.10.0 runs anymore.
+
+**New fields of `GET /usage`:** every total also holds `energy_kwh`,
+`g_co2e`, `energy_tasks` and `g_co2e_tasks` (0 without estimates; in the
+anonymous totals of admins, the sums are `null` over fewer estimated tasks
+than `min_aggregate_tasks`). Clients that refuse unknown fields need an
+update.
+
+**New endpoint and rule:** `GET /tasks/{id}/usage` serves the record of a
+task to its owner (rule `owners-get-task-usage`). The rules of the base
+config have revision 2 (`security.access_control.policies_revision`), so
+instances of 0.10.0 that restart during a rolling update don't replace the
+new rules. If your config still sets `policies_revision: 2` (from the
+upgrade to 0.9.0), set it to `3` for this upgrade instead, as equal
+revisions replace the stored rules, and drop it with the next release that
+raises the base config's revision.
+
+**Helm chart on foca-common 0.7.0 (was 0.4.0; stricter checks):** the
+chart's defaults render as before, except that the app's container gets
+the variable `PORT` (`8080`). Values that override the defaults may fail
+to render now, each with an error that says what to change, for example:
+
+- `protes.extraEnv` must not set `PORT`, which the chart sets now, and must
+  take credentials from Secrets (`valueFrom`): a literal `MONGO_URI` with
+  credentials (an `@` in its value) is refused (`MONGO_PASSWORD`,
+  `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND` and
+  `FOCA_PLUGINS_STORE_KEY_SECRET` were refused before, as the chart sets
+  them).
+- A probe of the worker (`worker.readinessProbe`, `worker.livenessProbe`)
+  must have exactly one handler (as before), and each handler must be a map
+  or `null`; `worker.startupProbe` is checked the same way, and values of a
+  disabled worker too. Helm merges the values into the default `exec`
+  probes, so set `exec: null` next to a handler of another type (e.g.,
+  `tcpSocket`), or the probe to `null` for none.
+- The Ingress fails to render if `protes.ingress.annotations` sets
+  ingress-nginx's `nginx.ingress.kubernetes.io/proxy-body-size` below the
+  app's limit (`config.server.max_content_length`, 1 MiB by default) or to
+  no size of ingress-nginx: raise the annotation (e.g., `8m` for
+  `max_content_length: 8388608`), or set `0` for no limit. Without the
+  annotation, nothing is checked.
+
+Other checks that foca-common added since 0.4.0 (e.g., of the values of
+the new settings below, or of `ingress.https` annotations naming both
+issuer kinds) also fail with an error that names the value to change; see
+the library's release notes ([0.5.0](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/releases/chart/0.5.0.md),
+[0.6.0](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/releases/chart/0.6.0.md),
+[0.7.0](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/releases/chart/0.7.0.md);
+0.7.0 changes nothing for proTES, whose chart renders the plugin settings
+itself).
+
+New values (see the [chart's README](deployment.md#volumes-of-your-own)):
+`protes.extraVolumes` and `protes.extraVolumeMounts` mount volumes of your
+own into the app and, unless `worker.extraVolumes` or
+`worker.extraVolumeMounts` is set, the worker (e.g., a GeoIP database for
+routing by distance, which the worker needs only if a plugin defines
+`on_task_finished` or `on_stage_finished`); `protes.extraEnvFrom`,
+`protes.rolloutOnSecrets`, `protes.autoscaling`,
+`protes.topologySpreadConstraints`, `protes.ingress.https.issuerKind` and
+`worker.startupProbe`.
+
+**Plugins see finished stages (new hook and setting):** a plugin that
+defines the optional hook `on_stage_finished(event, store)` sees each
+finished stage of a task before anything of it is stored, and may hide
+executor logs from its owner or have proTES send one more task, a further
+stage, to the same TES instance (see [Finished
+stages](plugins.md#finished-stages)).
+Nothing changes without such a plugin. With one, new tasks get the field
+`stages`, and a cancel request is stored as `tracking.cancel_requested`
+first (see [Task stages](operations.md#task-stages)); tasks created
+before get no stages. Workers of 0.10.0 don't know stages: they would
+finish such a task with its first stage and never ask the plugins, so stop
+all of them before a plugin with the hook is enabled. API instances of
+0.10.0 cancel such tasks without storing the request first; proTES then
+sends no further stage either, but a stage being sent at that moment may
+run on until its cancel, so enable the plugin after the upgrade. Instances
+of 0.10.0 refuse the new setting `custom.task_stages`: add it to a config
+that they share only once no instance of 0.10.0 runs anymore.
+
 **Estimated input data transfers in usage records (new fields):** usage
 records of finishing tasks hold `input_transfer_estimate`, an estimate of
 the input data that the task moved between sites, if the distance routing
 plugin measured the sizes of its inputs (`measure_input_bytes` of
-`tes.routing.distance`, in a release of the plugin after 0.2.0; see
+`tes.routing.distance` 0.3.0, in the image with foca-plugins 0.5.0; see
 [Estimated input data
 transfers](configuration.md#estimated-input-data-transfers)); `null`
-otherwise, and absent in earlier records. Every total of `GET /usage` also
+otherwise, and absent in earlier records. The owner of a task gets it with
+the record of the task (`GET /tasks/{id}/usage`). Every total of `GET /usage` also
 holds `transfer_tasks`, `sized_inputs`, `unsized_inputs`, `input_bytes`,
 `located_input_bytes`, `transfer_site_tasks`, `local_input_bytes` and
 `cross_site_input_bytes` (0 without estimates; in the anonymous totals of

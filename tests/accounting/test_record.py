@@ -79,6 +79,9 @@ def test_record_from_task_log() -> None:
         "ram_gb_seconds": 14400.0,
         "disk_gb": 10.0,
         "disk_gb_seconds": 36000.0,
+        "footprint": None,
+        "energy_kwh": None,
+        "g_co2e": None,
         # the task has no provenance with sizes of its inputs
         "input_transfer_estimate": None,
         "tool": None,

@@ -19,9 +19,12 @@ from pydantic import (
 )
 
 from pro_tes.accounting.config import Accounting
+from pro_tes.accounting.footprint import check_labels
+from pro_tes.events.config import TaskEvents
 from pro_tes.ga4gh.tes.versions import SUPPORTED, TesVersion
 from pro_tes.limits.config import TaskLimits
 from pro_tes.retention.config import Retention
+from pro_tes.stages.config import TaskStages
 
 
 class ConfigModel(BaseModel):
@@ -932,6 +935,10 @@ class CustomConfig(ConfigModel):
             :py:mod:`pro_tes.retention`); off by default.
         accounting: Accounting of the resources that tasks used (cf.
             :py:mod:`pro_tes.accounting`); off by default.
+        task_events: Events that tell plugins that tasks finished (cf.
+            :py:mod:`pro_tes.events`).
+        task_stages: Stages of tasks, which plugins may add (cf.
+            :py:mod:`pro_tes.stages`).
 
     Attributes:
         controllers: All controller-related config.
@@ -939,6 +946,8 @@ class CustomConfig(ConfigModel):
         service_info: What the service info tells about the TES backends.
         retention: Retention of finished tasks.
         accounting: Accounting of the resources that tasks used.
+        task_events: Events that tell plugins that tasks finished.
+        task_stages: Stages of tasks, which plugins may add.
     """
 
     controllers: Controllers = Controllers()
@@ -946,6 +955,32 @@ class CustomConfig(ConfigModel):
     service_info: ServiceInfo = ServiceInfo()
     retention: Retention = Retention()
     accounting: Accounting = Accounting()
+    task_events: TaskEvents = TaskEvents()
+    task_stages: TaskStages = TaskStages()
+
+    @model_validator(mode="after")
+    def check_footprint_labels(self) -> Self:
+        """Check the labels `carbon.*` and `energy.*` of TES instances.
+
+        Only with estimates of energy and emissions
+        (`accounting.footprint.enabled`), which read them (cf.
+        :py:mod:`pro_tes.accounting.footprint`); carbon routing plugins
+        check them on their own.
+
+        Returns:
+            The configuration.
+
+        Raises:
+            ValueError: An entry has such a label with an invalid value.
+        """
+        if not self.accounting.footprint.enabled:
+            return self
+        for entry in self.tes.backends.root:
+            try:
+                check_labels(entry.labels)
+            except ValueError as exc:
+                raise ValueError(f"Labels of {entry.url}: {exc}") from None
+        return self
 
     @model_validator(mode="before")
     @classmethod

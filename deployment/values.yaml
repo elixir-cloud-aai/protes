@@ -76,6 +76,24 @@ config:
     # resource usage)
     # accounting:
     #   enabled: true
+    #   # Example: allocation-based estimates of the energy and emissions
+    #   # of tasks, with the carbon intensity of each grid zone (gCO2e/kWh)
+    #   # that TES instances name in their label `carbon.zone` (see
+    #   # docs/configuration.md, Energy and emissions)
+    #   footprint:
+    #     enabled: true
+    #     intensities:
+    #       SE: 22.6
+    # Example: seconds that each call of a plugin's hook `on_task_finished`
+    # may take (default: 5; see docs/plugins.md, Finished tasks)
+    # task_events:
+    #   timeout: 2
+    # Example: most stages of one task, the first one included, and seconds
+    # that each call of a plugin's hook `on_stage_finished` may take
+    # (defaults: 2 and 5; see docs/plugins.md, Finished stages)
+    # task_stages:
+    #   max_stages: 2
+    #   timeout: 2
     # Examples:
     # tes:
     #   # Identity provider of the client of proTES (credentials from
@@ -190,7 +208,8 @@ tes:
 # installed in the image) as the pipeline, which makes no third-party
 # location lookups (tasks still go to your TES instances). Distance routing (`tes.routing.distance`, also installed in the
 # image) is an opt-in, see `available` below. Plugins other than FOCA's
-# built-in ones and the two routing plugins must be installed in the image
+# built-in ones and the four routing plugins (the carbon ones not enabled)
+# must be installed in the image
 # (`protes.image`), derived from that of proTES (see
 # https://protes.readthedocs.io/en/latest/plugin-images/).
 plugins:
@@ -208,8 +227,9 @@ plugins:
   # here). Opt-in to routing by the distance to the input data: `provider:
   # dbip` sends the public addresses of the hosts of task inputs (and of TES
   # instances without a `location`) to DB-IP and Nominatim; `provider: offline`
-  # locates with a GeoIP database that a derived image adds and sends nothing.
-  # Add the plugin to `pipeline`, too (see below)
+  # locates with a GeoIP database that a derived image adds or that
+  # `protes.extraVolumes` mounts, and sends nothing. Add the plugin to
+  # `pipeline`, too (see below)
   available: {}
   #   tes.routing.distance:
   #     distribution: foca-plugin-tes-routing-distance
@@ -218,8 +238,8 @@ plugins:
   #       # provider: offline
   #       # database: /opt/geoip/dbip-city-lite.mmdb
   #       # sizes of inputs for the estimated input data transfers of usage
-  #       # records, with HEAD requests to the servers of inputs (needs a
-  #       # release of the plugin after 0.2.0)
+  #       # records, with HEAD requests to the servers of inputs (from
+  #       # 0.3.0 of the plugin, foca-plugins 0.5.0)
   #       # measure_input_bytes: true
   #     store:
   #       maxTtl: 86400
@@ -280,6 +300,22 @@ protes:
   # while a pod is restarted or evicted, e.g., on node drains (see
   # deployment/README.md, Several replicas)
   replicas: 1
+  # Autoscaling of the app's pods on CPU and memory, instead of `replicas`
+  # (a HorizontalPodAutoscaler). Needs metrics-server in the cluster and
+  # `resources.requests` of what is measured
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 80
+    # targetMemoryUtilizationPercentage: 80
+  # Rules for spreading the app's pods across nodes and zones
+  # (`TopologySpreadConstraint`); `labelSelector` defaults to the app's
+  # pods, e.g.:
+  # - maxSkew: 1
+  #   topologyKey: topology.kubernetes.io/zone
+  #   whenUnsatisfiable: ScheduleAnyway
+  topologySpreadConstraints: []
   # PodDisruptionBudget of the app's pods, so that voluntary disruptions
   # (e.g., node drains) evict at most `maxUnavailable` pods at once (1 if
   # neither it nor `minAvailable` is set), or keep at least `minAvailable`
@@ -294,12 +330,41 @@ protes:
   # (Kubernetes `EnvVar`s), e.g., credentials for TES instances from a
   # Secret (`valueFrom.secretKeyRef`), which must not be in `config`; see
   # deployment/README.md, Secrets. Rendering fails for the variables that
-  # the chart sets (`FOCA_CONFIG_OVERLAY`, `GUNICORN_CMD_ARGS`,
+  # the chart sets (`FOCA_CONFIG_OVERLAY`, `PORT`, `GUNICORN_CMD_ARGS`,
   # `MONGO_USERNAME`, `MONGO_PASSWORD`, `CELERY_BROKER_URL`,
   # `CELERY_RESULT_BACKEND`, `FOCA_PLUGINS_STORE_KEY_SECRET`, which
   # `pluginStore.existingSecret` sets), and for `MONGO_DBNAME`, as the chart
   # provisions the database `taskStore`
   extraEnv: []
+  # Secrets and ConfigMaps whose keys become environment variables of the
+  # app and the worker (`EnvFromSource`); variables that the chart sets win.
+  # Their keys can't be checked at render time: they must not include the
+  # names that `extraEnv` must not set (above), e.g., `MONGO_DBNAME`
+  extraEnvFrom: []
+  # Secrets whose changes roll the pods of the app and the worker: names of
+  # Secrets, whose data checksum becomes an annotation of the pods. Needs
+  # Helm to read them from the cluster, so it does nothing with `helm
+  # template` and Argo CD. The checksum is an unsalted hash of the data, so
+  # use it for Secrets with long random values, not for weak passwords
+  rolloutOnSecrets: []
+  # Further volumes of the app's pods (`Volume`) and their mounts in its
+  # container (`VolumeMount`), e.g., a GeoIP database for distance routing
+  # on a PersistentVolumeClaim (see deployment/README.md, Volumes of your
+  # own); also of the worker, unless `worker.extraVolumes` or
+  # `worker.extraVolumeMounts` is set. Rendering fails for the volume names
+  # `config` and `tmp`, and for mounts at `/tmp` or at or below
+  # `/etc/protes` (the config overlay), which the chart uses, e.g.:
+  # extraVolumes:
+  #   - name: geoip
+  #     persistentVolumeClaim:
+  #       claimName: geoip
+  #       readOnly: true
+  # extraVolumeMounts:
+  #   - name: geoip
+  #     mountPath: /data/geoip
+  #     readOnly: true
+  extraVolumes: []
+  extraVolumeMounts: []
   # The app is exposed for `hostName` via one of: an Ingress (`ingress`), a
   # Gateway API HTTPRoute (`httpRoute`; disable the Ingress to enable it) or,
   # if neither is enabled and the cluster serves Routes, an OpenShift Route
@@ -313,13 +378,21 @@ protes:
     # limit of request bodies, TLS redirect or rate limits; the chart sets
     # none for particular controllers (see deployment/README.md, Exposing the
     # app, for examples). They take precedence over those set by the chart
-    # for `https`; `null` removes one of these
+    # for `https`; `null` removes one of these. Rendering fails if
+    # ingress-nginx's `nginx.ingress.kubernetes.io/proxy-body-size` is below
+    # the app's limit (`config.server.max_content_length`, 1 MiB by default;
+    # `0` is no limit)
     annotations: {}
     https:
-      # Request a certificate from cert-manager (via `issuer`, a
-      # ClusterIssuer) and serve HTTPS
+      # Request a certificate from cert-manager (via `issuer`, of the kind
+      # `issuerKind`) and serve HTTPS
       enabled: false
       issuer: letsencrypt-prod
+      # Kind of `issuer`: `ClusterIssuer` (annotation
+      # `cert-manager.io/cluster-issuer`) or `Issuer`, a namespaced issuer in
+      # the release's namespace (`cert-manager.io/issuer`), e.g., on clusters
+      # where projects can't create cluster-scoped resources
+      issuerKind: ClusterIssuer
   # Gateway API HTTPRoute (`gateway.networking.k8s.io/v1`) for `hostName`,
   # attached to an existing Gateway, whose listener terminates TLS; requires
   # `ingress.enabled: false`
@@ -367,7 +440,7 @@ protes:
     # app: none by default, as they depend on the cluster. Set them when
     # enabling the policy, which fails to render without peers (which would
     # allow all sources); see deployment/README.md, Network policies, and
-    # https://github.com/elixir-cloud-aai/foca/blob/chart-v0.4.0/docs/helm-chart.md#networkpolicy-peers
+    # https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md#networkpolicy-peers
     # for the peers of common ingress controllers and Gateways
     ingressFrom: []
   # Security contexts of the pod and the container (also of the worker); the
@@ -546,7 +619,18 @@ worker:
   # check starts Python (about 0.4 CPU seconds and 50 MiB), hence the long
   # periods and timeouts. Helm merges values into these: set a probe to
   # `null` for none, and its `exec` to `null` for another type of probe
-  # (e.g., `tcpSocket`)
+  # (e.g., `tcpSocket`); rendering fails if a probe has two handlers or
+  # none. A startup probe (none by default) is checked the same way, e.g.,
+  # the readiness check with up to 5 minutes for the start:
+  # startupProbe:
+  #   exec:
+  #     command:
+  #     - sh
+  #     - -c
+  #     - exec celery inspect ping --destination "celery@${HOSTNAME}" --timeout 10
+  #   periodSeconds: 30
+  #   timeoutSeconds: 30
+  #   failureThreshold: 10
   readinessProbe:
     exec:
       command:
@@ -583,6 +667,16 @@ worker:
   # Size limit of the `emptyDir` at `/tmp` (the pod is evicted if it is
   # exceeded): a quantity (e.g., `64Mi`) or a number of bytes; `null` for none
   tmpSizeLimit: 64Mi
+  # Volumes and mounts of the worker, instead of the app's
+  # (`protes.extraVolumes` and `protes.extraVolumeMounts`), which apply if
+  # neither is set; `[]` for none. The worker runs no plugins, so it needs no
+  # mount of their data (e.g., a GeoIP database), but one of files that it
+  # reads itself (e.g., a CA bundle for TES instances); unless a plugin
+  # defines the hook `on_task_finished` or `on_stage_finished`: then the
+  # worker loads all plugins, and needs their files too (see
+  # docs/plugins.md, Finished tasks and Finished stages)
+  # extraVolumes: []
+  # extraVolumeMounts: []
 
 # Message broker of Celery
 broker:

@@ -1,7 +1,10 @@
-"""Totals of the resources that tasks used: per owner, or anonymous."""
+"""Totals of the resources that tasks used: per owner, or anonymous.
+
+And the record of a single task, for its owner.
+"""
 
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import UTC, datetime
 import math
 import sys
 from types import MappingProxyType
@@ -11,6 +14,7 @@ from pymongo.collection import Collection
 
 from pro_tes.accounting.record import RESOURCES
 from pro_tes.accounting.transfer import (
+    ESTIMATE,
     SITE_FIELDS,
     TRANSFER_SITE_TASKS,
     TRANSFER_SUMMED,
@@ -18,15 +22,48 @@ from pro_tes.accounting.transfer import (
     transfer_sums,
 )
 
-# Fields of the records that are summed up in totals
-SUMMED = ("wall_seconds", *RESOURCES.values())
+# Fields of the records that are summed up in totals: run times,
+# resource-seconds, and the estimates of energy and emissions (cf.
+# :py:mod:`pro_tes.accounting.footprint`; `None` and missing in records
+# without estimates, which count 0)
+SUMMED = ("wall_seconds", *RESOURCES.values(), "energy_kwh", "g_co2e")
+
+# Fields of the records whose numbers of tasks with an estimate are counted
+# in totals, by the field of the count
+ESTIMATED = {"energy_kwh": "energy_tasks", "g_co2e": "g_co2e_tasks"}
+
+# Fields of the record of a task that its owner gets (cf.
+# :py:func:`task_usage`); times as date-time of RFC 3339
+TASK_FIELDS = (
+    "task_id",
+    "user_id",
+    "acting_for",
+    "backend",
+    "state",
+    "start_time",
+    "end_time",
+    "finished_at",
+    "timed",
+    "wall_seconds",
+    "preemptible",
+    *RESOURCES,
+    *RESOURCES.values(),
+    "footprint",
+    ESTIMATE,
+)
+TIME_FIELDS = ("start_time", "end_time", "finished_at")
 
 # Fields of anonymous totals that are withheld (`None`) if the number of
 # tasks in the field of the key is below the minimum of
 # :py:func:`aggregate_totals`, as they cover a subset of the tasks: the sums
-# of the estimates of moved input data (cf.
-# :py:mod:`pro_tes.accounting.transfer`)
-WITHHELD_BELOW: Mapping[str, tuple[str, ...]] = MappingProxyType({**TRANSFER_SUMMED})
+# of the estimates of energy and emissions (cf. :py:data:`ESTIMATED`) and
+# of moved input data (cf. :py:mod:`pro_tes.accounting.transfer`)
+WITHHELD_BELOW: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        **{count: (field,) for field, count in ESTIMATED.items()},
+        **TRANSFER_SUMMED,
+    }
+)
 
 # Fields of anonymous totals over a subset of tasks that are withheld if the
 # rest of a larger set has fewer tasks than the minimum (but some), by the
@@ -67,15 +104,18 @@ def _sums() -> dict[str, Any]:
 
     Returns:
         The number of tasks (`tasks`), of those whose run time is unknown
-        (`untimed_tasks`), the sums of the fields of :py:data:`SUMMED`, and
-        the numbers of tasks with estimates of moved input data and the
-        sums of the estimates (cf.
+        (`untimed_tasks`), of those with estimates of energy and emissions
+        (cf. :py:data:`ESTIMATED`), the sums of the fields of
+        :py:data:`SUMMED`, and the numbers of tasks with estimates of moved
+        input data and the sums of the estimates (cf.
         :py:func:`pro_tes.accounting.transfer.transfer_sums`).
     """
     sums: dict[str, Any] = {
         "tasks": {"$sum": 1},
         "untimed_tasks": {"$sum": {"$cond": ["$timed", 0, 1]}},
     }
+    for field, count in ESTIMATED.items():
+        sums[count] = {"$sum": {"$cond": [{"$isNumber": f"${field}"}, 1, 0]}}
     for field in SUMMED:
         sums[field] = {"$sum": f"${field}"}
     sums.update(transfer_sums())
@@ -131,13 +171,15 @@ def usage_totals(
         one, also those recorded by earlier versions), in that order: the
         number of tasks (`tasks`), of those whose run time is unknown
         (`untimed_tasks`), and the sums of their run times (`wall_seconds`)
-        and resource-seconds; sums too large for a float are the largest
-        float (byte sums too). Also the number of tasks with an estimate of
-        moved input data (`transfer_tasks`) and the sums of their
-        `sized_inputs`, `unsized_inputs`, `input_bytes` and
-        `located_input_bytes`, and the number of those whose site is known
-        (`transfer_site_tasks`) and the sums of their `local_input_bytes`
-        and `cross_site_input_bytes` (cf.
+        and resource-seconds, and of the estimates of their energy
+        (`energy_kwh`) and emissions (`g_co2e`), with the numbers of tasks
+        with such estimates (`energy_tasks`, `g_co2e_tasks`); sums too
+        large for a float are the largest float (byte sums too). Also the
+        number of tasks with an estimate of moved input data
+        (`transfer_tasks`) and the sums of their `sized_inputs`,
+        `unsized_inputs`, `input_bytes` and `located_input_bytes`, and the
+        number of those whose site is known (`transfer_site_tasks`) and the
+        sums of their `local_input_bytes` and `cross_site_input_bytes` (cf.
         :py:mod:`pro_tes.accounting.transfer`); all 0 without estimates.
 
     Raises:
@@ -255,9 +297,10 @@ def aggregate_totals(
         Whether the totals are withheld (`withheld`), as they cover fewer
         tasks than `min_tasks`; if not, the number of tasks (`tasks`), of
         those whose run time is unknown (`untimed_tasks`), and the sums of
-        their run times (`wall_seconds`) and resource-seconds, as in
-        :py:func:`usage_totals`, without user identifiers; sums over a
-        subset of the tasks are `None` if it has fewer than `min_tasks`
+        their run times (`wall_seconds`) and resource-seconds and estimates,
+        as in :py:func:`usage_totals`, without user identifiers; sums over a
+        subset of the tasks (e.g., the estimates of energy and emissions, or
+        of moved input data) are `None` if it has fewer than `min_tasks`
         tasks (cf. :py:func:`withhold_below`).
     """
     group: dict[str, Any] = {"_id": None, **_sums()}
@@ -314,3 +357,48 @@ def withhold_below(
         for field in fields
     )
     return {key: None if key in withheld else value for key, value in total.items()}
+
+
+def _time(value: Any) -> str | None:
+    """Get a time of a record as date-time of RFC 3339, in UTC.
+
+    Args:
+        value: The time, as stored (in UTC, without time zone as PyMongo
+            reads it by default).
+
+    Returns:
+        The date-time, to the microsecond if it has any (e.g.,
+        `2026-11-01T10:00:00Z`); `None` if it is no time.
+    """
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is not None:
+        value = value.astimezone(UTC)
+    return value.replace(tzinfo=None).isoformat() + "Z"
+
+
+def task_usage(
+    usage: Collection[dict[str, Any]], task_id: str
+) -> dict[str, Any] | None:
+    """Get the record of the resources that a task used, for its owner.
+
+    Only the owner of the task may get it (enforced by the policies, as for
+    the provenance of the task).
+
+    Args:
+        usage: Database collection of the records (cf.
+            :py:func:`pro_tes.accounting.record_usage`).
+        task_id: Identifier of the task.
+
+    Returns:
+        The fields of :py:data:`TASK_FIELDS` of the record (missing ones,
+        e.g., `footprint` of records of earlier versions, as `None`), with
+        times as date-time of RFC 3339; `None` if the task has no record.
+    """
+    record = usage.find_one({"_id": task_id})
+    if record is None:
+        return None
+    served = {field: record.get(field) for field in TASK_FIELDS}
+    for field in TIME_FIELDS:
+        served[field] = _time(served[field])
+    return served
