@@ -133,7 +133,8 @@ of the config:
   what is sent); `provider: offline` uses a GeoIP database that your image
   adds or that you mount (see [Volumes of your own](#volumes-of-your-own)),
   and sends nothing. 0.4.0 enabled the lookups by default; see the upgrade
-  notes.
+  notes. Data placement (`tes.data.placement`, also in the image) is an
+  opt-in, too: see [Data placement](#data-placement-opt-in).
 - Other settings of the app's `plugins` (e.g., `defaults`, with the
   defaults of the plugin store, `defaults.store`, and `gateway_id`) are
   set in `config.plugins`. The app's base config sets
@@ -146,8 +147,8 @@ of the config:
   `config.plugins`, and on `config.custom.middlewares`, which the plugins
   replaced.
 
-Plugins other than FOCA's built-in ones and the four routing plugins must be
-installed in the image: build an image derived from that of proTES, with the plugins pinned by hash
+Plugins other than FOCA's built-in ones, the four routing plugins and the
+data placement plugin must be installed in the image: build an image derived from that of proTES, with the plugins pinned by hash
 (see [Plugin
 images](https://protes.readthedocs.io/en/latest/plugin-images/)), and set
 it in `protes.image` (see [Image](#image)). For example:
@@ -242,6 +243,50 @@ for the deployment, too. Pods are restarted when the ConfigMap changes. Do
 not edit the ConfigMap with `kubectl edit`: Helm overwrites it on the next
 upgrade. As `config` is stored in a ConfigMap, it must not contain secrets
 (see [Secrets](#secrets)).
+
+### Data placement (opt-in)
+
+The image contains the data placement plugin of foca-plugins
+(`tes.data.placement`: a logical work dir across the storage of several
+Nodes, and a location index of the outputs written there), which is not
+enabled. To enable it, list it in `plugins.available` with its settings
+and add a step to `plugins.pipeline`, which replaces the default pipeline,
+so repeat the routing step (see [Data
+placement](https://protes.readthedocs.io/en/latest/plugins/#data-placement-opt-in)
+for its settings and limits). Its index is kept in the plugin store, in
+the chart's MongoDB (or yours), shared by all pods; set
+`pluginStore.existingSecret` (see [Secrets](#secrets)), so that the
+hashed keys of the index are keyed. The plugin's `budget_window` (by
+default 86400 seconds) must be at most the store's `max_ttl` for it
+(`store.maxTtl` of its entry, else `config.plugins.defaults.store.max_ttl`,
+by default 30 days): with a longer window, every task fails (`503`). For
+example:
+
+```yaml
+plugins:
+  available:
+    tes.data.placement:
+      distribution: foca-plugin-tes-data-placement
+      config:
+        prefix: s3://work/
+        nodes:
+          node-a:
+            prefix: s3://node-a-work/
+          node-b:
+            prefix: https://storage.example.org/work/
+        default_node: node-b
+        budget_window: 86400
+      store:
+        # keep index entries as long as the objects of the work dir
+        maxTtl: 7776000
+  pipeline:
+    - id: placement
+      alternatives:
+        - plugin: tes.data.placement
+    - id: route
+      alternatives:
+        - plugin: generic.routing.random
+```
 
 ## Image
 

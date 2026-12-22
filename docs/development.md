@@ -369,9 +369,15 @@ both entries, but still proposes digest updates of the base image's tag.
 The routing plugins come from the release train `foca-plugins`
 (`foca-plugins[generic-routing,tes-routing]==<version>` in `pyproject.toml`),
 which pins each plugin to an exact version, locked with its hashes like all
-other dependencies. A new FOCA minor needs a release of foca-plugins that
-allows it first: a commit pin of foca-plugins would fail the release pin
-check (see [Versioning and releases](#versioning-and-releases)). For tests
+other dependencies. The data placement plugin of the train is pinned
+directly (`foca-plugin-tes-data-placement==<version>`), as the extras that
+contain it (`tes-data`, `tes`) would also install the train's Crypt4GH
+plugin, which the image must not contain: when Dependabot bumps the train,
+move that pin to the version the new train pins (the tests in
+`tests/ga4gh/tes/test_data_placement.py` fail until both match, and check
+that the Crypt4GH plugin is neither installed nor locked). A new FOCA
+minor needs a release of foca-plugins that allows it first: a commit pin
+of foca-plugins would fail the release pin check (see [Versioning and releases](#versioning-and-releases)). For tests
 of unreleased plugins, [#434](https://github.com/elixir-cloud-aai/protes/pull/434)
 shows how a commit pin is built into the image.
 

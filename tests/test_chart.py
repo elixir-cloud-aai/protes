@@ -15,8 +15,10 @@ import tarfile
 import typing
 from typing import Any
 
+from foca.config.config_parser import deep_merge
 from foca.models.config import SecurityConfig
 from foca.plugins.config import PluginsConfig
+from foca_plugins.tes.data.placement import PlacementConfig
 import pydantic
 import pytest
 import yaml
@@ -782,6 +784,40 @@ def test_geoip_volume_values(tmp_path: Path) -> None:
     assert [a["plugin"] for a in steps[0]["alternatives"]] == [
         "tes.routing.distance",
         "generic.routing.random",
+    ]
+
+
+def test_data_placement_values(tmp_path: Path) -> None:
+    """The README's values enable the data placement plugin (#615).
+
+    The chart renders the plugin's `config` as it is and its store settings
+    in snake_case, into a `plugins` section that FOCA and the plugin accept,
+    with a `budget_window` within the store's `max_ttl` (else every task
+    fails), and the placement step before the routing.
+
+    Args:
+        tmp_path: Directory for the values file.
+    """
+    readme = (CHART / "README.md").read_text()
+    heading = "\n### Data placement (opt-in)\n"
+    _, found, section = readme.partition(heading)
+    assert found, f"No section {heading.strip()!r} in deployment/README.md"
+    section = section.split("\n## ", 1)[0]
+    match = re.search(r"```yaml\n(.*?)```", section, re.DOTALL)
+    assert match, "No values for data placement in deployment/README.md"
+    values = tmp_path / "placement.yaml"
+    values.write_text(match.group(1))
+    plugins = _overlay(_render("--values", str(values)))["plugins"]
+    base = yaml.safe_load((ROOT / "pro_tes" / "config.yaml").read_text())
+    config = PluginsConfig.model_validate(deep_merge(base["plugins"], plugins))
+    entry = config.available["tes.data.placement"]
+    assert entry.distribution == "foca-plugin-tes-data-placement"
+    settings = PlacementConfig.model_validate(entry.config)
+    max_ttl = entry.store.apply(config.defaults.store).max_ttl
+    assert settings.budget_window <= max_ttl
+    assert [[a.plugin for a in step.alternatives] for step in config.pipeline] == [
+        ["tes.data.placement"],
+        ["generic.routing.random"],
     ]
 
 

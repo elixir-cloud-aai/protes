@@ -46,6 +46,17 @@ What this changes:
   enabled. Resolving plugins that cap `foca<0.24` against this image
   fails: rebuild derived images and resolve `plugins.in` again (see
   [Plugin images](plugin-images.md)).
+- **Data placement (opt-in):** the image also contains the data placement
+  plugin of the train, `tes.data.placement`
+  (`foca-plugin-tes-data-placement` 0.1.0, pinned directly; not the
+  train's Crypt4GH plugin), which isn't enabled: without configuration,
+  proTES behaves as before. To enable it, make it available and add a
+  step to the pipeline (see [Data
+  placement](plugins.md#data-placement-opt-in)); keep its `budget_window`
+  at most the plugin store's `max_ttl` for it, else every task fails with
+  `503`. Derived images that install the plugin themselves: drop it from
+  `plugins.in` (the image has it, and another version fails to resolve
+  against the image).
 - **Image:** FOCA's image has the fixes of OpenSSL, glibc and shadow that
   the image of proTES upgraded on top of FOCA 0.23.0's image, so it no
   longer upgrades system packages itself.
