@@ -6,7 +6,7 @@ MongoDB database and a RabbitMQ broker, and optionally Flower, the monitoring
 UI of the worker. It is a thin chart over FOCA's library chart `foca-common`
 (the version in `Chart.yaml`), which renders most resources from the values
 described here and in `values.yaml` (see the [library chart's
-documentation](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.6.0/docs/helm-chart.md)).
+documentation](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md)).
 The chart in the repository downloads the library chart with `helm
 dependency build` (see [Installation](#installation)).
 
@@ -273,7 +273,7 @@ Always`), so that moving tags such as `dev` deploy the latest image; set
 the nodes (e.g., with `kind load`). The images of MongoDB, RabbitMQ and
 Flower are pinned to patch versions and pulled only if missing.
 
-The chart needs images of its release, built with FOCA 0.23 (installed as a
+The chart needs images of its release, built with FOCA 0.24 (installed as a
 package, with the worker entry point `pro_tes.celery_worker`,
 `security.access_control.require_admin`, and the store settings of plugins,
 `plugins.available.<id>.store` and `config.plugins.defaults.store`, which
@@ -386,7 +386,7 @@ list the Secrets in `protes.rolloutOnSecrets`, so that the next `helm
 upgrade` after a change rolls the app's and the worker's pods (Helm must be
 allowed to read them; `helm template` and Argo CD render nothing, see
 [Deployment
-notes](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.6.0/docs/helm-chart.md#deployment-notes)
+notes](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md#deployment-notes)
 of the library chart). The checksum is an unsalted hash of the Secrets'
 data in an annotation of the pods, which those who can read Deployments can
 test guesses against: use it for Secrets with long random values, not for
@@ -419,7 +419,7 @@ volume names `config` and `tmp`, a volume name used twice, a mount of a
 volume that the pod doesn't have, relative mount paths, a path mounted
 twice, and mounts at `/`, at `/tmp` or at or below `/etc/protes` (the
 config overlay), which the chart uses (see [Deployment
-notes](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.6.0/docs/helm-chart.md#deployment-notes)
+notes](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md#deployment-notes)
 of the library chart, "Volumes of your own").
 
 For example, to locate inputs with a GeoIP database (routing by distance
@@ -520,7 +520,7 @@ kubectl get pods -n <namespace> -l app.kubernetes.io/instance=protes
 
 The chart exposes the app for `hostName` in one of three ways (see
 [Exposing the
-app](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.6.0/docs/helm-chart.md#exposing-the-app) in
+app](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md#exposing-the-app) in
 the library chart's documentation for TLS, body size and rate limits,
 NetworkPolicy peers and keep-alive settings of ingress-nginx, Traefik, the
 Gateway API, OpenShift and cloud load balancers):
@@ -691,7 +691,7 @@ and only `broker.existingSecret` (with `broker-url`): RabbitMQ 3.10 or
 later, with the permissions in [Task
 tracking](https://protes.readthedocs.io/en/latest/operations/#task-tracking).
 See [Deployment
-notes](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.6.0/docs/helm-chart.md#deployment-notes)
+notes](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md#deployment-notes)
 of the library chart for the persistence of queued tasks and the result
 backend (key `result-backend`; by default `jobs.backend` of the config).
 
@@ -810,7 +810,7 @@ them allows.
   There are none by default, as they depend on the cluster: when enabling
   the policy, set them to the pods of the cluster's ingress controller,
   Gateway or OpenShift router (see [NetworkPolicy
-  peers](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.6.0/docs/helm-chart.md#networkpolicy-peers)
+  peers](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md#networkpolicy-peers)
   in the library chart's documentation), and add other clients in the
   cluster that call the app's Service directly; otherwise, the app is
   unreachable through the Ingress (or Route). Rendering fails if the
@@ -871,7 +871,7 @@ spreads them across nodes or zones.
 Task state is kept in MongoDB. Plugins that cache per process don't share
 their caches between pods, and the plugin store's secret must be the same
 in all of them. See [Several
-replicas](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.6.0/docs/helm-chart.md#several-replicas)
+replicas](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md#several-replicas)
 in FOCA's docs for the caveats.
 
 ## Probes
@@ -959,7 +959,7 @@ the app user gets access to it too, for new databases; for existing ones,
 grant it with `mongosh` as the root user. Changing the Secret does not change
 the users: change a password in MongoDB first, then in the Secret, and
 restart the app and the worker. See [Deployment
-notes](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.6.0/docs/helm-chart.md#deployment-notes)
+notes](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md#deployment-notes)
 of the library chart for creating the users of an existing database.
 
 ### Persistence

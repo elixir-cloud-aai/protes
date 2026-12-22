@@ -435,7 +435,7 @@ protes:
     # app: none by default, as they depend on the cluster. Set them when
     # enabling the policy, which fails to render without peers (which would
     # allow all sources); see deployment/README.md, Network policies, and
-    # https://github.com/elixir-cloud-aai/foca/blob/chart-v0.6.0/docs/helm-chart.md#networkpolicy-peers
+    # https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md#networkpolicy-peers
     # for the peers of common ingress controllers and Gateways
     ingressFrom: []
   # Security contexts of the pod and the container (also of the worker); the
