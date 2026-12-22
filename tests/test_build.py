@@ -164,3 +164,21 @@ def test_dockerignore_secrets() -> None:
         "scripts/image_requirements.py",
     ):
         assert not _ignored(path, patterns), f"{path} is not sent to the build"
+
+
+def test_smoke_plugin_foca() -> None:
+    """The plugin of the smoke test allows the FOCA that the app requires.
+
+    The smoke test resolves the plugin against the image
+    (`tests/smoke/plugins.sh`), which fails if its FOCA range misses the FOCA
+    of the image; so it moves with each FOCA minor, as plugins do.
+    """
+    plugin = tomllib.loads(
+        (ROOT / "tests" / "smoke" / "plugin" / "pyproject.toml").read_text()
+    )
+    (foca,) = [
+        requirement
+        for requirement in map(Requirement, plugin["project"]["dependencies"])
+        if requirement.name == "foca"
+    ]
+    assert foca.specifier == _foca_requirement().specifier
