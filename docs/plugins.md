@@ -465,6 +465,9 @@ or doesn't support the TES API.
 The routing plugins are examples of plugins from
 foca-plugins; further ones need a derived image. To enable a plugin that the
 image contains, list it in `plugins.available` (installed is not enabled).
+The image also contains the carbon-aware routing plugins of the release
+train (`generic.routing.carbon` and `tes.routing.carbon`, since 0.11.0),
+which are not enabled either.
 
 ## Choices of clients
 

@@ -16,6 +16,40 @@ images tagged by date, on FOCA 0.12 ([From versions before
 
 ## To version 0.11.0
 
+**FOCA 0.24 (all deployments):** proTES now requires FOCA 0.24.0, on the
+FOCA 0.24.0 image, with the release train `foca-plugins` 0.5.0 (was 0.4.0;
+its plugins `foca-plugin-generic-routing-random` and
+`foca-plugin-tes-routing-distance` 0.3.0 allow FOCA 0.24 only; see FOCA's
+[release notes of 0.24.0](https://github.com/elixir-cloud-aai/foca/releases/tag/v0.24.0),
+its [migration guide to 0.24](https://foca.readthedocs.io/en/v0.24.0/migration-0.24/)
+and the [release notes of foca-plugins
+0.5.0](https://github.com/elixir-cloud-aai/foca-plugins/releases/tag/foca-plugins-v0.5.0)).
+What this changes:
+
+- **Admin scripts (permissions API):** users without the namespace of a
+  trusted issuer (e.g., `user:<sub>` while the issuer namespaces its
+  subjects) are refused where they would get rules or roles, with `400`
+  and the code `unknown-user`. Such rules have applied to nobody since
+  0.7.0 (FOCA 0.23), but were still stored; name users as
+  `<namespace>|<subject>` (see [Admin
+  scripts](#to-version-070)). Stored rules of such users can still be
+  deleted.
+- **Host name lookups:** lookups of FOCA's guarded HTTP client (requests of
+  plugins, reads of registries and requests to discovered TES instances)
+  share a limit of 64 at the same time per process; a request that needs
+  another one while DNS is slow fails at once instead of waiting (see
+  `resolve_threads` in [Plugins](configuration.md#plugins)).
+- **Plugins:** routing works as before by default (distance routing can
+  now record the input bytes of tasks per location, off by default). The
+  image also contains the carbon-aware routing plugins of the train,
+  `generic.routing.carbon` and `tes.routing.carbon`, which are not
+  enabled. Resolving plugins that cap `foca<0.24` against this image
+  fails: rebuild derived images and resolve `plugins.in` again (see
+  [Plugin images](plugin-images.md)).
+- **Image:** FOCA's image has the fixes of OpenSSL, glibc and shadow that
+  the image of proTES upgraded on top of FOCA 0.23.0's image, so it no
+  longer upgrades system packages itself.
+
 **Plugins learn when tasks finish (new hook and setting):** the Celery
 worker calls the optional hook `on_task_finished(event, store)` of loaded
 plugins once it stored the final state of a task that finished at its TES
@@ -60,7 +94,7 @@ upgrade to 0.9.0), set it to `3` for this upgrade instead, as equal
 revisions replace the stored rules, and drop it with the next release that
 raises the base config's revision.
 
-**Helm chart on foca-common 0.6.0 (was 0.4.0; stricter checks):** the
+**Helm chart on foca-common 0.7.0 (was 0.4.0; stricter checks):** the
 chart's defaults render as before, except that the app's container gets
 the variable `PORT` (`8080`). Values that override the defaults may fail
 to render now, each with an error that says what to change, for example:
@@ -87,8 +121,11 @@ to render now, each with an error that says what to change, for example:
 Other checks that foca-common added since 0.4.0 (e.g., of the values of
 the new settings below, or of `ingress.https` annotations naming both
 issuer kinds) also fail with an error that names the value to change; see
-the library's release notes ([0.5.0](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.6.0/docs/releases/chart/0.5.0.md),
-[0.6.0](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.6.0/docs/releases/chart/0.6.0.md)).
+the library's release notes ([0.5.0](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/releases/chart/0.5.0.md),
+[0.6.0](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/releases/chart/0.6.0.md),
+[0.7.0](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/releases/chart/0.7.0.md);
+0.7.0 changes nothing for proTES, whose chart renders the plugin settings
+itself).
 
 New values (see the [chart's README](deployment.md#volumes-of-your-own)):
 `protes.extraVolumes` and `protes.extraVolumeMounts` mount volumes of your
