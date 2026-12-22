@@ -111,6 +111,7 @@ def base_plugins() -> dict[str, Any]:
 def test_plugin_installed() -> None:
     """The plugin is installed from its distribution, at the pinned version."""
     names = {ep.name: ep for ep in entry_points(group="foca.plugins")}
+    assert PLUGIN in names, f"No entry point {PLUGIN!r}: is {DISTRIBUTION} installed?"
     dist = names[PLUGIN].dist
     assert dist is not None
     assert dist.name == DISTRIBUTION
@@ -155,7 +156,8 @@ def test_crypt4gh_not_installed() -> None:
     """The Crypt4GH plugin is neither installed nor locked."""
     with pytest.raises(PackageNotFoundError):
         version(CRYPT4GH)
-    assert CRYPT4GH not in (ROOT / "uv.lock").read_text()
+    locked = tomllib.loads((ROOT / "uv.lock").read_text())["package"]
+    assert CRYPT4GH not in {package["name"] for package in locked}
     assert "tes.data.crypt4gh" not in {
         ep.name for ep in entry_points(group="foca.plugins")
     }
@@ -172,23 +174,34 @@ def test_plugin_not_enabled_by_default() -> None:
     assert PLUGIN not in {alt["plugin"] for s in steps for alt in s["alternatives"]}
 
 
-def test_docs_example() -> None:
-    """The example of the docs is valid, with a budget window within `max_ttl`.
+# Approximate size of an index entry in the plugin store, in bytes (the
+# plugin's README, "Sizing the store")
+ENTRY_SIZE = 150
 
-    And it puts the placement step before the routing of the default
-    pipeline.
+
+def check_example(plugins: dict[str, Any]) -> None:
+    """Check an example of the docs that enables the plugin.
+
+    The example, merged into the base config, validates with FOCA's and the
+    plugin's config models; its `budget_window` is within the store's
+    `max_ttl` for the plugin (else every task fails); one user with a full
+    write budget fills at most half of the plugin's namespace (so that one
+    user can't fill the index of all); and the placement step comes before
+    the steps of the default pipeline.
+
+    Args:
+        plugins: The section `plugins` of the example, with the keys of the
+            app config.
     """
-    docs = (ROOT / "docs" / "plugins.md").read_text()
-    _, found, section = docs.partition("\n### Data placement (opt-in)\n")
-    assert found
-    match = re.search(r"```yaml\n(.*?)```", section, re.DOTALL)
-    assert match
-    example = yaml.safe_load(match.group(1))["plugins"]
-    config = PluginsConfig.model_validate(deep_merge(base_plugins(), example))
+    config = PluginsConfig.model_validate(deep_merge(base_plugins(), plugins))
     entry = config.available[PLUGIN]
     assert entry.distribution == DISTRIBUTION
     settings = PlacementConfig.model_validate(entry.config)
-    assert settings.budget_window <= entry.store.apply(config.defaults.store).max_ttl
+    store = entry.store.apply(config.defaults.store)
+    assert settings.budget_window <= store.max_ttl
+    ttl = min(settings.ttl or store.max_ttl, store.max_ttl)
+    per_owner = settings.max_writes_per_owner * (ttl / settings.budget_window + 1)
+    assert 2 * per_owner * ENTRY_SIZE <= store.max_namespace_size
     assert [[a.plugin for a in step.alternatives] for step in config.pipeline] == [
         [PLUGIN],
         *[
@@ -196,6 +209,31 @@ def test_docs_example() -> None:
             for step in base_plugins()["pipeline"]
         ],
     ]
+
+
+def yaml_example(path: Path, heading: str) -> dict[str, Any]:
+    """Get the first YAML example of a section of a Markdown file.
+
+    Args:
+        path: The Markdown file.
+        heading: The heading line of the section (for example `### Title`).
+
+    Returns:
+        The example.
+    """
+    _, found, section = path.read_text().partition(f"\n{heading}\n")
+    assert found, f"No section {heading!r} in {path.relative_to(ROOT)}"
+    section = section.split("\n## ", 1)[0]
+    match = re.search(r"```yaml\n(.*?)```", section, re.DOTALL)
+    assert match, f"No YAML example in {heading!r} of {path.relative_to(ROOT)}"
+    example: dict[str, Any] = yaml.safe_load(match.group(1))
+    return example
+
+
+def test_docs_example() -> None:
+    """The example of the docs is valid and safe to copy (see `check_example`)."""
+    path = ROOT / "docs" / "plugins.md"
+    check_example(yaml_example(path, "### Data placement (opt-in)")["plugins"])
 
 
 @pytest.fixture

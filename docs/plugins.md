@@ -501,9 +501,10 @@ plugins:
         # the window of the users' write budgets (the default, 1 day): at
         # most the store's `max_ttl` for the plugin
         budget_window: 86400
-      # keep index entries as long as the objects of the work dir (90 days)
+      # room for the index entries of about 14 users with full write
+      # budgets (about 4.6 MB each at the defaults; FOCA's default: 16 MiB)
       store:
-        max_ttl: 7776000
+        max_namespace_size: 67108864
   pipeline:
     - id: placement
       alternatives:
@@ -545,22 +546,28 @@ secret of the store (`plugins.defaults.store.key_secret`, or
 `FOCA_PLUGINS_STORE_KEY_SECRET`; with the Helm chart
 `pluginStore.existingSecret`), so that the hashes of owners and paths in
 the keys are keyed. Each entry takes about 150 bytes of the plugin's
-namespace (`max_namespace_size`, by default 16 MiB): size it for the users
-you expect (see "Sizing the store" in the README). The index holds Node
-names per user and hashed logical path, no URLs, credentials or task
-content; the plugin listing (`GET /ga4gh/tes/v1/plugins`) shows what it
-keeps (`data_stored`).
+namespace (`max_namespace_size`, by default 16 MiB), and one user can keep
+up to `max_writes_per_owner` × (`ttl` / `budget_window` + 1) entries alive:
+at the defaults and a `ttl` of 30 days about 31,000 (about 4.6 MB), so
+about 3 users with full write budgets fill 16 MiB. When it is full, the
+outputs of all users' tasks aren't recorded, and their readers go to the
+default Node, until entries expire. Size `max_namespace_size`, `ttl` and
+the budget for the users you expect (see "Sizing the store" in the
+README); a longer `max_ttl` needs a larger namespace or a smaller budget.
+The index holds Node names per user and hashed logical path, no URLs,
+credentials or task content; the plugin listing
+(`GET /ga4gh/tes/v1/plugins`) shows what it keeps (`data_stored`).
 
 !!! warning "`budget_window` must not exceed the store's `max_ttl`"
 
     The store caps the lifetime of the plugin's write budget counters at
-    its `max_ttl` for the plugin (`plugins.available."tes.data.placement".store.max_ttl`,
-    else `plugins.defaults.store.max_ttl`; by default 30 days). With a
-    `budget_window` longer than that, the plugin fails **every task**
-    (`503`, logged with both values). FOCA 0.24 tells plugins the
-    `max_ttl` only when they handle a request (`ctx.store.max_ttl`), so the
-    app starts with such settings, and the first task fails: check both
-    values when you change either.
+    its `max_ttl` for the plugin (`store.max_ttl` of the plugin's entry in
+    `plugins.available`, else `plugins.defaults.store.max_ttl`; by default
+    30 days). With a `budget_window` longer than that, the plugin fails
+    **every task** (`503`, logged with both values). FOCA 0.24 tells
+    plugins the `max_ttl` only when they handle a request
+    (`ctx.store.max_ttl`), so the app starts with such settings, and the
+    first task fails: check both values when you change either.
 
 ## Installing and enabling plugins
 

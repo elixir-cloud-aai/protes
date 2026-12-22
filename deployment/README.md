@@ -148,8 +148,8 @@ of the config:
   replaced.
 
 Plugins other than FOCA's built-in ones, the four routing plugins and the
-data placement plugin must be installed in the image: build an image derived from that of proTES, with the plugins pinned by hash
-(see [Plugin
+data placement plugin must be installed in the image: build an image
+derived from that of proTES, with the plugins pinned by hash (see [Plugin
 images](https://protes.readthedocs.io/en/latest/plugin-images/)), and set
 it in `protes.image` (see [Image](#image)). For example:
 
@@ -259,8 +259,10 @@ the chart's MongoDB (or yours), shared by all pods; set
 hashed keys of the index are keyed. The plugin's `budget_window` (by
 default 86400 seconds) must be at most the store's `max_ttl` for it
 (`store.maxTtl` of its entry, else `config.plugins.defaults.store.max_ttl`,
-by default 30 days): with a longer window, every task fails (`503`). For
-example:
+by default 30 days): with a longer window, every task fails (`503`). Size
+the plugin's namespace (`store.maxNamespaceSize`) for the users you
+expect: at the defaults, one user can fill about 4.6 MB of it (see the
+docs). For example:
 
 ```yaml
 plugins:
@@ -277,8 +279,9 @@ plugins:
         default_node: node-b
         budget_window: 86400
       store:
-        # keep index entries as long as the objects of the work dir
-        maxTtl: 7776000
+        # room for the index entries of about 14 users with full write
+        # budgets (about 4.6 MB each at the defaults)
+        maxNamespaceSize: 67108864
   pipeline:
     - id: placement
       alternatives:
