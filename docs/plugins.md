@@ -538,6 +538,29 @@ Its main settings (all in the README):
 Keep the step's `on_failure` at `fail` (the default): with `skip`, a failed
 step would forward logical URLs unchanged.
 
+**Pipelines of clients:** a task that names a preset or an inline pipeline
+(see [Choices of clients](#choices-of-clients)) runs it instead of
+`plugins.pipeline`, so without the placement step it forwards logical URLs
+unchanged and its outputs aren't indexed. With client pipelines enabled,
+put the step into `plugins.client_pipelines.prepend` too (it runs before
+every chosen pipeline, and clients can't remove it), and set
+`client_selectable: false` in the plugin's entry of `plugins.available`,
+so that clients can't add it a second time.
+
+**Switching it on:** during a rolling update, pods that still run the old
+config forward logical URLs unchanged and index nothing. Let clients use
+the logical prefix only once all pods run the new config (with the Helm
+chart, the pods restart when the ConfigMap changes).
+
+**Recorded at acceptance:** the plugin records outputs when a TES instance
+accepts the task, not when the outputs are written. Of two tasks that
+write the same logical path at different Nodes, the index names the Node
+of the one accepted last, even if the other finishes last; and an output
+whose recording fails (for example a store error, or a process that stops
+right after the TES instance accepted the task) stays unrecorded: its
+readers go to the default Node, or are rejected. Give each run a work dir
+of its own below the logical prefix (see "Limits" in the README).
+
 **Plugin store:** the index is kept in FOCA's plugin store (see [Plugin
 store](operations.md#plugin-store)), which proTES keeps in its database,
 shared by all processes and replicas; don't turn it off for the plugin

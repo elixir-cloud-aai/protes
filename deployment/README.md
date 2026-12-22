@@ -262,7 +262,10 @@ default 86400 seconds) must be at most the store's `max_ttl` for it
 by default 30 days): with a longer window, every task fails (`503`). Size
 the plugin's namespace (`store.maxNamespaceSize`) for the users you
 expect: at the defaults, one user can fill about 4.6 MB of it (see the
-docs). For example:
+docs). Let clients use the logical prefix only once all pods run the new
+values (old pods forward logical URLs unchanged during the rollout), and
+with client pipelines, put the step into `plugins.clientPipelines.prepend`
+too. For example:
 
 ```yaml
 plugins:
