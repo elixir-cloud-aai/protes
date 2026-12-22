@@ -1138,11 +1138,11 @@ plugins:
 ```
 
 The plugin then asks the servers of the task's `https` inputs (also `http`
-ones, if `plugins.defaults.http` allows `http`) for their sizes and records,
-in the provenance of the task, the bytes of the inputs in total, of those
-whose host it located, and of the located ones near each TES instance it
-ranked (within its `local_distance_km`, by default
-50 km; see the [plugin's
+ones, if `plugins.defaults.http.allow_http` is true) for their sizes and
+records, in the provenance of the task, the bytes of the inputs in total, of
+those whose host it located, and of the located ones near each TES instance
+it ranked (within its `local_distance_km`, by default 50 km; see the
+[plugin's
 README](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugins-v0.5.0/plugins/tes/routing/distance#input-bytes-per-location-opt-in)).
 When the task finishes, proTES takes the TES instance that accepted it from
 the provenance and records, as the plugin's README defines them:
