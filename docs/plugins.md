@@ -463,6 +463,136 @@ plugins:
         - plugin: foca.routing.ordered
 ```
 
+### Data placement (opt-in)
+
+The image also contains the data placement plugin of foca-plugins,
+`tes.data.placement` (distribution `foca-plugin-tes-data-placement`, since
+proTES 0.11.0; experimental), which is not enabled. It gives workflow
+engines one **logical work dir** (a URL prefix, for example `s3://work/`)
+across the storage of several Nodes, and keeps a **location index**: it
+records at which Node's storage each output of a task was written (when a
+TES instance accepted the task), and rewrites the logical input URLs of
+later tasks of the same user to the Node that holds the object. Only the
+copy of the task sent to the TES instance is rewritten; the task that
+proTES stores and returns keeps its logical URLs. It rejects tasks that
+would forward a logical URL unresolved: `422` for outputs in the logical
+work dir (outputs must go to a Node's storage), and for logical inputs of
+unknown location if no `default_node` is set. See the [plugin's
+README](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugin-tes-data-placement-v0.1.0/plugins/tes/data/placement)
+for all its settings, what it stores and its limits (for example, routing
+doesn't use the index yet, and the plugin passes no storage credentials).
+
+To enable it, make it available with its settings and add a step to the
+pipeline (overlays replace lists, so repeat the routing step):
+
+```yaml
+plugins:
+  available:
+    tes.data.placement:
+      distribution: foca-plugin-tes-data-placement
+      config:
+        prefix: s3://work/
+        nodes:
+          node-a:
+            prefix: s3://node-a-work/
+          node-b:
+            prefix: https://storage.example.org/work/
+        default_node: node-b
+        # the window of the users' write budgets (the default, 1 day): at
+        # most the store's `max_ttl` for the plugin
+        budget_window: 86400
+      # room for the index entries of about 14 users with full write
+      # budgets (about 4.6 MB each at the defaults; FOCA's default: 16 MiB)
+      store:
+        max_namespace_size: 67108864
+  pipeline:
+    - id: placement
+      alternatives:
+        - plugin: tes.data.placement
+    - id: route
+      alternatives:
+        - plugin: generic.routing.random
+```
+
+Its main settings (all in the README):
+
+- `prefix` and `nodes` (required): the logical prefix, and the physical
+  prefix of the storage of each Node, by Node name; prefixes must not
+  overlap. Backends may name their Node with a label (`node_label`, by
+  default `node`, for example `labels: {node: node-a}` in
+  `custom.tes.backends`), which the plugin uses for an annotation only.
+- `default_node`: the Node that holds logical objects the index doesn't
+  know (for example staged inputs, or expired entries); without it, tasks
+  reading such objects are rejected.
+- `ttl` (by default the store's `max_ttl`): how long index entries are
+  kept; set the store's `max_ttl` for the plugin to at least the retention
+  of the work dir, and size its namespace for it (see "Plugin store"
+  below: a longer `ttl` multiplies what each user keeps).
+- `max_urls`, `max_lookups`, `max_writes_per_owner` and `budget_window`:
+  limits per task, and the write budget of each user (by default 1000
+  index entries per day).
+- `index_unattributed_clients` (by default `false`): whether service
+  clients that name no user they act for get an index (shared by all users
+  behind such a client).
+
+Keep the step's `on_failure` at `fail` (the default): with `skip`, a failed
+step would forward logical URLs unchanged.
+
+**Pipelines of clients:** a task that names a preset or an inline pipeline
+(see [Choices of clients](#choices-of-clients)) runs it instead of
+`plugins.pipeline`, so without the placement step it forwards logical URLs
+unchanged and its outputs aren't indexed. With client pipelines enabled,
+put the step into `plugins.client_pipelines.prepend` too (it runs before
+every chosen pipeline, and clients can't remove it), and set
+`client_selectable: false` in the plugin's entry of `plugins.available`,
+so that clients can't add it a second time.
+
+**Switching it on:** during a rolling update, pods that still run the old
+config forward logical URLs unchanged and index nothing. Let clients use
+the logical prefix only once all pods run the new config (with the Helm
+chart, the pods restart when the ConfigMap changes).
+
+**Recorded at acceptance:** the plugin records outputs when a TES instance
+accepts the task, not when the outputs are written. Of two tasks that
+write the same logical path at different Nodes, the index names the Node
+of the one accepted last, even if the other finishes last; and an output
+whose recording fails (for example a store error, or a process that stops
+right after the TES instance accepted the task) stays unrecorded: its
+readers go to the default Node, or are rejected. Give each run a work dir
+of its own below the logical prefix (see "Limits" in the README).
+
+**Plugin store:** the index is kept in FOCA's plugin store (see [Plugin
+store](operations.md#plugin-store)), which proTES keeps in its database,
+shared by all processes and replicas; don't turn it off for the plugin
+(`store.enabled: false`), or each process keeps an index of its own and
+sends readers of outputs it didn't record to the default Node. Set the key
+secret of the store (`plugins.defaults.store.key_secret`, or
+`FOCA_PLUGINS_STORE_KEY_SECRET`; with the Helm chart
+`pluginStore.existingSecret`), so that the hashes of owners and paths in
+the keys are keyed. Each entry takes about 150 bytes of the plugin's
+namespace (`max_namespace_size`, by default 16 MiB), and one user can keep
+up to `max_writes_per_owner` × (`ttl` / `budget_window` + 1) entries alive:
+at the defaults and a `ttl` of 30 days about 31,000 (about 4.6 MB), so
+about 3 users with full write budgets fill 16 MiB. When it is full, the
+outputs of all users' tasks aren't recorded, and their readers go to the
+default Node, until entries expire. Size `max_namespace_size`, `ttl` and
+the budget for the users you expect (see "Sizing the store" in the
+README); a longer `max_ttl` needs a larger namespace or a smaller budget.
+The index holds Node names per user and hashed logical path, no URLs,
+credentials or task content; the plugin listing
+(`GET /ga4gh/tes/v1/plugins`) shows what it keeps (`data_stored`).
+
+!!! warning "`budget_window` must not exceed the store's `max_ttl`"
+
+    The store caps the lifetime of the plugin's write budget counters at
+    its `max_ttl` for the plugin (`store.max_ttl` of the plugin's entry in
+    `plugins.available`, else `plugins.defaults.store.max_ttl`; by default
+    30 days). With a `budget_window` longer than that, the plugin fails
+    **every task** (`503`, logged with both values). FOCA 0.24 tells
+    plugins the `max_ttl` only when they handle a request
+    (`ctx.store.max_ttl`), so the app starts with such settings, and the
+    first task fails: check both values when you change either.
+
 ## Installing and enabling plugins
 
 Plugins are Python packages that register their plugin classes as entry
@@ -480,7 +610,9 @@ foca-plugins; further ones need a derived image. To enable a plugin that the
 image contains, list it in `plugins.available` (installed is not enabled).
 The image also contains the carbon-aware routing plugins of the release
 train (`generic.routing.carbon` and `tes.routing.carbon`, since proTES
-0.11.0), which are not enabled either.
+0.11.0), and its data placement plugin (`tes.data.placement`, see [Data
+placement](#data-placement-opt-in)), which are not enabled either. The
+image doesn't contain the train's Crypt4GH plugin (`tes.data.crypt4gh`).
 
 ## Choices of clients
 

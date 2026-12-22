@@ -22,6 +22,7 @@ import pytest
 import yaml
 
 from pro_tes import celery_worker
+from tests.ga4gh.tes.test_data_placement import check_example, yaml_example
 from tests.helm import (
     APP,
     BROKER,
@@ -783,6 +784,30 @@ def test_geoip_volume_values(tmp_path: Path) -> None:
         "tes.routing.distance",
         "generic.routing.random",
     ]
+
+
+def test_data_placement_values(tmp_path: Path) -> None:
+    """The README's values enable the data placement plugin (#615).
+
+    The chart renders the plugin's `config` as it is and its store settings
+    in snake_case, into a `plugins` section that passes the checks of the
+    example of the docs (`check_example`).
+
+    Args:
+        tmp_path: Directory for the values file.
+    """
+    example = yaml_example(CHART / "README.md", "### Data placement (opt-in)")
+    values = tmp_path / "placement.yaml"
+    values.write_text(yaml.safe_dump(example))
+    plugins = _overlay(_render("--values", str(values)))["plugins"]
+    store = plugins["available"]["tes.data.placement"]["store"]
+    assert store == {
+        re.sub(r"[A-Z]", lambda m: f"_{m.group().lower()}", key): value
+        for key, value in example["plugins"]["available"]["tes.data.placement"][
+            "store"
+        ].items()
+    }
+    check_example(plugins)
 
 
 @pytest.mark.parametrize(

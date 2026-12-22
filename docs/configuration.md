@@ -564,7 +564,10 @@ The top-level section `plugins` sets which installed plugins are available
 image contains (no third-party location lookups). Distance routing, which
 looks up the hosts of inputs in a GeoIP database (the plugin's default) or,
 with `provider: dbip`, at DB-IP and Nominatim, is an opt-in; see
-[Plugins](plugins.md#pipelines).
+[Plugins](plugins.md#pipelines). So is the data placement plugin
+(`tes.data.placement`: a logical work dir and a location index, kept in
+the plugin store), whose `budget_window` must not exceed the store's
+`max_ttl` for it; see [Data placement](plugins.md#data-placement-opt-in).
 The former `custom.middlewares` is refused: the app stops with a hint to
 `plugins` (see [Upgrading](upgrading.md#plugins)).
 
