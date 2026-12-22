@@ -526,7 +526,8 @@ Its main settings (all in the README):
   reading such objects are rejected.
 - `ttl` (by default the store's `max_ttl`): how long index entries are
   kept; set the store's `max_ttl` for the plugin to at least the retention
-  of the work dir.
+  of the work dir, and size its namespace for it (see "Plugin store"
+  below: a longer `ttl` multiplies what each user keeps).
 - `max_urls`, `max_lookups`, `max_writes_per_owner` and `budget_window`:
   limits per task, and the write budget of each user (by default 1000
   index entries per day).

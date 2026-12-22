@@ -44,7 +44,8 @@ DISTRIBUTION = "foca-plugin-tes-data-placement"
 # The other plugin of the train's extras `tes-data` and `tes`, whose
 # deployment is on hold: it must not be installed
 CRYPT4GH = "foca-plugin-tes-data-crypt4gh"
-# The settings of the plugin, as the docs show them
+# The settings of the plugin, those of the docs without `default_node` (so
+# that logical inputs of unknown location are rejected)
 CONFIG: dict[str, Any] = {
     "prefix": "s3://work/",
     "nodes": {
@@ -59,6 +60,16 @@ OPT_IN: dict[str, Any] = {
         {"id": "placement", "alternatives": [{"plugin": PLUGIN}]},
         {"id": "route", "alternatives": [{"plugin": "generic.routing.random"}]},
     ],
+}
+# The opt-in with a default Node, as the docs show it
+WITH_DEFAULT_NODE: dict[str, Any] = {
+    **OPT_IN,
+    "available": {
+        PLUGIN: {
+            "distribution": DISTRIBUTION,
+            "config": {**CONFIG, "default_node": "node-b"},
+        }
+    },
 }
 # A budget window longer than the store's `max_ttl` for the plugin
 LONG_WINDOW: dict[str, Any] = {
@@ -329,6 +340,19 @@ def test_unresolvable_tasks_rejected(
     response = client.post(f"{BASE_PATH}/tasks", json=sent)
     assert response.status_code == 422
     assert relayed(backend) == []
+
+
+@pytest.mark.parametrize("app", [WITH_DEFAULT_NODE], indirect=True)
+def test_unknown_inputs_go_to_default_node(
+    client: FlaskClient, backend: type[FakeBackend]
+) -> None:
+    """With `default_node`, logical inputs of unknown location go to that Node."""
+    response = client.post(
+        f"{BASE_PATH}/tasks", json=task(inputs=["s3://work/staged/in.txt"])
+    )
+    assert response.status_code == 200
+    ((_, relayed_task),) = relayed(backend)
+    assert [i.url for i in relayed_task.inputs] == ["s3://node-b-work/staged/in.txt"]
 
 
 @pytest.mark.parametrize("app", [LONG_WINDOW], indirect=True)
