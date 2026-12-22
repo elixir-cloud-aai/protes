@@ -342,10 +342,9 @@ of the pinned commit); `tests/test_image_build.py` checks that every install
 of the image build is hash-checked or offline. The only exception is the
 build argument `PLUGINS` for local builds, empty for the published images
 (see [Plugin images](plugin-images.md#local-builds)). This covers Python
-packages: system packages that the stage `base` upgrades while no FOCA
-image has their fixes (see the `Dockerfile`) come from Debian's signed
-archive, at the versions of build time, so that rebuilds of the same commit
-may get newer ones. The image contains
+packages: system packages come with the base image, pinned by digest (the
+stage `base` upgrades none, as FOCA 0.24.0's image has the fixes it upgraded
+before). The image contains
 no pip and no uv: the FOCA base image has no pip, and uv is mounted from a
 stage pinned by digest into the steps that use it, which the smoke test of
 CI checks.
@@ -380,7 +379,7 @@ shows how a commit pin is built into the image.
 
 The [Helm chart](deployment.md) in `deployment/` is a thin chart over FOCA's
 library chart `foca-common` (see the [library chart's
-documentation](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.6.0/docs/helm-chart.md)):
+documentation](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md)):
 its templates are one-line includes of the library's templates, with the
 app's settings and checks in `templates/_helpers.tpl` (`protes.settings`,
 `protes.validate`), and templates of its own for Flower. `values.yaml` has

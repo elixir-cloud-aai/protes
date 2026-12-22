@@ -1,6 +1,6 @@
 dependencies:
 - name: foca-common
   repository: oci://ghcr.io/elixir-cloud-aai/charts
-  version: 0.6.0
-digest: sha256:02dd4cf13203d0350c6e83d2b3ac870d33133c2b414898cc54c30e58b19ae1e4
-generated: "2026-12-13T17:38:48.383211119+01:00"
+  version: 0.7.0
+digest: sha256:3250bb2cdb2fa3dc70b481968003825f97e5c2de06c84f4e9e2cf69a315a8448
+generated: "2026-12-22T17:14:04.407598574+01:00"

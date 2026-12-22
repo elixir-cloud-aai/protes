@@ -609,6 +609,22 @@ plugins:
         enabled: false
 ```
 
+Host name lookups of FOCA's guarded HTTP client (requests of plugins, reads
+of registries and requests to discovered TES instances) share one limit per
+process (`plugins.defaults.http`, FOCA 0.24): at most `resolve_threads`
+lookups at the same time (by default 64); a request that needs another one
+while DNS is slow fails at once (FOCA's `ResolverBusy`) instead of waiting,
+and a warning naming `resolve_threads` is logged. `resolve_failure_ttl`
+(in seconds, by default 0, i.e., off) remembers failed lookups for that
+long. For example:
+
+```yaml
+plugins:
+  defaults:
+    http:
+      resolve_threads: 128
+```
+
 Plugins that define the hook `on_task_finished` are told when tasks finish
 at their TES instances (see [Finished tasks](plugins.md#finished-tasks)).
 The Celery worker calls them in turn, each for at most

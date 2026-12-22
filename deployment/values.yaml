@@ -208,7 +208,8 @@ tes:
 # installed in the image) as the pipeline, which makes no third-party
 # location lookups (tasks still go to your TES instances). Distance routing (`tes.routing.distance`, also installed in the
 # image) is an opt-in, see `available` below. Plugins other than FOCA's
-# built-in ones and the two routing plugins must be installed in the image
+# built-in ones and the four routing plugins (the carbon ones not enabled)
+# must be installed in the image
 # (`protes.image`), derived from that of proTES (see
 # https://protes.readthedocs.io/en/latest/plugin-images/).
 plugins:
@@ -435,7 +436,7 @@ protes:
     # app: none by default, as they depend on the cluster. Set them when
     # enabling the policy, which fails to render without peers (which would
     # allow all sources); see deployment/README.md, Network policies, and
-    # https://github.com/elixir-cloud-aai/foca/blob/chart-v0.6.0/docs/helm-chart.md#networkpolicy-peers
+    # https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md#networkpolicy-peers
     # for the peers of common ingress controllers and Gateways
     ingressFrom: []
   # Security contexts of the pod and the container (also of the worker); the

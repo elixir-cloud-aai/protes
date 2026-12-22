@@ -3,9 +3,10 @@
 Plugins are Python distributions that must be installed in the image of
 proTES: nothing is installed at runtime, and the Helm chart keeps the root
 file system of the containers read-only. The published images of proTES
-have FOCA's built-in plugins and two routing plugins from foca-plugins
+have FOCA's built-in plugins and four routing plugins from foca-plugins
 (`generic.routing.random`, enabled by default, and `tes.routing.distance`,
-which admins enable explicitly, see [Plugins](plugins.md#pipelines));
+`generic.routing.carbon` and `tes.routing.carbon`, which admins enable
+explicitly, see [Plugins](plugins.md#pipelines));
 there is no image with all plugins, as plugins come from several
 repositories, in many combinations. To deploy other plugins, or to add data
 that plugins need (e.g., the GeoIP database of the offline provider of
@@ -24,7 +25,7 @@ the config (see [Plugins](plugins.md)): installed is not enabled.
     the distribution `foca-plugins`, e.g., `foca-plugins[tes-routing]`). See
     its
     [documentation](https://foca-plugins.readthedocs.io/en/latest/installing/).
-    The images of proTES contain the two routing plugins already (the
+    The images of proTES contain the four routing plugins already (the
     release train `foca-plugins`, pinned in `pyproject.toml`, with exact
     versions and hashes in the repository's `uv.lock`, from which the image
     build installs them hash-checked, as all dependencies of proTES, see
@@ -175,8 +176,8 @@ wrong image fails at once, not with the first task.
 Rebuild the image for every release of proTES that you deploy, and resolve
 `plugins.in` against the new image again (see [Pinning
 plugins](#pinning-plugins)), as its packages change. Plugins declare the
-FOCA versions that they support (e.g., `foca>=0.23.0,<0.24`), so resolving
-them against an image with another FOCA version fails.
+FOCA versions that they support (for example, `foca>=0.24.0,<0.25`), so
+resolving them against an image with another FOCA version fails.
 
 ## Local builds
 
