@@ -967,6 +967,19 @@ wheels = [
 ]
 
 [[package]]
+name = "foca-plugin-tes-data-placement"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "foca" },
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/be/1b/552ebf6e61cdd9186f66c90a36a66e4c5e19ebb13d76f86cb3a6dfff0bc8/foca_plugin_tes_data_placement-0.1.0.tar.gz", hash = "sha256:689640968a1195fa08adabb801f8e78b548874c30b0450a01d0090ba16d80032", size = 34251, upload-time = "2026-12-22T15:41:08.744Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/80/e6/a144114411cfc7961d537b77d5af32804dc4ec2860e10cd200954154f33d/foca_plugin_tes_data_placement-0.1.0-py3-none-any.whl", hash = "sha256:011a6f33337e41a4152c278b6860e3ba42b2e38d15ecc82d5bec9c48191add61", size = 23982, upload-time = "2026-12-22T15:41:07.533Z" },
+]
+
+[[package]]
 name = "foca-plugin-tes-routing-carbon"
 version = "0.1.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1878,6 +1891,7 @@ dependencies = [
     { name = "celery" },
     { name = "connexion" },
     { name = "foca" },
+    { name = "foca-plugin-tes-data-placement" },
     { name = "foca-plugins", extra = ["generic-routing", "tes-routing"] },
     { name = "gunicorn" },
     { name = "py-tes" },
@@ -1927,6 +1941,7 @@ requires-dist = [
     { name = "connexion", specifier = ">=2.15.1,<3.0.0" },
     { name = "coverage", marker = "extra == 'dev'", specifier = ">=7.16" },
     { name = "foca", specifier = ">=0.24.0,<0.25" },
+    { name = "foca-plugin-tes-data-placement", specifier = "==0.1.0" },
     { name = "foca-plugins", extras = ["generic-routing", "tes-routing"], specifier = "==0.5.0" },
     { name = "griffelib", marker = "extra == 'docs'", specifier = ">=2.4,<3" },
     { name = "gunicorn", specifier = ">=26.2.0,<28" },
