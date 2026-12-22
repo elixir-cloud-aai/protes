@@ -2,10 +2,11 @@
 
 Tasks are created through the API with fake plugins and backends, so that
 their provenance is the one that FOCA stores; their usage is then recorded
-as when they finish (#597). A fake routing plugin, registered under the identifier
-of the distance routing plugin of foca-plugins, annotates its call as that
-plugin does with `measure_input_bytes`; the plugin itself, as installed in
-the image, checks that its annotations are those that proTES reads.
+as when they finish (#597). A fake routing plugin, registered under the
+identifier of the distance routing plugin of foca-plugins, annotates its
+call as that plugin does with `measure_input_bytes`; the plugin itself, as
+installed in the image, checks that its annotations are those that proTES
+reads.
 """
 
 from pathlib import Path

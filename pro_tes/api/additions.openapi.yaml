@@ -434,7 +434,9 @@ components:
             Estimate: bytes of the located inputs near the TES instance that
             ran the task, over the tasks whose site is known (null in
             anonymous totals if fewer than
-            `custom.accounting.min_aggregate_tasks` tasks have a known site).
+            `custom.accounting.min_aggregate_tasks` tasks have a known site,
+            or if between 1 and that minimum minus 1 tasks with an estimate
+            have no known site).
         cross_site_input_bytes:
           type: number
           nullable: true
@@ -442,7 +444,9 @@ components:
             Estimate: bytes of the inputs that moved to the TES instance that
             ran the task (with a size, not near it, located or not), over the
             tasks whose site is known (null in anonymous totals if fewer than
-            `custom.accounting.min_aggregate_tasks` tasks have a known site).
+            `custom.accounting.min_aggregate_tasks` tasks have a known site,
+            or if between 1 and that minimum minus 1 tasks with an estimate
+            have no known site).
     UserUsage:
       description: >-
         The resources that the tasks of a user used: allocations (the

@@ -163,14 +163,14 @@ plugin measured the sizes of its inputs (`measure_input_bytes` of
 [Estimated input data
 transfers](configuration.md#estimated-input-data-transfers)); `null`
 otherwise, and absent in earlier records. The owner of a task gets it with
-the record of the task (`GET /tasks/{id}/usage`). Every total of `GET /usage` also
-holds `transfer_tasks`, `sized_inputs`, `unsized_inputs`, `input_bytes`,
-`located_input_bytes`, `transfer_site_tasks`, `local_input_bytes` and
-`cross_site_input_bytes` (0 without estimates; in the anonymous totals of
-admins, the sums are `null` over fewer tasks than `min_aggregate_tasks`).
-Clients that refuse unknown fields need an update. Instances of 0.10.0
-that still run during a rolling update ignore the new field of records and
-leave the new fields out of their totals.
+the record of the task (`GET /tasks/{id}/usage`). Every total of
+`GET /usage` also holds `transfer_tasks`, `sized_inputs`, `unsized_inputs`,
+`input_bytes`, `located_input_bytes`, `transfer_site_tasks`,
+`local_input_bytes` and `cross_site_input_bytes` (0 without estimates; in
+the anonymous totals of admins, the sums are `null` over fewer tasks than
+`min_aggregate_tasks`). Clients that refuse unknown fields need an update.
+Instances of 0.10.0 that still run during a rolling update ignore the new
+field of records and leave the new fields out of their totals.
 
 ## To version 0.10.0
 

@@ -958,14 +958,14 @@ users](access-control.md#acting-for-users); `null` for other tasks), the
 task identifier, the URL of the TES instance, the final state, the times,
 the requested resources and the products above, the estimate of the input
 data that the task moved between sites, if measured (see [Estimated input
-data transfers](#estimated-input-data-transfers)), and, for [execution reports](#execution-reports), the tool
-(name, version and identifiers, from the image of the first executor, with
-no version if it is given with a digest, and the tags `biotools_id` and
-`rrid` of the task), the start, end and total size of
-the outputs of each attempt (task log), and the version of proTES; nothing
-else of the task (no commands, environment variables, URLs or paths of inputs
-and outputs, or other tags). The records are kept when tasks
-are deleted by the [retention of finished
+data transfers](#estimated-input-data-transfers)), and, for [execution
+reports](#execution-reports), the tool (name, version and identifiers, from
+the image of the first executor, with no version if it is given with a
+digest, and the tags `biotools_id` and `rrid` of the task), the start, end
+and total size of the outputs of each attempt (task log), and the version of
+proTES; nothing else of the task (no commands, environment variables, URLs
+or paths of inputs and outputs, or other tags). The records are kept when
+tasks are deleted by the [retention of finished
 tasks](#retention-of-finished-tasks), until operators delete them (see
 [Usage records](operations.md#usage-records)). Turning accounting off stops
 the recording; stored records are still served.
@@ -1137,10 +1137,11 @@ plugins:
         measure_input_bytes: true
 ```
 
-The plugin then asks the servers of the task's `http(s)` inputs for their
-sizes and records, in the provenance of the task, the bytes of the inputs
-in total, of those whose host it located, and of the located ones near
-each TES instance it ranked (within its `local_distance_km`, by default
+The plugin then asks the servers of the task's `https` inputs (also `http`
+ones, if `plugins.defaults.http` allows `http`) for their sizes and records,
+in the provenance of the task, the bytes of the inputs in total, of those
+whose host it located, and of the located ones near each TES instance it
+ranked (within its `local_distance_km`, by default
 50 km; see the [plugin's
 README](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugins-v0.5.0/plugins/tes/routing/distance#input-bytes-per-location-opt-in)).
 When the task finishes, proTES takes the TES instance that accepted it from
