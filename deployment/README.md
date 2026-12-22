@@ -146,7 +146,7 @@ of the config:
   `config.plugins`, and on `config.custom.middlewares`, which the plugins
   replaced.
 
-Plugins other than FOCA's built-in ones and the two routing plugins must be
+Plugins other than FOCA's built-in ones and the four routing plugins must be
 installed in the image: build an image derived from that of proTES, with the plugins pinned by hash
 (see [Plugin
 images](https://protes.readthedocs.io/en/latest/plugin-images/)), and set

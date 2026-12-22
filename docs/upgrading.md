@@ -27,7 +27,7 @@ and the [release notes of foca-plugins
 What this changes:
 
 - **Admin scripts (permissions API):** users without the namespace of a
-  trusted issuer (e.g., `user:<sub>` while the issuer namespaces its
+  trusted issuer (for example, `user:<sub>` while the issuer namespaces its
   subjects) are refused where they would get rules or roles, with `400`
   and the code `unknown-user`. Such rules have applied to nobody since
   0.7.0 (FOCA 0.23), but were still stored; name users as

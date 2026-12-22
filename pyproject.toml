@@ -125,7 +125,8 @@ dependencies = [
     # The routing plugins in the image: `generic.routing.random` (default
     # pipeline, `pro_tes/config.yaml`) and `tes.routing.distance` (opt-in,
     # as it needs a GeoIP database, or with `provider: dbip` looks up
-    # addresses at third parties). The release train
+    # addresses at third parties); since train 0.5.0 also `generic.routing.carbon`
+    # and `tes.routing.carbon` (installed, not enabled). The release train
     # pins each plugin to an exact version, which `uv.lock` records with
     # hashes; Dependabot bumps the train
     "foca-plugins[generic-routing,tes-routing]==0.5.0",
