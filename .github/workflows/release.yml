@@ -31,7 +31,7 @@
 # the only source of the version: it is passed to the image build (the
 # Docker build gets no Git metadata) and set as the chart's `version` and
 # `appVersion`. The curated notes are required; the run fails if they
-# contain `TODO` or are not in the agreed format (see
+# contain `TODO` (or `FIXME`) or are not in the agreed format (see
 # `scripts/release_notes.py`, and the shared action); add them to the `nav`
 # of `mkdocs.yml` too (the docs build fails otherwise).
 # Pushing, attesting, signing and tagging run in the `release` environment
@@ -222,7 +222,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: python scripts/citation.py check "${VERSION}"
       # Curated release notes are published as written, so they must exist
-      # (`publish-release` needs them), be finished (no `TODO`) and be in
+      # (`publish-release` needs them), be finished (no `TODO`, `FIXME`) and be in
       # the agreed format, without links to versions that move
       # (`scripts/release_notes.py`, which the shared action doesn't check)
       - name: Check release notes
@@ -234,8 +234,8 @@ jobs:
               echo "::error::${notes} is missing: add the curated release notes, then tag a new release"
               exit 1
           fi
-          if grep -n "TODO" "${notes}"; then
-              echo "::error::${notes} contains TODO: finish the release notes, then tag a new release"
+          if grep -nE "TODO|FIXME" "${notes}"; then
+              echo "::error::${notes} contains TODO or FIXME: finish the release notes, then tag a new release"
               exit 1
           fi
           python scripts/release_notes.py check "${notes}"
@@ -739,11 +739,14 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ needs.prepare.outputs.sha }}
-          # All tags and `main`, to determine the highest release (dry runs)
+          # All tags and `main`, to determine the highest release (dry runs;
+          # releases need only the curated notes, but a shallow checkout
+          # would save little)
           fetch-depth: 0
-      # For `scripts/release_version.py` (standard library only); the Python
-      # version of `ci.yml`
+      # Dry runs: for `scripts/release_version.py` (standard library only);
+      # the Python version of `ci.yml`
       - name: Set up Python
+        if: github.event_name != 'push'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"

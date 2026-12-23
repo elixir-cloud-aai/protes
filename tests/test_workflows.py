@@ -111,6 +111,75 @@ def test_gated_jobs_run_on_edits() -> None:
         assert "edited" not in jobs[job_id].get("if", ""), job_id
 
 
+@pytest.mark.parametrize(
+    ("event", "notes", "passes", "level"),
+    [
+        pytest.param(
+            "push", "Intro.\n\n## Fixes\n\n- A fix (#1, #2)\n", True, None, id="good"
+        ),
+        pytest.param("push", None, False, "error", id="missing"),
+        pytest.param("pull_request", None, True, "warning", id="missing-pr"),
+        pytest.param("push", "Intro. TODO\n", False, "error", id="todo"),
+        pytest.param("push", "Intro. FIXME\n", False, "error", id="fixme"),
+    ],
+)
+def test_readiness_notes(
+    tmp_path: Path, event: str, notes: str | None, passes: bool, level: str | None
+) -> None:
+    """CI's release readiness reports missing or unfinished curated notes.
+
+    For a version in `CITATION.cff` without a tag, missing notes are a
+    finding (the release needs them): an error on pushes upstream, a warning
+    on pull requests. The step's script runs with stand-ins for `git` (no
+    tag) and the pin check (passes); `python` runs `scripts/release_notes.py`.
+
+    Args:
+        tmp_path: The working directory of the step.
+        event: The event of the run.
+        notes: The curated notes of the version, if any.
+        passes: Whether the step passes.
+        level: The level of the annotation expected, if any.
+    """
+    bash = shutil.which("bash")
+    assert bash
+    steps = _load(WORKFLOWS / "ci.yml")["jobs"]["readiness"]["steps"]
+    script = {step["name"]: step for step in steps}["Check pins and release notes"][
+        "run"
+    ]
+    (tmp_path / "CITATION.cff").write_text("cff-version: 1.2.0\nversion: 1.2.3\n")
+    (tmp_path / "scripts").mkdir()
+    shutil.copy(ROOT / "scripts" / "release_notes.py", tmp_path / "scripts")
+    (tmp_path / "scripts" / "check_release_pins.py").write_text("")
+    if notes is not None:
+        (tmp_path / "docs" / "releases").mkdir(parents=True)
+        (tmp_path / "docs" / "releases" / "1.2.3.md").write_text(notes)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "python").symlink_to(sys.executable)
+    stub = bin_dir / "git"
+    stub.write_text("#!/usr/bin/env bash\n")
+    stub.chmod(0o755)
+    result = subprocess.run(  # noqa: S603 (fixed arguments, no shell)
+        [bash, "--noprofile", "--norc", "-e", "-c", script],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "EVENT": event,
+            "SHA": SHA,
+            "UPSTREAM": "true",
+        },
+        check=False,
+    )
+    assert (result.returncode == 0) == passes, result.stdout + result.stderr
+    if level is not None:
+        assert f"::{level}" in result.stdout + result.stderr
+    if notes is None:
+        assert "docs/releases/1.2.3.md is missing" in result.stdout
+
+
 def test_ci_concurrency() -> None:
     """Only a new head commit of a pull request cancels its CI runs.
 
@@ -664,6 +733,9 @@ def test_release_notes_checked_first() -> None:
         pytest.param("Intro.\n\n## Fixes\n\n- A fix (#1, #2)\n", True, id="good"),
         pytest.param(None, False, id="missing"),
         pytest.param("Intro. TODO\n\n## Fixes\n\n- A fix (#1, #2)\n", False, id="todo"),
+        pytest.param(
+            "Intro.\n\n## Fixes\n\n- A fix FIXME (#1, #2)\n", False, id="fixme"
+        ),
         pytest.param("## Fixes\n\n- A fix (#1, #2)\n", False, id="no-intro"),
         pytest.param(
             "See [docs](https://protes.readthedocs.io/en/latest/).\n",
@@ -1105,7 +1177,7 @@ def test_release_triggers() -> None:
         if "*" not in path:
             assert (ROOT / path).exists(), path
     assert workflow["env"]["DRY_RUN"] == "${{ " + DRY_RUN + " }}"
-    # Pull requests from forks can't create the draft release
+    # Pull requests from forks are skipped: forks test with a test tag
     prepare = workflow["jobs"]["prepare"]
     assert "head.repo.full_name == github.repository" in prepare["if"]
 

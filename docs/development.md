@@ -548,7 +548,7 @@ git switch --detach <sha>
 python scripts/release_version.py outputs vX.Y.Z
 python scripts/citation.py check X.Y.Z
 python scripts/check_release_pins.py
-! grep -n TODO docs/releases/X.Y.Z.md  # curated notes (required)
+! grep -nE "TODO|FIXME" docs/releases/X.Y.Z.md  # curated notes (required)
 python scripts/release_notes.py check docs/releases/X.Y.Z.md
 readme="$(mktemp -d)/README.md" && cp deployment/README.md "${readme}"
 python scripts/chart_readme.py "${readme}" vX.Y.Z  # links of the chart
@@ -562,8 +562,9 @@ release workflow checks the tagged commit, so a check that fails after the
 tag is pushed fails again on re-runs: the release then needs a new patch
 version, with its own citation metadata and notes. Run these checks before
 tagging, therefore. The CI job "Release readiness" runs the pin and
-the notes checks, too (missing notes count as a finding), for the version in `CITATION.cff` while it has no
-tag (or its tag is on the checked commit): on pull requests and in forks
+the notes checks, too (missing notes count as a finding, so the notes land
+with the version in `CITATION.cff`), for that version while it has no tag
+(or its tag is on the checked commit): on pull requests and in forks
 (which often lack upstream's later tags) as warnings, on pushes to `dev` as
 errors, which fail the CI run that the release workflow requires for the
 release commit. The image scan of the release workflow can
@@ -625,9 +626,9 @@ draft and re-run the failed jobs), and a published release passes only if it
 has the curated notes, the title, the pre-release flag and the assets of the
 run (e.g., when the job is re-run after a creation that wasn't reported).
 Releases are published one at a time, so that the latest release is decided
-in order. Add curated notes to the
-[changelog](changelog.md) in `mkdocs.yml` (`nav`; the docs build fails
-otherwise), and refer to pages of the docs by name rather than by relative
+in order (GitHub cancels a `publish` job that waits while a third one queues:
+re-run its failed jobs). Add curated notes to the [changelog](changelog.md) in
+`mkdocs.yml` (`nav`; the docs build fails otherwise), and refer to pages of the docs by name rather than by relative
 links, which don't work in GitHub releases. No packages are published to
 PyPI. Tags of alpha, beta and release candidate versions (e.g., `vX.Y.Zrc1`,
 also `aN` and `bN`) get chart version `X.Y.Z-rc1` (or `-aN`, `-bN`) and never
@@ -723,14 +724,18 @@ the previous minor or patch release, not since `X.Y.Zrc1`). Generated notes
 in an unexpected format (without the `**Full Changelog**` line) are kept as
 they are, with a warning, as the image is published by then. Curated notes
 are published as written, so the release workflow fails before anything is
-published if they are missing, contain `TODO`, are not in this format or
+published if they are missing, contain `TODO` or `FIXME`, are not in this format or
 link to versions that move (the latest docs, `/en/latest/`, or files on
 branch `dev`, `blob/dev/`; link the release's, e.g., `/en/vX.Y.Z/`,
 `blob/vX.Y.Z/`, as the published notes don't change) or have relative links
 (see below) (`scripts/release_notes.py check`, tested in
 `tests/test_release_notes.py`, which also checks the notes in
-`docs/releases/`, and the shared action's own check of the format), and so
-does the CI job "Release readiness" on pushes (see above). A published
+`docs/releases/`), and so does the CI job "Release readiness" on pushes
+(see above). Tag pushes also run the shared action's own check of the
+format (`publish-release`, `check-only`), which dry runs and CI skip: keep
+`scripts/release_notes.py` at least as strict when the action's pin moves
+(the shared check runs offline: `python3 publish.py check <notes>` in the
+action's folder of `elixir-cloud-aai/.github`). A published
 release is never changed by the workflow: fix its notes by hand, if
 needed.
 Relative links, e.g., `../upgrading.md#to-version-050`, work in the docs built
@@ -942,9 +947,14 @@ before the tag of the release:
 3. Push the commit under test to the fork's `main` and `dev`, and wait until
    its CI run (for the push to `dev`) passed: `check-release` requires it.
 4. Push a signed, annotated tag of the version in that commit's
-   `CITATION.cff` (`git tag -s vX.Y.Z <sha> -m vX.Y.Z`) to the fork only,
-   unless the fork has that tag already. The run publishes the image to your
+   `CITATION.cff` (`git tag -s vX.Y.Z <sha> -m vX.Y.Z`) to the fork only.
+   If the fork has that tag already (e.g., copied from upstream), delete it
+   in the fork first (`git push <fork> :refs/tags/vX.Y.Z`): a copied tag
+   points to upstream's commit and starts no run. The run publishes the image to your
    organization, signs it and creates the fork's GitHub release.
+   `push` and `release-image` wait for an approval if the fork's `release`
+   environment has a required reviewer; `notify` is skipped (forks have no
+   Pubgrade settings).
 5. Afterwards, delete the fork's test release and tag (`gh release delete
    vX.Y.Z --repo <fork> --cleanup-tag`) and, if you like, the image tags in
    your organization.
