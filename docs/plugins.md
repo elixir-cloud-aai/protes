@@ -714,9 +714,9 @@ tags](api.md#gateway-tags)) and the fields that TES servers set (e.g.,
 ### Choices forwarded for users
 
 A service client that names the user it acts for (`on_behalf_of`, see
-[Acting for users](access-control.md#acting-for-users)), for example, a workflow
-engine that forwards the tags of a user's run, makes the choices for that
-user. proTES checks them against both: a pipeline (a preset, a pipeline as
+[Acting for users](access-control.md#acting-for-users)), for example, a
+workflow engine that forwards the tags of a user's run, makes the choices
+for that user. proTES checks them against both: a pipeline (a preset, a pipeline as
 JSON, or the plugins in it) is allowed only if the client and the named
 user may each choose it, i.e., each has one of the `roles` of
 `plugins.client_pipelines` and of the plugins in `plugins.available`
@@ -727,8 +727,8 @@ Request`, problem type `invalid-pipeline`, with the same `detail`), and
 the task isn't stored. Clients that name no user choose with their own
 roles.
 
-The named user's roles are those that global role rules (`g`, for example, in
-`security.access_control.policies`) grant to the user, as stored (the
+The named user's roles are those that global role rules (`g`, for
+example, in `security.access_control.policies`) grant to the user, as stored (the
 user's subject namespaced by the client's issuer, prefixed with
 `security.access_control.subject_prefix`), also through other roles. Roles
 from groups (`security.access_control.group_mapping`) need the user's
