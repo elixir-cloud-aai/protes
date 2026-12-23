@@ -416,7 +416,9 @@ run time or no valid requested CPU cores, invalid labels of a discovered
 TES instance, or recorded by an earlier version of proTES). `g_co2e` is `null` if the carbon intensity of the TES instance is
 unknown. The carbon intensity comes with its source
 (`carbon_intensity_source`: `wattnet`, `label` or `settings`, or `null`)
-and the time that it refers to (`carbon_intensity_time`, or `null`).
+and the time that it refers to (`carbon_intensity_time`, or `null`); both
+are missing in estimates recorded by development builds before these fields
+existed.
 
 `input_transfer_estimate` is the [estimate of the input data that the task
 moved between sites](configuration.md#estimated-input-data-transfers):

@@ -777,7 +777,9 @@ components:
             source (`carbon_intensity_source`) and the time it refers to
             (`carbon_intensity_time`), the PUE of its data centre (`pue`)
             and the power draw per CPU core (`power_per_core`, W) and per GB
-            of memory (`power_per_gb`, W/GB).
+            of memory (`power_per_gb`, W/GB). The source and time are
+            missing in estimates recorded by development builds before
+            these fields existed.
           properties:
             zone:
               type: string
