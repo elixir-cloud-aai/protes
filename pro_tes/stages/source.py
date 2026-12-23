@@ -784,9 +784,7 @@ def _start(
                 "stages.name": name,
                 "task.state": TesState.RUNNING.value,
             },
-            "$push": {
-                HISTORY_FIELD: history_entry(stage.stages, remote_id, response)
-            },
+            "$push": {HISTORY_FIELD: history_entry(stage.stages, remote_id, response)},
             "$unset": {SENDING_FIELD: "", **dict.fromkeys(STAGE_TRACKING, "")},
         },
         projection={"_id": False, "task.state": True},
