@@ -111,6 +111,75 @@ def test_gated_jobs_run_on_edits() -> None:
         assert "edited" not in jobs[job_id].get("if", ""), job_id
 
 
+@pytest.mark.parametrize(
+    ("event", "notes", "passes", "level"),
+    [
+        pytest.param(
+            "push", "Intro.\n\n## Fixes\n\n- A fix (#1, #2)\n", True, None, id="good"
+        ),
+        pytest.param("push", None, False, "error", id="missing"),
+        pytest.param("pull_request", None, True, "warning", id="missing-pr"),
+        pytest.param("push", "Intro. TODO\n", False, "error", id="todo"),
+        pytest.param("push", "Intro. FIXME\n", False, "error", id="fixme"),
+    ],
+)
+def test_readiness_notes(
+    tmp_path: Path, event: str, notes: str | None, passes: bool, level: str | None
+) -> None:
+    """CI's release readiness reports missing or unfinished curated notes.
+
+    For a version in `CITATION.cff` without a tag, missing notes are a
+    finding (the release needs them): an error on pushes upstream, a warning
+    on pull requests. The step's script runs with stand-ins for `git` (no
+    tag) and the pin check (passes); `python` runs `scripts/release_notes.py`.
+
+    Args:
+        tmp_path: The working directory of the step.
+        event: The event of the run.
+        notes: The curated notes of the version, if any.
+        passes: Whether the step passes.
+        level: The level of the annotation expected, if any.
+    """
+    bash = shutil.which("bash")
+    assert bash
+    steps = _load(WORKFLOWS / "ci.yml")["jobs"]["readiness"]["steps"]
+    script = {step["name"]: step for step in steps}["Check pins and release notes"][
+        "run"
+    ]
+    (tmp_path / "CITATION.cff").write_text("cff-version: 1.2.0\nversion: 1.2.3\n")
+    (tmp_path / "scripts").mkdir()
+    shutil.copy(ROOT / "scripts" / "release_notes.py", tmp_path / "scripts")
+    (tmp_path / "scripts" / "check_release_pins.py").write_text("")
+    if notes is not None:
+        (tmp_path / "docs" / "releases").mkdir(parents=True)
+        (tmp_path / "docs" / "releases" / "1.2.3.md").write_text(notes)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "python").symlink_to(sys.executable)
+    stub = bin_dir / "git"
+    stub.write_text("#!/usr/bin/env bash\n")
+    stub.chmod(0o755)
+    result = subprocess.run(  # noqa: S603 (fixed arguments, no shell)
+        [bash, "--noprofile", "--norc", "-e", "-c", script],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "EVENT": event,
+            "SHA": SHA,
+            "UPSTREAM": "true",
+        },
+        check=False,
+    )
+    assert (result.returncode == 0) == passes, result.stdout + result.stderr
+    if level is not None:
+        assert f"::{level}" in result.stdout + result.stderr
+    if notes is None:
+        assert "docs/releases/1.2.3.md is missing" in result.stdout
+
+
 def test_ci_concurrency() -> None:
     """Only a new head commit of a pull request cancels its CI runs.
 
@@ -539,41 +608,235 @@ def test_release_chart_signature_passed() -> None:
     names = list(publish)
     assert names.index("Download chart signature") < names.index("Check chart")
     assert names.index("Check chart") < names.index("Create release")
+    # The shared action attaches exactly these files (in releases)
+    assets = publish["Create release"]["with"]["assets"].splitlines()
+    assert assets == [
+        "dist/${{ needs.prepare.outputs.chart_file }}",
+        "dist/${{ needs.prepare.outputs.chart_file }}.sigstore.json",
+    ]
+
+
+def _shared_action(uses: str, name: str) -> bool:
+    """Check whether a step uses a shared action of `elixir-cloud-aai/.github`.
+
+    Args:
+        uses: The `uses` of the step.
+        name: The name of the action, e.g., `check-release`.
+
+    Returns:
+        Whether `uses` is the action pinned to a full commit SHA.
+    """
+    pattern = rf"elixir-cloud-aai/\.github/actions/{re.escape(name)}@[0-9a-f]{{40}}"
+    return re.fullmatch(pattern, uses) is not None
 
 
 def test_release_tag_checked_first() -> None:
     """The release tag is checked before any script of the tagged commit runs.
 
-    The step that checks the tag (annotated, signature verified by GitHub,
-    commit on `main`) holds a token and runs no code of the tagged commit;
-    the scripts run in later steps, the version's without the token.
+    The shared action `check-release` checks the tag (annotated, signature
+    verified by GitHub, pointing to the commit of the run), the commit (on
+    `main`, CI passed for a push of it to `dev`) and `CITATION.cff` from the
+    GitHub API, in releases only; no script of the commit runs before it,
+    and the scripts that run later get no token.
     """
     prepare = _load(WORKFLOWS / "release.yml")["jobs"]["prepare"]
     steps = {step["name"]: step for step in prepare["steps"]}
     # From the list, so that a second step of the same name is seen
     names = [step["name"] for step in prepare["steps"]]
     assert len(names) == len(steps)
-    # Only the checkout and Python come first; Python with a fixed version
-    # only (no `python-version-file` or cache, which read files of the commit)
-    assert names[:3] == [
+    # Only the namespace check (no code of the commit), the checkout and
+    # Python come first; Python with a fixed version only (no
+    # `python-version-file` or cache, which read files of the commit)
+    assert names[:4] == [
+        "Check image namespace",
         "Check out repository",
         "Set up Python",
         "Check release tag and commit",
     ]
     assert set(steps["Set up Python"]["with"]) == {"python-version"}
     check = steps["Check release tag and commit"]
-    assert check["id"] == "commit"
-    assert "GH_TOKEN" in check["env"]
-    assert ".verification.verified" in check["run"]
-    # Neither scripts nor Python nor other files of the commit
+    assert _shared_action(check["uses"], "check-release")
+    assert check["id"] == "release"
+    assert check["if"] == RELEASE
+    # The defaults: the tag and commit of the run, `main`, CI of `dev`, and
+    # `CITATION.cff`; setuptools-scm takes the package version from the tag
+    assert "with" not in check
+    assert prepare["permissions"] == {"contents": "read", "actions": "read"}
+    commit = steps["Determine release tag and commit"]
+    assert commit["id"] == "commit"
+    assert commit["env"]["SHA"] == "${{ steps.release.outputs.sha }}"
+    assert "GH_TOKEN" not in commit["env"]
     for code in ("scripts/", "python", "./"):
-        assert code not in check["run"]
+        assert code not in commit["run"]
     assert prepare["outputs"]["sha"] == "${{ steps.commit.outputs.sha }}"
+    assert prepare["outputs"]["tag"] == "${{ steps.commit.outputs.tag }}"
+    assert "release_tag" not in prepare["outputs"]
     derive = steps["Derive release version"]
     assert derive["id"] == "version"
     assert "scripts/release_version.py outputs" in derive["run"]
-    assert "GH_TOKEN" not in derive["env"]
     assert "GH_TOKEN" not in prepare.get("env", {})
+    for name, step in steps.items():
+        if "run" in step:
+            assert "GH_TOKEN" not in step.get("env", {}), name
+    assert names.index("Determine release tag and commit") < names.index(
+        "Derive release version"
+    )
+    # The shared action checks CI, so `prepare` has no check of its own
+    assert "Check that CI passed for the release commit" not in steps
+
+
+def test_release_notes_checked_first() -> None:
+    """`prepare` checks the curated notes and the repository before building.
+
+    The notes must exist (the shared action `publish-release` needs them) and
+    pass the repository's own check (`scripts/release_notes.py check`, which
+    also rejects links to versions that move), in dry runs too; in releases,
+    `publish-release` with `check-only` also checks them in its format, the
+    tag and that no published release of the tag exists, with the inputs
+    that `publish` passes.
+    """
+    prepare = _load(WORKFLOWS / "release.yml")["jobs"]["prepare"]
+    steps = _release_steps("prepare")
+    names = list(steps)
+    notes = steps["Check release notes"]
+    assert "if" not in notes
+    assert "scripts/release_notes.py check" in notes["run"]
+    shared = steps["Check release notes and repository"]
+    assert _shared_action(shared["uses"], "publish-release")
+    assert shared["if"] == RELEASE
+    assert shared["with"] == {
+        "notes": "docs/releases/${{ steps.version.outputs.version }}.md",
+        "commit": "${{ steps.release.outputs.sha }}",
+        "prerelease": "${{ steps.version.outputs.prerelease }}",
+        "check-only": "true",
+    }
+    assert prepare["outputs"]["prerelease"] == (
+        "${{ steps.version.outputs.prerelease }}"
+    )
+    publish = _release_steps("publish")["Create release"]
+    assert _shared_action(publish["uses"], "publish-release")
+    assert publish["if"] == RELEASE
+    assert publish["with"]["notes"] == (
+        "docs/releases/${{ needs.prepare.outputs.version }}.md"
+    )
+    assert publish["with"]["commit"] == "${{ needs.prepare.outputs.sha }}"
+    assert publish["with"]["prerelease"] == "${{ needs.prepare.outputs.prerelease }}"
+    assert "check-only" not in publish["with"]
+    for later in ("Package chart", "Upload chart"):
+        assert names.index("Check release notes") < names.index(later)
+        assert names.index("Check release notes and repository") < names.index(later)
+
+
+@pytest.mark.parametrize(
+    ("notes", "passes"),
+    [
+        pytest.param("Intro.\n\n## Fixes\n\n- A fix (#1, #2)\n", True, id="good"),
+        pytest.param(None, False, id="missing"),
+        pytest.param("Intro. TODO\n\n## Fixes\n\n- A fix (#1, #2)\n", False, id="todo"),
+        pytest.param(
+            "Intro.\n\n## Fixes\n\n- A fix FIXME (#1, #2)\n", False, id="fixme"
+        ),
+        pytest.param("## Fixes\n\n- A fix (#1, #2)\n", False, id="no-intro"),
+        pytest.param(
+            "See [docs](https://protes.readthedocs.io/en/latest/).\n",
+            False,
+            id="unversioned-link",
+        ),
+    ],
+)
+def test_release_notes_check_runs(
+    tmp_path: Path, notes: str | None, passes: bool
+) -> None:
+    """The notes check of `prepare` fails for missing or unfinished notes.
+
+    The step's script runs as in `test_release_chart_check_runs`; `python`
+    runs `scripts/release_notes.py`.
+
+    Args:
+        tmp_path: The working directory of the step.
+        notes: The curated notes of the release, if any.
+        passes: Whether the check passes.
+    """
+    bash = shutil.which("bash")
+    assert bash
+    script = _release_steps("prepare")["Check release notes"]["run"]
+    (tmp_path / "scripts").mkdir()
+    shutil.copy(ROOT / "scripts" / "release_notes.py", tmp_path / "scripts")
+    if notes is not None:
+        (tmp_path / "docs" / "releases").mkdir(parents=True)
+        (tmp_path / "docs" / "releases" / "1.2.3.md").write_text(notes)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "python").symlink_to(sys.executable)
+    result = subprocess.run(  # noqa: S603 (fixed arguments, no shell)
+        [bash, "--noprofile", "--norc", "-e", "-c", script],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+            "VERSION": "1.2.3",
+        },
+        check=False,
+    )
+    assert (result.returncode == 0) == passes, result.stdout + result.stderr
+    if notes is None:
+        assert "docs/releases/1.2.3.md" in result.stdout
+
+
+def test_image_namespace_checked() -> None:
+    """Releases of forks publish only to the fork's Docker Hub organization.
+
+    The first step of `prepare`, in releases only, fails unless the run is
+    upstream's (owner `elixir-cloud-aai`) or `DOCKERHUB_ORG` names another
+    organization than upstream's, so that a test tag in a fork never pushes
+    to `elixircloud` with credentials that may reach it. The script is
+    tested by `test_image_namespace_check_runs`.
+    """
+    step = _release_steps("prepare")["Check image namespace"]
+    assert step["if"] == RELEASE
+    assert step["env"] == {
+        "UPSTREAM": "${{ github.repository_owner == 'elixir-cloud-aai' }}",
+        "DOCKERHUB_ORG": "${{ vars.DOCKERHUB_ORG }}",
+    }
+
+
+@pytest.mark.parametrize(
+    ("upstream", "org", "passes"),
+    [
+        pytest.param("true", "", True, id="upstream"),
+        pytest.param("true", "elixircloud", True, id="upstream-org"),
+        pytest.param("false", "", False, id="fork-default"),
+        pytest.param("false", "elixircloud", False, id="fork-upstream-org"),
+        pytest.param("false", "someone", True, id="fork-own-org"),
+    ],
+)
+def test_image_namespace_check_runs(
+    tmp_path: Path, upstream: str, org: str, passes: bool
+) -> None:
+    """The namespace check passes upstream and for forks with their own org.
+
+    Args:
+        tmp_path: The working directory of the step.
+        upstream: Whether the run is upstream's (`true` or `false`).
+        org: The value of `DOCKERHUB_ORG` (empty if unset).
+        passes: Whether the check passes.
+    """
+    bash = shutil.which("bash")
+    assert bash
+    script = _release_steps("prepare")["Check image namespace"]["run"]
+    result = subprocess.run(  # noqa: S603 (fixed arguments, no shell)
+        [bash, "--noprofile", "--norc", "-e", "-c", script],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env={**os.environ, "UPSTREAM": upstream, "DOCKERHUB_ORG": org},
+        check=False,
+    )
+    assert (result.returncode == 0) == passes, result.stdout + result.stderr
+    if not passes:
+        assert "::error::" in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -744,33 +1007,28 @@ def test_publish_chart_check_runs(
     assert (result.returncode == 0) == passes, result.stdout + result.stderr
 
 
-def test_release_state_checked_first() -> None:
-    """A re-run that a published release rejects fails before it signs.
+def test_version_tag_checked_first() -> None:
+    """A re-run of all jobs never moves the version tag of the image.
 
-    `release-image` checks the state of the release (`release_assets.py
-    precheck`) and, for a published release, the digest of the `X.Y.Z`
-    image tag right after the chart, before it logs in to Docker Hub,
-    attests, signs or tags anything, so that a re-run of all jobs (new
-    digest, new chart) leaves the tags of the published release alone.
-    "Create release" of `publish` checks the release again (`state`). The
-    script itself is tested by `test_release_state_check_runs`.
+    `release-image` checks the image tag `X.Y.Z` right after the chart,
+    before it logs in to Docker Hub, attests, signs or tags anything: a tag
+    of another digest (e.g., after a re-run of all jobs, which builds a new
+    one) fails the job, so that a released image never changes. A published
+    GitHub release of the tag already fails `prepare` (`publish-release`
+    with `check-only`). The script is tested by
+    `test_version_tag_check_runs`.
     """
     jobs = _load(WORKFLOWS / "release.yml")["jobs"]
     release_image = jobs["release-image"]
-    steps = {step["name"]: step for step in release_image["steps"]}
-    names = [step["name"] for step in release_image["steps"]]
-    assert len(names) == len(steps)
-    check = steps["Check release state"]
+    steps = _release_steps("release-image")
+    names = list(steps)
+    check = steps["Check the version tag"]
     assert "if" not in check
     assert "continue-on-error" not in check
-    release_tag = "${{ needs.prepare.outputs.release_tag }}"
-    assert release_image["env"]["RELEASE_TAG"] == release_tag
-    assert check["env"]["GH_REPO"] == "${{ github.repository }}"
-    assert "release_assets.py precheck" in check["run"]
-    assert '--releases "${releases}" dist/*' in check["run"]
     assert '"${IMAGE_REF}:${VERSION}"' in check["run"]
-    assert '"${actual}" != "${DIGEST}"' in check["run"]
-    assert names.index("Check chart") < names.index("Check release state")
+    assert "RELEASE_TAG" not in release_image["env"]
+    assert "Check release state" not in steps
+    assert names.index("Check chart") < names.index("Check the version tag")
     for later in (
         "Log in to Docker Hub",
         "Attest build provenance",
@@ -779,97 +1037,53 @@ def test_release_state_checked_first() -> None:
         "Attest chart provenance",
         "Sign chart",
     ):
-        assert names.index("Check release state") < names.index(later), later
-    assert jobs["publish"]["env"]["RELEASE_TAG"] == release_tag
-    create = _release_steps("publish")["Create release"]["run"]
-    assert "release_assets.py state" in create
+        assert names.index("Check the version tag") < names.index(later), later
 
 
 @pytest.mark.parametrize(
-    ("release", "chart", "tagged", "passes"),
+    ("inspect", "passes"),
     [
-        pytest.param(None, True, None, True, id="none"),
-        pytest.param("draft", False, None, True, id="draft"),
-        pytest.param("published", True, DIGEST, True, id="rerun-failed-jobs"),
-        pytest.param("published", True, OTHER_DIGEST, False, id="new-digest"),
-        pytest.param("published", True, None, False, id="no-image-tag"),
-        pytest.param("published", False, DIGEST, False, id="new-chart"),
-        pytest.param("no-bundle", True, DIGEST, False, id="no-bundle"),
-        pytest.param("mutable", True, DIGEST, True, id="mutable-rerun-failed"),
-        pytest.param("mutable", False, DIGEST, False, id="mutable-new-chart"),
+        pytest.param("not-found", True, id="untagged"),
+        pytest.param(DIGEST, True, id="rerun-failed-jobs"),
+        pytest.param(OTHER_DIGEST, False, id="new-digest"),
+        pytest.param("error", False, id="registry-error"),
     ],
 )
-def test_release_state_check_runs(
-    tmp_path: Path,
-    release: str | None,
-    chart: bool,
-    tagged: str | None,
-    passes: bool,
-) -> None:
-    """The release state check of `release-image` rejects re-runs of all jobs.
+def test_version_tag_check_runs(tmp_path: Path, inspect: str, passes: bool) -> None:
+    """The version tag check passes only for no tag or a tag of the digest.
 
-    The step's script runs as in `test_release_chart_check_runs`, with
-    stand-ins for `gh` (the releases) and `docker` (the digest of the image
-    tag); `python` runs `scripts/release_assets.py`, and `jq` is needed, as
+    The step's script runs as in `test_release_chart_check_runs`, with a
+    stand-in for `docker` (the digest of the image tag); `jq` is needed, as
     on the GitHub runners.
 
     Args:
         tmp_path: The working directory of the step.
-        release: The release of the tag, if any: `draft`, `published`
-            (immutable), `no-bundle` (published without the chart's
-            Sigstore bundle) or `mutable` (published, not immutable).
-        chart: Whether the release has this run's chart (else another).
-        tagged: The digest that the image tag points to; no tag if `None`.
+        inspect: What inspecting the image tag gives: `not-found`, the
+            digest it points to, or `error` (e.g., a rate limit).
         passes: Whether the check passes.
     """
     bash = shutil.which("bash")
     assert bash and shutil.which("jq")
-    steps = _load(WORKFLOWS / "release.yml")["jobs"]["release-image"]["steps"]
-    script = {step["name"]: step for step in steps}["Check release state"]["run"]
-    (tmp_path / "scripts").mkdir()
-    shutil.copy(ROOT / "scripts" / "release_assets.py", tmp_path / "scripts")
-    dist = tmp_path / "dist"
-    dist.mkdir()
-    (dist / CHART).write_bytes(b"chart")
-    digest = hashlib.sha256(b"chart" if chart else b"other chart").hexdigest()
-    assets = [
-        {"name": CHART, "digest": f"sha256:{digest}", "state": "uploaded"},
-        {"name": f"{CHART}.sigstore.json", "digest": None, "state": "uploaded"},
-    ]
-    releases = [{"tag_name": "v1.2.2", "draft": False, "immutable": True, "assets": []}]
-    if release is not None:
-        draft = release == "draft"
-        releases.append(
-            {
-                "tag_name": "v1.2.3",
-                "draft": draft,
-                "immutable": release in ("published", "no-bundle"),
-                "assets": assets[:1] if release == "no-bundle" else assets,
-            }
+    script = _release_steps("release-image")["Check the version tag"]["run"]
+    (tmp_path / "manifest.json").write_text(json.dumps({"digest": inspect}))
+    if inspect == "not-found":
+        answer = (
+            'echo "ERROR: docker.io/elixircloud/protes:1.2.3: not found" >&2; exit 1'
         )
-    (tmp_path / "releases.json").write_text(json.dumps([releases]))
-    (tmp_path / "manifest.json").write_text(json.dumps({"digest": tagged}))
+    elif inspect == "error":
+        answer = 'echo "ERROR: toomanyrequests: rate limit" >&2; exit 1'
+    else:
+        answer = f'cat "{tmp_path}/manifest.json"'
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "python").symlink_to(sys.executable)
-    stubs = {
-        # Only the request of the step gets the releases (`$GH_REPO` is
-        # this test's, see below)
-        "gh": (
-            '[[ "$*" == "api --paginate --slurp '
-            'repos/$GH_REPO/releases?per_page=100" ]] && '
-            f'cat "{tmp_path}/releases.json"'
-        ),
-        "docker": (
-            '[[ "$*" == "buildx imagetools inspect $IMAGE_REF:1.2.3 '
-            '--format {{ json .Manifest }}" ]] && '
-            + (f'cat "{tmp_path}/manifest.json"' if tagged else "exit 1")
-        ),
-    }
-    for name, body in stubs.items():
-        stub = bin_dir / name
-        stub.write_text(f"#!/usr/bin/env bash\n{body}\n")
-        stub.chmod(0o755)
+    stub = bin_dir / "docker"
+    stub.write_text(
+        "#!/usr/bin/env bash\n"
+        '[[ "$*" == "buildx imagetools inspect $IMAGE_REF:1.2.3 '
+        '--format {{ json .Manifest }}" ]] || exit 2\n'
+        f"{answer}\n"
+    )
+    stub.chmod(0o755)
     result = subprocess.run(  # noqa: S603 (fixed arguments, no shell)
         [bash, "--noprofile", "--norc", "-e", "-c", script],
         capture_output=True,
@@ -878,8 +1092,6 @@ def test_release_state_check_runs(
         env={
             **os.environ,
             "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-            "GH_REPO": "elixir-cloud-aai/protes",
-            "RELEASE_TAG": "v1.2.3",
             "VERSION": "1.2.3",
             "DIGEST": DIGEST,
             "IMAGE_REF": "docker.io/elixircloud/protes",
@@ -887,15 +1099,11 @@ def test_release_state_check_runs(
         check=False,
     )
     assert (result.returncode == 0) == passes, result.stdout + result.stderr
-    if release in ("published", "no-bundle") and not passes:
-        assert "release a new patch version" in result.stdout + result.stderr
-    if release == "mutable" and not passes:
-        assert "gh release delete v1.2.3" in result.stdout + result.stderr
-    if tagged is None and release == "published":
-        assert "can't be inspected" in result.stdout + result.stderr
-    # Not the error of a failed inspection (e.g., wrong `docker` arguments)
-    if tagged == OTHER_DIGEST:
-        assert f"points to {OTHER_DIGEST}" in result.stdout + result.stderr
+    if inspect == OTHER_DIGEST:
+        assert f"points to {OTHER_DIGEST}" in result.stdout
+        assert "release a new patch version" in result.stdout
+    if inspect == "error":
+        assert "rate limit" in result.stdout
 
 
 # Conditions of the steps of the release workflow: tag pushes (releases), and
@@ -915,11 +1123,16 @@ NOTIFY_IF = RELEASE + " && vars.PUBGRADE_URL != '' && vars.PUBGRADE_REPOSITORY_I
 # All jobs that run for tag pushes only, with their conditions: the signing
 # jobs (`RELEASE_JOBS`) and `notify`
 TAG_PUSH_JOB_IFS = {**dict.fromkeys(RELEASE_JOBS, RELEASE), "notify": NOTIFY_IF}
-# The steps of the other jobs that use the Docker Hub credentials or the
-# signature: in releases only
+# The steps of the other jobs that use the Docker Hub credentials, the
+# signature or the tag, or create the GitHub release: in releases only
 RELEASE_ONLY = {
+    "prepare": [
+        "Check image namespace",
+        "Check release tag and commit",
+        "Check release notes and repository",
+    ],
     "push": ["Log in to Docker Hub"],
-    "publish": ["Download chart signature"],
+    "publish": ["Download chart signature", "Create release"],
 }
 # A release commit, for the scripts of the release workflow
 SHA = "c" * 40
@@ -964,7 +1177,7 @@ def test_release_triggers() -> None:
         if "*" not in path:
             assert (ROOT / path).exists(), path
     assert workflow["env"]["DRY_RUN"] == "${{ " + DRY_RUN + " }}"
-    # Pull requests from forks can't create the draft release
+    # Pull requests from forks are skipped: forks test with a test tag
     prepare = workflow["jobs"]["prepare"]
     assert "head.repo.full_name == github.repository" in prepare["if"]
 
@@ -1022,8 +1235,8 @@ def test_dry_run_permissions() -> None:
 
     As in `ci.yml`, where only jobs for pushes sign, only the release-only
     jobs (`RELEASE_JOBS`) may request `id-token: write` or `attestations:
-    write`. The only write permission of dry runs is `contents: write` of
-    `publish`, for the draft release.
+    write`. The only other write permission is `contents: write` of
+    `publish`, for the GitHub release (whose step runs in releases only).
     """
     workflow = _load(WORKFLOWS / "release.yml")
     assert workflow["permissions"] == {"contents": "read"}
@@ -1035,10 +1248,7 @@ def test_dry_run_permissions() -> None:
         assert bool(signs) == (job_id in RELEASE_JOBS), job_id
         if job_id not in RELEASE_JOBS and job_id != "publish":
             assert "write" not in permissions.values(), job_id
-    assert workflow["jobs"]["publish"]["permissions"] == {
-        "contents": "write",
-        "pull-requests": "read",
-    }
+    assert workflow["jobs"]["publish"]["permissions"] == {"contents": "write"}
     assert workflow["jobs"]["release-image"]["permissions"] == {
         "contents": "read",
         "id-token": "write",
@@ -1050,9 +1260,11 @@ def test_publish_after_release_image() -> None:
     """`publish` runs after `release-image`, or without it in dry runs only.
 
     `release-image` runs for tag pushes only, so `publish` needs a condition
-    to run when it was skipped; in releases it needs its success. It
-    decides itself whether the release is the latest (also on a re-run of
-    `publish` alone), with the step of `release-image`.
+    to run when it was skipped; in releases it needs its success. Releases
+    are published one at a time (a concurrency group of their own, which
+    dry runs don't share), so that the latest release is decided in order;
+    the shared action decides it. Dry runs decide `latest` for the image
+    tags on the runner with the step of `release-image`.
     """
     publish = _load(WORKFLOWS / "release.yml")["jobs"]["publish"]
     assert publish["needs"] == ["prepare", "push", "scan", "release-image"]
@@ -1063,13 +1275,21 @@ def test_publish_after_release_image() -> None:
         " || (" + DRY_RUN + " && needs.release-image.result == 'skipped'))"
     )
     assert "environment" not in publish
+    assert publish["concurrency"] == {
+        "group": (
+            "${{ github.workflow }}-publish-release"
+            "${{ " + DRY_RUN + " && format('-{0}', github.ref) || '' }}"
+        ),
+        "cancel-in-progress": False,
+    }
     steps = _release_steps("publish")
-    assert steps["Create release"]["env"]["LATEST"] == (
-        "${{ steps.latest.outputs.latest }}"
-    )
+    assert "env" not in steps["Create release"]
     latest = steps["Check whether this is the highest release"]
-    assert "if" not in latest
-    assert latest == _release_steps("release-image")[latest["name"]]
+    assert latest["if"] == DRY_RUN
+    assert {**latest, "if": None} == {
+        **_release_steps("release-image")[latest["name"]],
+        "if": None,
+    }
 
 
 def test_notify_job() -> None:
@@ -1110,55 +1330,6 @@ def test_notify_job() -> None:
         re.escape(step["uses"]) + r" # v\d+\.\d+\.\d+$", text, re.MULTILINE
     )
     assert "notify" not in jobs["publish"]["needs"]
-
-
-@pytest.mark.parametrize(
-    ("dry_run", "passes"),
-    [
-        pytest.param("true", True, id="dry-run"),
-        pytest.param("false", False, id="release"),
-    ],
-)
-def test_ci_check_dry_run(tmp_path: Path, dry_run: str, passes: bool) -> None:
-    """Without a CI run for a push of the commit, only dry runs go on.
-
-    Args:
-        tmp_path: The working directory of the step.
-        dry_run: The value of `DRY_RUN`.
-        passes: Whether the step passes.
-    """
-    bash = shutil.which("bash")
-    assert bash
-    step = _release_steps("prepare")["Check that CI passed for the release commit"]
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    stub = bin_dir / "gh"
-    log = tmp_path / "gh.log"
-    stub.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "{log}"\necho 0\n')
-    stub.chmod(0o755)
-    result = subprocess.run(  # noqa: S603 (fixed arguments, no shell)
-        [bash, "--noprofile", "--norc", "-e", "-c", step["run"]],
-        capture_output=True,
-        text=True,
-        cwd=tmp_path,
-        env={
-            **os.environ,
-            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-            "DRY_RUN": dry_run,
-            "REPOSITORY": "elixir-cloud-aai/protes",
-            "SHA": SHA,
-        },
-        check=False,
-    )
-    assert (result.returncode == 0) == passes, result.stdout + result.stderr
-    level = "::warning::" if passes else "::error::"
-    assert level in result.stdout
-    # The CI runs of the commit were queried
-    (query,) = log.read_text().splitlines()
-    assert query.startswith(
-        "api repos/elixir-cloud-aai/protes/actions/workflows/ci.yml/runs?"
-    )
-    assert f"head_sha={SHA}" in query
 
 
 def test_dry_run_image_ref() -> None:
@@ -1230,29 +1401,28 @@ def test_dry_run_image_ref() -> None:
     assert names.index("Stop local registry") < names.index("Upload local registry")
 
 
-def _run_tag_check(
-    tmp_path: Path, citation: str, *, tagged: bool = False
+def _run_tag_step(
+    tmp_path: Path, citation: str, *, dry_run: bool = True, sha: str = SHA
 ) -> subprocess.CompletedProcess[str]:
-    """Run the tag check of `prepare` as in a dry run.
+    """Run the step of `prepare` that determines the release tag and commit.
 
     Args:
         tmp_path: The working directory of the step (a Git repository).
         citation: The version in `CITATION.cff`.
-        tagged: Whether the commit has the tag of that version.
+        dry_run: Whether the run is a dry run.
+        sha: The commit output by `check-release` (empty in dry runs).
 
     Returns:
         The completed process; `GITHUB_OUTPUT` is `tmp_path / "output"`.
     """
     bash = shutil.which("bash")
     assert bash and shutil.which("yq") and shutil.which("git")
-    script = _release_steps("prepare")["Check release tag and commit"]["run"]
+    script = _release_steps("prepare")["Determine release tag and commit"]["run"]
     (tmp_path / "CITATION.cff").write_text(f"cff-version: 1.2.0\nversion: {citation}\n")
     git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@t"]
-    git += ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
+    git += ["-c", "commit.gpgsign=false"]
     subprocess.run([*git, "init", "-q"], check=True)  # noqa: S603
     subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "c"], check=True)  # noqa: S603
-    if tagged:
-        subprocess.run([*git, "tag", f"v{citation}"], check=True)  # noqa: S603
     return subprocess.run(  # noqa: S603 (fixed arguments, no shell)
         [bash, "--noprofile", "--norc", "-e", "-c", script],
         capture_output=True,
@@ -1260,53 +1430,57 @@ def _run_tag_check(
         cwd=tmp_path,
         env={
             **os.environ,
-            "DRY_RUN": "true",
-            "TAG": "dev",
-            "RUN_ID": "42",
+            "DRY_RUN": "true" if dry_run else "false",
+            "TAG": "v9.9.9" if not dry_run else "dev",
+            "SHA": "" if dry_run else sha,
             "GITHUB_OUTPUT": str(tmp_path / "output"),
         },
         check=False,
     )
 
 
+def _outputs(tmp_path: Path) -> dict[str, str]:
+    """Read the outputs that a step wrote to `GITHUB_OUTPUT`.
+
+    Args:
+        tmp_path: The working directory of the step.
+
+    Returns:
+        The outputs, by name.
+    """
+    lines = (tmp_path / "output").read_text().splitlines()
+    return dict(line.split("=", 1) for line in lines)
+
+
 @pytest.mark.parametrize(
-    ("citation", "tagged", "tag"),
+    ("citation", "tag"),
     [
-        pytest.param("1.2.3", False, "v1.2.3", id="release"),
-        pytest.param("2.0.0rc1", False, "v2.0.0rc1", id="pre-release"),
-        pytest.param("1.2.3", True, "v1.2.3", id="tagged"),
-        pytest.param("X.Y.Z", False, None, id="no-version"),
-        pytest.param("'1.2.3\n::warning::x'", False, None, id="injected"),
-        pytest.param("v1.2.3", False, None, id="prefixed"),
+        pytest.param("1.2.3", "v1.2.3", id="release"),
+        pytest.param("2.0.0rc1", "v2.0.0rc1", id="pre-release"),
+        pytest.param("X.Y.Z", None, id="no-version"),
+        pytest.param("'1.2.3\n::warning::x'", None, id="injected"),
+        pytest.param("v1.2.3", None, id="prefixed"),
     ],
 )
-def test_dry_run_tag(
-    tmp_path: Path, citation: str, tagged: bool, tag: str | None
-) -> None:
-    """Dry runs take the version of `CITATION.cff`.
+def test_dry_run_tag(tmp_path: Path, citation: str, tag: str | None) -> None:
+    """Dry runs take the version of `CITATION.cff` and the checked-out commit.
 
-    The version tag is `v<version>`, the release tag a throwaway one with the
-    run ID; invalid versions fail and aren't echoed, and an existing tag is
-    noted (its release's notes are generated). The tag checks are skipped,
-    so the step needs no token here.
+    The version tag is `v<version>`; invalid versions fail and aren't
+    echoed. The tag checks of `check-release` are skipped.
 
     Args:
         tmp_path: The working directory of the step.
         citation: The version in `CITATION.cff` (YAML).
-        tagged: Whether the commit has the tag of that version.
         tag: The expected version tag, or None if the step fails.
     """
-    result = _run_tag_check(tmp_path, citation, tagged=tagged)
+    result = _run_tag_step(tmp_path, citation)
     assert (result.returncode == 0) == (tag is not None), result.stdout + result.stderr
     assert "::warning::x" not in result.stdout + result.stderr
-    assert ("is tagged already" in result.stdout) == tagged
     if tag is None:
         return
-    output = dict(
-        line.split("=", 1) for line in (tmp_path / "output").read_text().splitlines()
-    )
+    output = _outputs(tmp_path)
+    assert set(output) == {"tag", "sha"}
     assert output["tag"] == tag
-    assert output["release_tag"] == f"dry-run-{tag}-42"
     head = subprocess.run(  # noqa: S603 (fixed arguments, no shell)
         ["git", "-C", str(tmp_path), "rev-parse", "HEAD"],  # noqa: S607
         capture_output=True,
@@ -1316,173 +1490,29 @@ def test_dry_run_tag(
     assert output["sha"] == head.stdout.strip()
 
 
-def _run_create_release(
-    tmp_path: Path, *, dry_run: bool, release_tag: str
-) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-    """Run the "Create release" step of `publish` with a stand-in for `gh`.
-
-    The repository has no releases, the previous release is `v1.2.2`, and
-    `dist/` holds the chart; the curated notes are absent.
-
-    Args:
-        tmp_path: The working directory of the step.
-        dry_run: Whether the run is a dry run.
-        release_tag: The tag of the GitHub release.
-
-    Returns:
-        The completed process and the `gh` commands it ran.
-    """
-    bash = shutil.which("bash")
-    assert bash
-    script = _release_steps("publish")["Create release"]["run"]
-    (tmp_path / "scripts").mkdir()
-    for name in ("release_assets.py", "release_notes.py"):
-        shutil.copy(ROOT / "scripts" / name, tmp_path / "scripts")
-    (tmp_path / "dist").mkdir()
-    (tmp_path / "dist" / CHART).write_bytes(b"chart")
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "python").symlink_to(sys.executable)
-    log = tmp_path / "gh.log"
-    stub = bin_dir / "gh"
-    stub.write_text(
-        "#!/usr/bin/env bash\n"
-        f'printf "%s\\n" "$*" >> "{log}"\n'
-        'if [[ "$1 $2" == "api --paginate" ]]; then echo "[[]]"; fi\n'
-        'if [[ "$*" == *generate-notes* ]]; then echo "notes"; fi\n'
-    )
-    stub.chmod(0o755)
-    result = subprocess.run(  # noqa: S603 (fixed arguments, no shell)
-        [bash, "--noprofile", "--norc", "-e", "-c", script],
-        capture_output=True,
-        text=True,
-        cwd=tmp_path,
-        env={
-            **os.environ,
-            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-            "GH_REPO": "elixir-cloud-aai/protes",
-            "DRY_RUN": "true" if dry_run else "false",
-            "TAG": "v1.2.3",
-            "RELEASE_TAG": release_tag,
-            "VERSION": "1.2.3",
-            "SHA": SHA,
-            "LATEST": "true",
-            "PRERELEASE": "false",
-            "PREVIOUS": "v1.2.2",
-        },
-        check=False,
-    )
-    commands = log.read_text().splitlines() if log.exists() else []
-    return result, commands
-
-
-def test_create_release_runs(tmp_path: Path) -> None:
-    """Releases create a draft of the tag, upload the assets and publish it."""
-    result, commands = _run_create_release(
-        tmp_path, dry_run=False, release_tag="v1.2.3"
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    (notes,) = [command for command in commands if "generate-notes" in command]
-    assert "tag_name=v1.2.3" in notes
-    assert "target_commitish" not in notes
-    (create,) = [c for c in commands if c.startswith("release create")]
-    assert create.startswith("release create v1.2.3 --draft --verify-tag ")
-    assert commands[-1].startswith("release edit v1.2.3 ")
-    assert commands[-1].endswith(" --draft=false")
-    assert "--latest=true" in commands[-1]
-
-
-def test_dry_run_release_never_published(tmp_path: Path) -> None:
-    """Dry runs create a draft of the dry-run tag at the commit, unpublished.
-
-    The notes are generated for the commit, as the version tag doesn't
-    exist; the draft is updated, but neither published nor marked latest.
-    """
-    tag = "dry-run-v1.2.3-42"
-    result, commands = _run_create_release(tmp_path, dry_run=True, release_tag=tag)
-    assert result.returncode == 0, result.stdout + result.stderr
-    (notes,) = [command for command in commands if "generate-notes" in command]
-    assert "tag_name=v1.2.3" in notes
-    assert f"target_commitish={SHA}" in notes
-    (create,) = [c for c in commands if c.startswith("release create")]
-    assert create.startswith(f"release create {tag} --draft --target {SHA} ")
-    assert "--verify-tag" not in create
-    assert f"release upload {tag} dist/{CHART} --clobber" in commands
-    assert commands[-1].startswith(f"release edit {tag} ")
-    assert "--draft" not in commands[-1]
-    assert "--latest" not in commands[-1]
-    assert all("--draft=false" not in command for command in commands)
-
-
-def test_dry_run_release_tag_checked(tmp_path: Path) -> None:
-    """Dry runs refuse to create a release of a version tag."""
-    result, commands = _run_create_release(tmp_path, dry_run=True, release_tag="v1.2.3")
-    assert result.returncode != 0
-    assert not [c for c in commands if c.startswith("release ")]
-
-
 @pytest.mark.parametrize(
-    ("release_tag", "deleted"),
+    ("sha", "passes"),
     [
-        pytest.param("dry-run-v1.2.3-42", ["7"], id="dry-run"),
-        pytest.param("v1.2.3", None, id="version-tag"),
+        pytest.param(SHA, True, id="checked"),
+        pytest.param("", False, id="missing"),
+        pytest.param("c" * 39, False, id="short"),
     ],
 )
-def test_dry_run_release_deleted(
-    tmp_path: Path, release_tag: str, deleted: list[str] | None
-) -> None:
-    """Dry runs delete only the drafts of their own release tag, always.
+def test_release_tag(tmp_path: Path, sha: str, passes: bool) -> None:
+    """Releases take the tag of the run and the commit that check-release checked.
+
+    `CITATION.cff` isn't read (check-release checked it); a missing or
+    invalid commit fails the step.
 
     Args:
         tmp_path: The working directory of the step.
-        release_tag: The tag of the GitHub release.
-        deleted: The IDs of the releases deleted, or None if the step fails.
+        sha: The commit output by `check-release`.
+        passes: Whether the step passes.
     """
-    bash = shutil.which("bash")
-    assert bash and shutil.which("jq")
-    step = _release_steps("publish")["Delete dry-run release"]
-    assert step["if"] == "always() && " + DRY_RUN
-    releases = [
-        [
-            {"id": 7, "tag_name": "dry-run-v1.2.3-42", "draft": True},
-            {"id": 8, "tag_name": "dry-run-v1.2.3-42", "draft": False},
-            {"id": 9, "tag_name": "dry-run-v1.2.3-41", "draft": True},
-            {"id": 10, "tag_name": "v1.2.3", "draft": True},
-        ]
-    ]
-    (tmp_path / "releases.json").write_text(json.dumps(releases))
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    log = tmp_path / "gh.log"
-    stub = bin_dir / "gh"
-    stub.write_text(
-        "#!/usr/bin/env bash\n"
-        f'printf "%s\\n" "$*" >> "{log}"\n'
-        'if [[ "$1 $2" == "api --paginate" ]]; then '
-        f'cat "{tmp_path}/releases.json"; fi\n'
-    )
-    stub.chmod(0o755)
-    result = subprocess.run(  # noqa: S603 (fixed arguments, no shell)
-        [bash, "--noprofile", "--norc", "-e", "-c", step["run"]],
-        capture_output=True,
-        text=True,
-        cwd=tmp_path,
-        env={
-            **os.environ,
-            "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-            "GH_REPO": "elixir-cloud-aai/protes",
-            "RELEASE_TAG": release_tag,
-        },
-        check=False,
-    )
-    assert (result.returncode == 0) == (deleted is not None), (
-        result.stdout + result.stderr
-    )
-    commands = log.read_text().splitlines() if log.exists() else []
-    deletes = [
-        c.rsplit("/", 1)[1] for c in commands if c.startswith("api --method DELETE")
-    ]
-    assert deletes == (deleted or [])
+    result = _run_tag_step(tmp_path, "X.Y.Z", dry_run=False, sha=sha)
+    assert (result.returncode == 0) == passes, result.stdout + result.stderr
+    if passes:
+        assert _outputs(tmp_path) == {"tag": "v9.9.9", "sha": sha}
 
 
 def _credential_jobs() -> list[tuple[str, str, dict[str, Any]]]:
