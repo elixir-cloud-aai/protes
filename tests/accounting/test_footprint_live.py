@@ -71,6 +71,7 @@ class FakeProvider:
         """
         self.readings = readings
         self.closed = False
+        self.fetched = threading.Event()
 
     def fetch(self, zone: str) -> Reading:
         """Get the value of a zone.
@@ -84,6 +85,7 @@ class FakeProvider:
         Raises:
             ProviderError: The zone has no value.
         """
+        self.fetched.set()
         if zone not in self.readings:
             raise ProviderError(f"No current carbon intensity of zone {zone}")
         return self.readings[zone]
@@ -317,10 +319,12 @@ def test_live_intensities_fetch_fake(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(shared, "START_DELAY", (0.0, 0.0))
     live = live_intensities(settings(live=LIVE))
     assert live is not None
-    for _ in range(200):
-        if live.get("FI") is not None:
+    assert provider.fetched.wait(timeout=10)
+    found = None
+    for _ in range(100):  # stored right after the fetch returns
+        found = live.get("FI")
+        if found is not None:
             break
         threading.Event().wait(0.01)
-    found = live.get("FI")
     assert found is not None
     assert found.intensity == 41.5

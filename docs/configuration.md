@@ -1057,8 +1057,8 @@ same values only if you give both the same settings: the same static
 the same `live` settings. Even then, a footprint may use another live value
 than the routing of its task did: the routing used the value when the task
 was created, the footprint uses the newest one when the task finished, and
-each process refreshes its values on its own. Labels are strings (numbers written as such, e.g., `"1.2"`) and
-public in the service info (unless `service_info.list_backends` is off).
+each process refreshes its values on its own. Labels are strings (numbers
+written as such, for example, `"1.2"`) and public in the service info (unless `service_info.list_backends` is off).
 With estimates on, proTES refuses to start if a configured entry has an
 invalid value; a discovered TES instance with an invalid value gets no
 estimate (logged as `Footprint of the task not estimated`). A zone that
@@ -1068,7 +1068,7 @@ known carbon intensity, as for the carbon routing plugins.
 | Label | Unit | Description |
 | --- | --- | --- |
 | `carbon.zone` | | grid zone of the TES instance, a key of `intensities` (e.g., a country code), compared without regard to case and surrounding spaces |
-| `carbon.intensity` | gCO2e/kWh, 0 to 5000 | carbon intensity of its electricity; takes precedence over the zone's entry in `intensities`, e.g., for a data centre with its own supply, but not over a live value of the zone (see [Live carbon intensity](#live-carbon-intensity)) |
+| `carbon.intensity` | gCO2e/kWh, 0 to 5000 | carbon intensity of its electricity; takes precedence over the zone's entry in `intensities`, for example, for a data centre with its own supply, but not over a live value of the zone (see [Live carbon intensity](#live-carbon-intensity)) |
 | `energy.pue` | 1 to 10 | power usage effectiveness of its data centre; default `pue` |
 | `energy.power_per_core` | W, above 0 to 1000 | power draw per CPU core, e.g., the CPU's TDP divided by its cores; default `power_per_core` |
 | `energy.power_per_gb` | W/GB, 0 to 100 | power draw per GB of memory; default `power_per_gb` |

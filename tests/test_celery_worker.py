@@ -2,7 +2,7 @@
 
 from unittest.mock import MagicMock, patch
 
-from celery.signals import worker_init, worker_process_init
+from celery.signals import worker_init, worker_process_init, worker_process_shutdown
 from celery.utils.quorum_queues import detect_quorum_queues
 from foca.models.config import Config
 from kombu.transport.native_delayed_delivery import (
@@ -298,3 +298,17 @@ def test_live_intensities_started_in_worker_processes(
     monkeypatch.setitem(celery_worker.celery.conf, "foca", Config())
     celery_worker.start_live_intensities()
     assert started == [footprint]
+
+
+def test_live_intensities_stopped_in_worker_processes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each worker process stops its live carbon intensities at shutdown."""
+    stopped: list[bool] = []
+    monkeypatch.setattr(
+        celery_worker, "close_live_intensities", lambda: stopped.append(True)
+    )
+    receivers = worker_process_shutdown._live_receivers(celery_worker.celery)  # type: ignore[attr-defined]
+    assert celery_worker.stop_live_intensities in receivers
+    celery_worker.stop_live_intensities()
+    assert stopped == [True]

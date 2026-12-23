@@ -373,7 +373,7 @@ never appear in values files or ConfigMaps.
 | `broker.existingSecret` (required) | `broker-url`, optionally `result-backend`; `username`, `password` (bundled RabbitMQ only) | RabbitMQ; the app, the worker and Flower (`CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`) |
 | `flower.existingSecret` (if `flower.enabled`) | `basic-auth` (`<user>:<password>`) | Flower (`FLOWER_BASIC_AUTH`) |
 | `pluginStore.existingSecret` (optional) | `store-key-secret` | the app and the worker (`FOCA_PLUGINS_STORE_KEY_SECRET`, the key of the hashes that plugins store) |
-| any, via `protes.extraEnv` | any | the app and the worker (e.g., `WATTNET_CLIENT_ID` and `WATTNET_CLIENT_SECRET` for live carbon intensities, see below) |
+| any, via `protes.extraEnv` | any | the app and the worker (for example, `WATTNET_CLIENT_ID` and `WATTNET_CLIENT_SECRET` for live carbon intensities, see below) |
 
 `protes.extraEnv` adds environment variables to the app's and the worker's
 containers (Kubernetes `EnvVar`s), e.g., credentials of proTES for the TES
@@ -427,7 +427,7 @@ intensities](https://github.com/elixir-cloud-aai/protes/blob/dev/docs/configurat
 `live`) come from a Secret too, never from `config`: pass its keys as
 `WATTNET_CLIENT_ID` and `WATTNET_CLIENT_SECRET`, the variables that both
 read by default, to the app and the worker (the worker estimates the
-footprints), e.g.:
+footprints), for example:
 
 ```yaml
 protes:

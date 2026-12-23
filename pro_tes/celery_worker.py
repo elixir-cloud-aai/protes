@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from celery import Celery
-from celery.signals import worker_init, worker_process_init
+from celery.signals import worker_init, worker_process_init, worker_process_shutdown
 from celery.utils.quorum_queues import detect_quorum_queues
 from foca import Foca
 from kombu import Exchange, Queue
@@ -16,6 +16,7 @@ from kombu.transport.native_delayed_delivery import (
 )
 
 from pro_tes.accounting import live_intensities
+from pro_tes.accounting.footprint import close_live_intensities
 from pro_tes.config_models import CustomConfig
 from pro_tes.gateway import GATEWAY
 from pro_tes.security import check_backends
@@ -208,3 +209,13 @@ def start_live_intensities(**kwargs: Any) -> None:
     accounting = custom.accounting
     if accounting.enabled and accounting.footprint.enabled:
         live_intensities(accounting.footprint)
+
+
+@worker_process_shutdown.connect
+def stop_live_intensities(**kwargs: Any) -> None:
+    """Stop the live carbon intensities of a worker process, if any.
+
+    Args:
+        **kwargs: Arguments of the signal; ignored.
+    """
+    close_live_intensities()

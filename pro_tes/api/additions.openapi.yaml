@@ -390,7 +390,7 @@ components:
           type: integer
           description: >-
             Number of the tasks of `g_co2e_tasks` whose estimate used a live
-            carbon intensity (e.g., `carbon_intensity_source` `wattnet`, cf.
+            carbon intensity (for example, `carbon_intensity_source` `wattnet`, cf.
             `TaskFootprint`); the others used static values.
         transfer_tasks:
           type: integer
@@ -538,7 +538,7 @@ components:
           type: integer
           description: >-
             Number of the tasks of `g_co2e_tasks` whose estimate used a live
-            carbon intensity (e.g., `carbon_intensity_source` `wattnet`, cf.
+            carbon intensity (for example, `carbon_intensity_source` `wattnet`, cf.
             `TaskFootprint`); the others used static values.
         transfer_tasks:
           type: integer
@@ -777,8 +777,7 @@ components:
             source (`carbon_intensity_source`) and the time it refers to
             (`carbon_intensity_time`), the PUE of its data centre (`pue`)
             and the power draw per CPU core (`power_per_core`, W) and per GB
-            of memory (`power_per_gb`, W/GB). Estimates recorded before
-            proTES 0.11.0 have no source and time.
+            of memory (`power_per_gb`, W/GB).
           properties:
             zone:
               type: string
