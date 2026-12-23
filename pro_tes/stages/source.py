@@ -42,6 +42,11 @@ import attr
 from foca import get_custom_config
 from foca.plugins import OutboundRequest
 from foca.plugins.runtime import get_host
+from foca_plugins.tes.data.placement import (
+    InvalidUrl,
+    LocationIndexPlugin,
+    StorageMap,
+)
 from pymongo import ReturnDocument
 from pymongo.collection import Collection
 import tes
@@ -574,9 +579,32 @@ def _go_on(
         return Done(response)
     if _cancel_in(document):
         return _canceled(response)
-    outbound = _outbound(answer, document, get_host().conf.tags.prefix, worker_id)
+    host = get_host()
+    outbound = _outbound(answer, document, host.conf.tags.prefix, worker_id)
     if outbound is None:
         return Done(response)
+    placement = _logical_plugin(outbound, host)
+    if placement is not None:
+        logger.error(
+            "[%s] Stage %r not started: URLs in the logical work dir of plugin %r",
+            worker_id,
+            answer.name,
+            placement,
+        )
+        return Failed(
+            query={
+                "worker_id": worker_id,
+                CLAIM_FIELD: claim,
+                "tes_endpoint.task_id": kwargs["remote_task_id"],
+                POLL_FIELD: {"$ne": TRACKING_ENDED},
+                SENDING_FIELD: {"$exists": False},
+            },
+            message=(
+                f"proTES refused stage {answer.name!r} of the task: its input or"
+                " output URLs are in the logical work dir of the data placement"
+                f" plugin {placement!r}, which doesn't run for later stages"
+            ),
+        )
     return _start(
         collection=collection,
         cli=cli,
@@ -585,6 +613,42 @@ def _go_on(
         response=response,
         stage=_Next(answer=answer, number=number, task=outbound, stages=stages),
     )
+
+
+def _logical_plugin(task: tes.Task, host: Any) -> str | None:
+    """Find a data placement plugin whose logical work dir a task uses.
+
+    The pipeline doesn't run for later stages, so such a plugin (cf.
+    `foca_plugins.tes.data.placement`) would neither resolve their logical
+    URLs nor index their outputs (#617): the logical URLs would reach the
+    backend as they are.
+
+    Args:
+        task: The task of the next stage, as it is relayed.
+        host: Plugin host of the worker.
+
+    Returns:
+        The identifier of a loaded location index plugin with an input or
+        output URL of the task at or below its logical prefix (also if the
+        URL's path is unsafe there); `None` if there is none.
+    """
+    urls = [
+        item.url
+        for item in [*(task.inputs or []), *(task.outputs or [])]
+        if isinstance(getattr(item, "url", None), str)
+    ]
+    for plugin_id, loaded in host.plugins.items():
+        if not isinstance(loaded.instance, LocationIndexPlugin):
+            continue
+        storage = StorageMap.from_config(loaded.instance.config)
+        for url in urls:
+            try:
+                logical = storage.relative(url) is not None
+            except InvalidUrl:
+                logical = True
+            if logical:
+                return str(plugin_id)
+    return None
 
 
 def _outbound(

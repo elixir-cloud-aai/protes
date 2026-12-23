@@ -8,6 +8,9 @@ from typing import Any
 
 from foca import get_collection, get_custom_config
 from foca.plugins import PluginHost
+from foca.plugins.config import PluginsConfig
+from foca.plugins.loader import LoadedPlugin
+from foca_plugins.tes.data.placement import Placement, PlacementConfig
 from pymongo.collection import Collection
 import pytest
 import requests
@@ -365,6 +368,117 @@ def test_unrelayable_stage(
     }
     track(scheduled)
     assert not forwarded.requests
+    assert stored(tasks)["task"]["state"] == "COMPLETE"
+
+
+# Settings of the data placement plugin: the logical work dir and two Nodes
+PLACEMENT = {
+    "prefix": "s3://work/",
+    "nodes": {
+        "node-a": {"prefix": "s3://node-a-work/"},
+        "node-b": {"prefix": "s3://node-b-work/"},
+    },
+}
+
+
+@pytest.fixture
+def placement_host(monkeypatch: pytest.MonkeyPatch) -> Iterator[PluginHost]:
+    """Plugin host of the worker with a stager and the data placement plugin."""
+    conf = PluginsConfig.model_validate(
+        {
+            "available": {"a.stager": {}, "tes.data.placement": {}},
+            "pipeline": [{"id": "step", "plugin": "a.stager"}],
+        }
+    )
+    plugins: dict[str, tuple[type[Any], Any]] = {
+        "a.stager": (Stager, Stager.Config()),
+        "tes.data.placement": (Placement, PlacementConfig.model_validate(PLACEMENT)),
+    }
+    loaded = {
+        plugin_id: LoadedPlugin(
+            id=plugin_id,
+            cls=cls,
+            instance=cls(plugin_id, config),
+            distribution=None,
+            version=None,
+            entry_point=f"tests:{cls.__name__}",
+            record_digest=None,
+            available=conf.available[plugin_id],
+        )
+        for plugin_id, (cls, config) in plugins.items()
+    }
+    plugin_host = PluginHost(conf, api="tes", plugins=loaded)
+    classes = {key: loaded.cls for key, loaded in plugin_host.plugins.items()}
+    monkeypatch.setattr(source, "get_host", lambda: plugin_host)
+    monkeypatch.setattr(hooks, "plugin_classes", lambda: (None, classes))
+    yield plugin_host
+    plugin_host.close()
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"inputs": [{"url": "s3://work/run1/a.bam", "path": "/in/a.bam"}]},
+        # the logical prefix as the plugin normalizes it, and with credentials
+        # that proTES removes
+        {"inputs": [{"url": "S3://Work/run1/a.bam", "path": "/in/a.bam"}]},
+        {"inputs": [{"url": "s3://key:secret@work/run1/a.bam", "path": "/in"}]},
+        {"outputs": [{"url": "s3://work/run1/b.bam", "path": "/out/b.bam"}]},
+        # below the logical prefix, but with a path the plugin refuses
+        {"inputs": [{"url": "s3://work/run1/../../x", "path": "/in/x"}]},
+    ],
+)
+def test_next_stage_with_logical_urls_refused(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    placement_host: PluginHost,
+    forwarded: SimpleNamespace,
+    caplog: pytest.LogCaptureFixture,
+    files: dict[str, Any],
+) -> None:
+    """A next stage with URLs in the logical work dir isn't sent (#625).
+
+    The pipeline, and so the data placement plugin, doesn't run for later
+    stages: their logical URLs would reach the backend unresolved, and
+    their outputs wouldn't be indexed. The task ends as `SYSTEM_ERROR`, as
+    its owner would otherwise get the first stage's result.
+    """
+    staged(tasks)
+    ANSWERS["a.stager"] = {
+        "next_stage": {"name": "normal", "task": {**NEXT_TASK, **files}}
+    }
+    track(scheduled)
+    assert not forwarded.requests
+    document = stored(tasks)
+    assert document["task"]["state"] == "SYSTEM_ERROR"
+    assert document["tracking"]["poll"] == "ended"
+    message = document["task"]["logs"][-1]["system_logs"][-1]
+    assert "refused stage 'normal'" in message
+    assert "logical work dir" in message
+    assert "secret" not in message
+    assert "secret" not in caplog.text
+
+
+def test_next_stage_with_physical_urls_sent(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    placement_host: PluginHost,
+    forwarded: SimpleNamespace,
+) -> None:
+    """A next stage with URLs of a Node's storage only is sent."""
+    staged(tasks)
+    files = {
+        "inputs": [
+            {"url": "s3://node-a-work/run1/a.bam", "path": "/in/a.bam"},
+            {"content": "inline", "path": "/in/inline.txt"},
+        ],
+        "outputs": [{"url": "s3://node-a-work/run1/b.bam", "path": "/out/b.bam"}],
+    }
+    ANSWERS["a.stager"] = {
+        "next_stage": {"name": "normal", "task": {**NEXT_TASK, **files}}
+    }
+    track(scheduled)
+    assert len(forwarded.requests) == 1
     assert stored(tasks)["task"]["state"] == "COMPLETE"
 
 

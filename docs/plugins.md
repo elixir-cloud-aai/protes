@@ -317,6 +317,15 @@ Rules of the stages:
 - A next stage that can't be relayed (for example, a task that the TES
   version of the instance can't express) is logged, and the task finishes
   as its last stage did.
+- A next stage with an input or output URL in the logical work dir of the
+  [data placement plugin](#data-placement-opt-in) (at or below its
+  `prefix`) isn't sent, and the task ends as `SYSTEM_ERROR`, with a system
+  log saying why: the plugin runs in the pipeline, which doesn't run for
+  later stages, so it would neither resolve such URLs nor index the
+  stage's outputs (until it does, see
+  [#617](https://github.com/elixir-cloud-aai/proTES/issues/617)). Stage
+  plugins that combine with it resolve the URLs themselves (URLs of a
+  Node's storage are sent), and the outputs of later stages aren't indexed.
 
 The next stage is not checked against task limits or access rules, as the
 pipeline isn't run again: plugins are trusted with it as with the changes
@@ -562,6 +571,28 @@ whose recording fails (for example a store error, or a process that stops
 right after the TES instance accepted the task) stays unrecorded: its
 readers go to the default Node, or are rejected. Give each run a work dir
 of its own below the logical prefix (see "Limits" in the README).
+
+**Stages:** the plugin doesn't combine with plugins that start [further
+stages](#finished-stages) of tasks yet: the pipeline doesn't run for later
+stages, so the plugin would neither resolve their logical URLs nor index
+their outputs
+([#617](https://github.com/elixir-cloud-aai/proTES/issues/617)). proTES
+refuses a next stage with an input or output URL in the logical work dir
+(the task ends as `SYSTEM_ERROR`); this includes a stage that resubmits
+the task as its owner created it (`event.task`, which keeps its logical
+URLs). A stage plugin that must combine with it sends URLs of a Node's
+storage only, and the outputs of later stages aren't indexed.
+
+!!! warning "The physical work dir is shared by all users"
+
+    The plugin maps a logical path to the same physical path at a Node for
+    every user (the Node's prefix plus the path below the logical prefix);
+    only the index is kept per user. The index is no access control: tasks
+    of any user can read and overwrite the objects of others below the
+    logical prefix, as far as the backends' storage credentials allow.
+    Separate users by the storage itself (for example, by credentials per
+    user or per run), or enable the plugin only where its users may share
+    the work dir.
 
 **Plugin store:** the index is kept in FOCA's plugin store (see [Plugin
 store](operations.md#plugin-store)), which proTES keeps in its database,
