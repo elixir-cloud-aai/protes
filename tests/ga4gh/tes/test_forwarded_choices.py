@@ -224,6 +224,36 @@ def test_forwarded_backends(
     assert url == BACKENDS[1]
 
 
+def test_forwarded_backends_restricted_default(
+    with_plugins: PluginClient, backend: type[FakeBackend]
+) -> None:
+    """Backend choices don't check the roles of the default pipeline's plugins.
+
+    Roles limit what callers choose; the default pipeline is the admin's,
+    so a named user without the role of one of its plugins may still
+    choose backends.
+    """
+    client = with_plugins(
+        PLUGINS,
+        pipeline=[
+            step("test.rename", step_id="rename"),
+            {"id": "route", "alternatives": [{"plugin": "foca.routing.ordered"}]},
+        ],
+        config_overlay=overlay(),
+        available={"test.rename": {"roles": [ROLE]}},
+    )
+    selection = {"type": "allow", "backends": [BACKENDS[1]]}
+    response = submit(
+        client,
+        headers_of("client naming user"),
+        gateway__backends=json.dumps(selection),
+    )
+    assert response.status_code == 200, response.get_json()
+    ((url, task),) = relayed(backend)
+    assert url == BACKENDS[1]
+    assert task.name == "renamed"
+
+
 def test_forwarded_without_choice(
     with_plugins: PluginClient,
     backend: type[FakeBackend],
