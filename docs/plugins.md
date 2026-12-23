@@ -755,6 +755,38 @@ To run a fetched task again, drop the tags that proTES wrote (all under
 tags](api.md#gateway-tags)) and the fields that TES servers set (e.g.,
 `id`, `state`, `logs`, `creation_time`); otherwise, the task is rejected.
 
+### Choices forwarded for users
+
+A service client that names the user it acts for (`on_behalf_of`, see
+[Acting for users](access-control.md#acting-for-users)), for example, a
+workflow engine that forwards the tags of a user's run, makes the choices
+for that user. proTES checks them against both: a pipeline (a preset, a pipeline as
+JSON, or the plugins in it) is allowed only if the client and the named
+user may each choose it, i.e., each has one of the `roles` of
+`plugins.client_pipelines` and of the plugins in `plugins.available`
+(roles that aren't set allow everyone). The user gets no choice through
+the client that the user isn't granted directly, and the client none that
+it isn't granted itself. Refusals are those of direct requests (`400 Bad
+Request`, problem type `invalid-pipeline`, with the same `detail`), and
+the task isn't stored. Clients that name no user choose with their own
+roles.
+
+The named user's roles are those that global role rules (`g`, for
+example, in `security.access_control.policies`) grant to the user, as stored (the
+user's subject namespaced by the client's issuer, prefixed with
+`security.access_control.subject_prefix`), also through other roles. Roles
+from groups (`security.access_control.group_mapping`) need the user's
+token, which proTES doesn't get from the client: a choice limited to such
+roles (for example, the role `user`) is refused for named users. To offer
+a preset to everyone behind a client, leave its plugins' `roles` and those
+of `plugins.client_pipelines` empty (the client still needs to be allowed
+to create tasks); to offer it to some users only, grant them the role by
+rules, for example, `[g, "user:<issuer>|<sub>", green]`.
+Choices of backends (`gateway.backends`) have no roles: a named user may
+choose the backends that the client may. The listing of choices
+(`GET /ga4gh/tes/v1/plugins`, below) shows the client's own choices, not
+those of the users it names.
+
 ### Presets for roles
 
 To let clients choose among pipelines that you wrote, without letting them
@@ -764,7 +796,7 @@ that may use it (`roles` in `plugins.available`; an empty list, the
 default, means any authenticated caller). Tasks without the tag
 `gateway.pipeline` keep the default pipeline. For example, a preset
 `locality` that routes by distance to the input data, for callers with the
-role `user`, with random routing as the default and as the fallback (for
+role `green`, with random routing as the default and as the fallback (for
 the database, see [Routing by distance to the data](#routing-by-distance-to-the-data-opt-in)):
 
 ```yaml
@@ -774,7 +806,7 @@ plugins:
       distribution: foca-plugin-generic-routing-random
     tes.routing.distance:
       distribution: foca-plugin-tes-routing-distance
-      roles: [user]
+      roles: [green]
       config:
         provider: offline
         database: /opt/geoip/dbip-city-lite.mmdb
@@ -798,6 +830,14 @@ A client then opts a task into the preset with the tag
 the preset's role gets `400 Bad Request`; a caller who may not create tasks
 at all (under the default access-control policy, one without the `user`
 role) gets `403 Forbidden` before the preset is checked.
+Give the role `green` to groups (`security.access_control.group_mapping`)
+or to users by rules; service clients that name users choose the preset
+only for users granted the role by rules (see [Choices forwarded for
+users](#choices-forwarded-for-users)). To offer a preset to everyone who
+may create tasks, leave its plugins' `roles` empty: under the default
+policy, only the role `user` creates tasks, so `roles: [user]` restricts
+nothing for direct requests, but refuses the preset for users named by
+service clients.
 `GET /ga4gh/tes/v1/plugins` lists the presets that the caller may choose. A preset replaces the default pipeline, so steps that
 must run for every task, such as policies, belong in each preset too, or
 in `plugins.client_pipelines.prepend` (see [per-request

@@ -47,6 +47,7 @@ from pro_tes.exceptions import (
     TaskNotCancelable,
     TaskNotFound,
 )
+from pro_tes.forwarded_choices import check_acting_for_choices
 from pro_tes.ga4gh.tes.backends import (
     TesClient,
     backend_entry,
@@ -382,8 +383,10 @@ class TaskRuns:
         Raises:
             foca.plugins.GatewayError: The pipeline run failed (e.g., a
                 plugin rejected the task, a step failed, the tags choose an
-                invalid pipeline or backends, the request passed proTES
-                before), or no backend accepted the task (in time); in the
+                invalid pipeline or backends, or ones that the caller or
+                the user a service client names may not choose (cf.
+                :py:mod:`pro_tes.forwarded_choices`), the request passed
+                proTES before), or no backend accepted the task (in time); in the
                 latter case, the task is not kept.
             pro_tes.exceptions.BackendOutcomeUnknown: A TES instance may
                 have accepted the task, but did not confirm it; the task is
@@ -453,6 +456,9 @@ class TaskRuns:
             principal,
             request_id=request_id,
         )
+        # choices that a service client forwards for a user need the user's
+        # grants too (#616); refused as the user's own, before anything runs
+        check_acting_for_choices(run)
         try:
             accepted, db_document, db_connector = self._run_pipeline(
                 run=run,
