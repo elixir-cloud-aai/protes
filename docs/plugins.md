@@ -282,7 +282,9 @@ What the owner sees:
   stage (with fewer executor logs if a plugin keeps only some).
 - The usage record, and so its estimate of energy and emissions, adds up
   all stages; the provenance names the later stages (`stages`).
-- `on_task_finished` fires once, after the last stage.
+- `on_task_finished` fires once, after the last stage; its event covers all
+  stages (start of the first, end of the last, run times summed), with
+  accounting on or off.
 
 Rules of the stages:
 

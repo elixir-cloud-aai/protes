@@ -56,6 +56,7 @@ from pro_tes.ga4gh.tes.backends import create_client
 from pro_tes.ga4gh.tes.models import TesState, TesTask, TesTaskLog
 from pro_tes.ga4gh.tes.states import States
 from pro_tes.stages import source as stages
+from pro_tes.stages.history import with_earlier_stages
 from pro_tes.utils.db import (
     TASK_COLLECTION,
     TASK_DB,
@@ -1405,7 +1406,7 @@ def _record_usage(
     try:
         if _stages(collection=collection, worker_id=worker_id):
             # all stages count (cf. :py:mod:`pro_tes.stages`)
-            response = stages.with_earlier_stages(collection, worker_id, response)
+            response = with_earlier_stages(collection, worker_id, response)
         record_usage(
             tasks=collection,
             usage=get_collection(TASK_DB, USAGE_COLLECTION),

@@ -33,11 +33,9 @@ the remote task that it polls: polls of an earlier stage change nothing.
 """
 
 from dataclasses import dataclass
-from datetime import datetime
 import json
 import logging
 import time
-from types import SimpleNamespace
 from typing import Any
 
 import attr
@@ -55,6 +53,7 @@ from pro_tes.ga4gh.tes.states import States
 from pro_tes.ga4gh.tes.versions import CANONICAL, TesVersion
 from pro_tes.gateway import relayed_task
 from pro_tes.stages.event import FIRST, Finish, NextStage, StageFinished
+from pro_tes.stages.history import HISTORY_FIELD, history_entry
 from pro_tes.stages.hooks import ask, enabled
 from pro_tes.utils.misc import has_credentials, strip_auth
 
@@ -250,109 +249,6 @@ def _with_executor_logs(response: Any, keep: tuple[tuple[int, ...], ...]) -> Any
         for log, indexes in zip(response.logs or [], keep, strict=True)
     ]
     return attr.evolve(response, logs=logs)
-
-
-def _time(value: Any) -> Any:
-    """Get a time of a task log as it is stored (ISO 8601).
-
-    Args:
-        value: Time, as py-tes serves it.
-
-    Returns:
-        The time as text, or `None`.
-    """
-    if value is None:
-        return None
-    isoformat = getattr(value, "isoformat", None)
-    return isoformat() if callable(isoformat) else str(value)
-
-
-def _parsed(value: Any) -> datetime | None:
-    """Parse a time of a task log as it is stored (cf. :py:func:`_time`).
-
-    Args:
-        value: Time, as text.
-
-    Returns:
-        The time, or `None` if there is none or it is invalid.
-    """
-    if not isinstance(value, str):
-        return None
-    try:
-        return datetime.fromisoformat(value)
-    except ValueError:
-        return None
-
-
-def _history_entry(
-    stages: dict[str, Any], remote_id: str, response: Any
-) -> dict[str, Any]:
-    """Get the record of a finished stage, as it is kept in the history.
-
-    Args:
-        stages: Stored stages of the task (`stages`).
-        remote_id: Identifier of the remote task of the stage.
-        response: The finished remote task.
-
-    Returns:
-        Name, number, remote identifier, final state, and per task log its
-        start and end and the sizes of its outputs.
-    """
-    return {
-        "name": stages.get("name", FIRST),
-        "number": stages.get("number", 0),
-        "remote_task_id": remote_id,
-        "state": str(response.state),
-        "logs": [
-            {
-                "start_time": _time(getattr(log, "start_time", None)),
-                "end_time": _time(getattr(log, "end_time", None)),
-                "outputs": [
-                    {"size_bytes": getattr(output, "size_bytes", None)}
-                    for output in getattr(log, "outputs", None) or []
-                ],
-            }
-            for log in response.logs or []
-        ],
-    }
-
-
-def with_earlier_stages(
-    collection: Collection[dict[str, Any]], worker_id: str, response: Any
-) -> Any:
-    """Add the task logs of a task's earlier stages to its final view.
-
-    So that its usage record sums all stages (cf.
-    :py:func:`pro_tes.accounting.record_usage`).
-
-    Args:
-        collection: Database collection of the tasks.
-        worker_id: Worker identifier of the task.
-        response: The finished task of the last stage.
-
-    Returns:
-        `response`, or an object with its state and the task logs of all
-        stages if the task had earlier ones.
-    """
-    document = collection.find_one(
-        {"worker_id": worker_id}, projection={"_id": False, "stages.history": True}
-    )
-    history = ((document or {}).get(STAGES_FIELD) or {}).get("history") or []
-    if not history:
-        return response
-    earlier = [
-        SimpleNamespace(
-            start_time=_parsed(log.get("start_time")),
-            end_time=_parsed(log.get("end_time")),
-            logs=[],
-            outputs=[SimpleNamespace(**output) for output in log.get("outputs") or []],
-        )
-        for stage in history
-        for log in stage.get("logs") or []
-    ]
-    return SimpleNamespace(
-        state=response.state, logs=[*earlier, *(response.logs or [])]
-    )
 
 
 def current_stage(
@@ -825,7 +721,7 @@ def _start(
                 "task.state": TesState.RUNNING.value,
             },
             "$push": {
-                "stages.history": _history_entry(stage.stages, remote_id, response)
+                HISTORY_FIELD: history_entry(stage.stages, remote_id, response)
             },
             "$unset": {SENDING_FIELD: "", **dict.fromkeys(STAGE_TRACKING, "")},
         },

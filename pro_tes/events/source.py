@@ -7,7 +7,8 @@ stored task (owner, the user acted for, identifier, requested resources,
 the plugins of its provenance) and its usage record (cf.
 :py:mod:`pro_tes.accounting`): the stored one with accounting, so that the
 event has the recorded estimate of energy and emissions, else one computed
-from the task logs of the TES instance, without estimate.
+from the task logs of the TES instance, without estimate; both cover all
+stages of a task that had several (cf. :py:mod:`pro_tes.stages`).
 
 Delivery is at least once: the stored task is marked once all plugins were
 called (`NOTIFIED_FIELD`), so that a poll delivered again after its worker
@@ -37,6 +38,7 @@ from pro_tes.accounting import usage_record
 from pro_tes.config_models import CustomConfig
 from pro_tes.events.delivery import any_hook, deliver
 from pro_tes.events.event import TaskFinished
+from pro_tes.stages.history import with_earlier_stages
 from pro_tes.utils.db import TASK_DB, USAGE_COLLECTION
 
 logger = logging.getLogger(__name__)
@@ -114,11 +116,17 @@ def task_finished(
 
 
 def _record(
-    document: dict[str, Any], response: Any, backend: str
+    collection: Collection[dict[str, Any]],
+    worker_id: str,
+    document: dict[str, Any],
+    response: Any,
+    backend: str,
 ) -> tuple[dict[str, Any], bool]:
     """Get the usage record of a finished task.
 
     Args:
+        collection: Database collection of the tasks.
+        worker_id: Worker identifier of the task.
         document: Stored task (fields of `PROJECTION`).
         response: The finished task, as served by its TES instance.
         backend: URL of the TES instance.
@@ -126,7 +134,8 @@ def _record(
     Returns:
         The stored record, if accounting is on and the task was recorded,
         and `True`; else a record computed from the task logs of the TES
-        instance, without estimate, and `False`.
+        instance and those of its earlier stages, if any (as the stored
+        record), without estimate, and `False`.
     """
     if get_custom_config(CustomConfig).accounting.enabled:
         stored = get_collection(TASK_DB, USAGE_COLLECTION).find_one(
@@ -134,6 +143,8 @@ def _record(
         )
         if stored is not None:
             return stored, True
+    # all stages count (cf. :py:mod:`pro_tes.stages`)
+    response = with_earlier_stages(collection, worker_id, response)
     record = usage_record(
         document=document,
         logs=getattr(response, "logs", None) or [],
@@ -204,7 +215,7 @@ def notify_finished(
         ):
             logger.warning("[%s] Plugins not told: task not found", worker_id)
             return
-        record, recorded = _record(document, response, backend)
+        record, recorded = _record(collection, worker_id, document, response, backend)
         event = task_finished(document, record, footprint=recorded)
         timeout = get_custom_config(CustomConfig).task_events.timeout
         collection.update_one({"worker_id": worker_id}, {"$inc": {ATTEMPTS_FIELD: 1}})

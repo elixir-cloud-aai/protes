@@ -16,7 +16,7 @@ import tes
 from pro_tes.accounting import Accounting
 from pro_tes.config_models import CustomConfig
 from pro_tes.events import source as event_source
-from pro_tes.stages import FIRST, StageFinished, hooks, source
+from pro_tes.stages import FIRST, StageFinished, history, hooks, source
 from pro_tes.tasks import track_task_progress as tracking
 from tests.conftest import DB
 from tests.events.test_delivery import GOT, Recorder, WithoutHook, make_host
@@ -658,7 +658,7 @@ def test_without_earlier_stages(tasks: Collection[dict[str, Any]]) -> None:
     """The final view of a task without earlier stages is used as it is."""
     staged(tasks)
     response = SimpleNamespace(state="COMPLETE", logs=[])
-    assert source.with_earlier_stages(tasks, ARGS["worker_id"], response) is response
+    assert history.with_earlier_stages(tasks, ARGS["worker_id"], response) is response
 
 
 class _Unserializable:
@@ -676,7 +676,7 @@ class _Unserializable:
 @pytest.mark.parametrize("value", [None, 1, "not a time"])
 def test_invalid_stored_times(value: Any) -> None:
     """Missing or invalid times of earlier stages count as unknown."""
-    assert source._parsed(value) is None
+    assert history.parsed_time(value) is None
 
 
 def test_unserializable_remote_task() -> None:
@@ -716,6 +716,52 @@ def test_task_finished_once(
     finished = [event for plugin_id, event, _ in GOT if plugin_id == "b.recorder"]
     assert [event.state for event in finished] == ["COMPLETE"]
     assert stored(tasks)["stages"]["number"] == 1
+
+
+def test_task_finished_all_stages_without_accounting(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    forwarded: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without accounting, the event of a staged task covers all stages too.
+
+    As with accounting (cf. `test_usage_of_all_stages`): the start of the
+    first stage, and the run times of both summed.
+    """
+    plugin_host = make_host({"a.stager": Stager, "b.recorder": Recorder})
+    classes = {key: loaded.cls for key, loaded in plugin_host.plugins.items()}
+    monkeypatch.setattr(source, "get_host", lambda: plugin_host)
+    monkeypatch.setattr(hooks, "plugin_classes", lambda: (None, classes))
+    monkeypatch.setattr(event_source, "get_host", lambda: plugin_host)
+    monkeypatch.setattr(event_source, "plugin_classes", lambda: (None, classes))
+    GOT.clear()
+    staged(tasks)
+    client_class.full_logs = {
+        "start_time": START,
+        "end_time": START + timedelta(minutes=10),
+    }
+    forwarded.states = ["COMPLETE"]
+
+    def answer(self: Stager, event: StageFinished, store: Any) -> Any:
+        """Go on after the first stage; the second runs 20 minutes."""
+        client_class.full_logs = {
+            "start_time": START + timedelta(hours=1),
+            "end_time": START + timedelta(hours=1, minutes=20),
+        }
+        return NEXT if event.number == 0 else None
+
+    monkeypatch.setattr(Stager, "on_stage_finished", answer)
+    try:
+        track(scheduled)
+    finally:
+        plugin_host.close()
+    assert not get_custom_config(CustomConfig).accounting.enabled
+    (event,) = [event for plugin_id, event, _ in GOT if plugin_id == "b.recorder"]
+    assert event.start_time == START
+    assert event.end_time == START + timedelta(hours=1, minutes=20)
+    assert event.run_seconds == 1800
 
 
 class Lost(BaseException):
