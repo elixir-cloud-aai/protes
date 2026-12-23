@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from celery import Celery
-from celery.signals import worker_init
+from celery.signals import worker_init, worker_process_init
 from celery.utils.quorum_queues import detect_quorum_queues
 from foca import Foca
 from kombu import Exchange, Queue
@@ -15,6 +15,7 @@ from kombu.transport.native_delayed_delivery import (
     declare_native_delayed_delivery_exchanges_and_queues as declare_delay_queues,
 )
 
+from pro_tes.accounting import live_intensities
 from pro_tes.config_models import CustomConfig
 from pro_tes.gateway import GATEWAY
 from pro_tes.security import check_backends
@@ -187,3 +188,23 @@ def set_up_delayed_delivery(**kwargs: Any) -> None:
             f"(see 'Task tracking' in the operations guide): "
             f"{type(exc).__name__}: {exc}"
         ) from exc
+
+
+@worker_process_init.connect
+def start_live_intensities(**kwargs: Any) -> None:
+    """Start the live carbon intensities of each worker process, if set.
+
+    With estimates of energy and emissions and live carbon intensities on
+    (`custom.accounting.footprint.live`), so that the first tasks that
+    finish find values (cf. :py:func:`pro_tes.accounting.live_intensities`,
+    which starts them on first use otherwise). Nothing waits on the network.
+
+    Args:
+        **kwargs: Arguments of the signal; ignored.
+    """
+    custom = (celery.conf.foca.model_extra or {}).get("custom")
+    if not isinstance(custom, CustomConfig):
+        return
+    accounting = custom.accounting
+    if accounting.enabled and accounting.footprint.enabled:
+        live_intensities(accounting.footprint)

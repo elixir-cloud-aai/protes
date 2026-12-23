@@ -10,6 +10,7 @@ import sys
 from types import MappingProxyType
 from typing import Any
 
+from foca_plugins.generic.routing.carbon.live import PROVIDERS
 from pymongo.collection import Collection
 
 from pro_tes.accounting.record import RESOURCES
@@ -31,6 +32,12 @@ SUMMED = ("wall_seconds", *RESOURCES.values(), "energy_kwh", "g_co2e")
 # Fields of the records whose numbers of tasks with an estimate are counted
 # in totals, by the field of the count
 ESTIMATED = {"energy_kwh": "energy_tasks", "g_co2e": "g_co2e_tasks"}
+
+# Field of totals with the number of the tasks of `g_co2e_tasks` whose
+# carbon intensity was a live value (its source is a live provider, cf.
+# :py:mod:`pro_tes.accounting.footprint`); the others had static values
+LIVE_TASKS = "g_co2e_live_tasks"
+LIVE_SOURCES = tuple(PROVIDERS)
 
 # Fields of the record of a task that its owner gets (cf.
 # :py:func:`task_usage`); times as date-time of RFC 3339
@@ -105,9 +112,10 @@ def _sums() -> dict[str, Any]:
     Returns:
         The number of tasks (`tasks`), of those whose run time is unknown
         (`untimed_tasks`), of those with estimates of energy and emissions
-        (cf. :py:data:`ESTIMATED`), the sums of the fields of
-        :py:data:`SUMMED`, and the numbers of tasks with estimates of moved
-        input data and the sums of the estimates (cf.
+        (cf. :py:data:`ESTIMATED`), of those whose estimate of emissions
+        used a live carbon intensity (cf. :py:data:`LIVE_TASKS`), the sums
+        of the fields of :py:data:`SUMMED`, and the numbers of tasks with
+        estimates of moved input data and the sums of the estimates (cf.
         :py:func:`pro_tes.accounting.transfer.transfer_sums`).
     """
     sums: dict[str, Any] = {
@@ -116,6 +124,23 @@ def _sums() -> dict[str, Any]:
     }
     for field, count in ESTIMATED.items():
         sums[count] = {"$sum": {"$cond": [{"$isNumber": f"${field}"}, 1, 0]}}
+    live = {
+        "$and": [
+            {"$isNumber": "$g_co2e"},
+            {
+                "$in": [
+                    {
+                        "$ifNull": [
+                            "$footprint.parameters.carbon_intensity_source",
+                            None,
+                        ]
+                    },
+                    list(LIVE_SOURCES),
+                ]
+            },
+        ]
+    }
+    sums[LIVE_TASKS] = {"$sum": {"$cond": [live, 1, 0]}}
     for field in SUMMED:
         sums[field] = {"$sum": f"${field}"}
     sums.update(transfer_sums())
@@ -173,7 +198,9 @@ def usage_totals(
         (`untimed_tasks`), and the sums of their run times (`wall_seconds`)
         and resource-seconds, and of the estimates of their energy
         (`energy_kwh`) and emissions (`g_co2e`), with the numbers of tasks
-        with such estimates (`energy_tasks`, `g_co2e_tasks`); sums too
+        with such estimates (`energy_tasks`, `g_co2e_tasks`) and of those
+        whose estimate of emissions used a live carbon intensity
+        (`g_co2e_live_tasks`); sums too
         large for a float are the largest float (byte sums too). Also the
         number of tasks with an estimate of moved input data
         (`transfer_tasks`) and the sums of their `sized_inputs`,

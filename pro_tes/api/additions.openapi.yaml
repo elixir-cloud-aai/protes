@@ -386,6 +386,12 @@ components:
           description: >-
             Number of the tasks with an estimate of emissions (those whose
             TES instance has a known carbon intensity).
+        g_co2e_live_tasks:
+          type: integer
+          description: >-
+            Number of the tasks of `g_co2e_tasks` whose estimate used a live
+            carbon intensity (e.g., `carbon_intensity_source` `wattnet`, cf.
+            `TaskFootprint`); the others used static values.
         transfer_tasks:
           type: integer
           description: >-
@@ -465,6 +471,7 @@ components:
       - g_co2e
       - energy_tasks
       - g_co2e_tasks
+      - g_co2e_live_tasks
       - transfer_tasks
       - sized_inputs
       - unsized_inputs
@@ -527,6 +534,12 @@ components:
           description: >-
             Number of the tasks with an estimate of emissions (those whose
             TES instance has a known carbon intensity).
+        g_co2e_live_tasks:
+          type: integer
+          description: >-
+            Number of the tasks of `g_co2e_tasks` whose estimate used a live
+            carbon intensity (e.g., `carbon_intensity_source` `wattnet`, cf.
+            `TaskFootprint`); the others used static values.
         transfer_tasks:
           type: integer
           description: >-
@@ -760,10 +773,12 @@ components:
           description: >-
             The values of the TES instance that the estimate used: its grid
             zone (`zone`, if any), the carbon intensity of its grid
-            (`carbon_intensity`, g CO2e/kWh; null if unknown), the PUE of
-            its data centre (`pue`) and the power draw per CPU core
-            (`power_per_core`, W) and per GB of memory (`power_per_gb`,
-            W/GB).
+            (`carbon_intensity`, g CO2e/kWh; null if unknown) with its
+            source (`carbon_intensity_source`) and the time it refers to
+            (`carbon_intensity_time`), the PUE of its data centre (`pue`)
+            and the power draw per CPU core (`power_per_core`, W) and per GB
+            of memory (`power_per_gb`, W/GB). Estimates recorded before
+            proTES 0.11.0 have no source and time.
           properties:
             zone:
               type: string
@@ -771,6 +786,22 @@ components:
             carbon_intensity:
               type: number
               nullable: true
+            carbon_intensity_source:
+              type: string
+              nullable: true
+              description: >-
+                Source of the carbon intensity: a live provider (`wattnet`),
+                the label `carbon.intensity` of the TES instance (`label`)
+                or the static values of `intensities` (`settings`); null if
+                the carbon intensity is unknown.
+            carbon_intensity_time:
+              type: string
+              format: date-time
+              nullable: true
+              description: >-
+                Time that the carbon intensity refers to (UTC): of a live
+                value, the start of its interval, not when it was fetched;
+                of static values, `intensities_time` if set; else null.
             pue:
               type: number
             power_per_core:

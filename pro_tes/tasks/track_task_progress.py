@@ -47,6 +47,7 @@ from pro_tes.accounting import (
     FootprintParameters,
     InvalidLabel,
     backend_parameters,
+    live_intensities,
     record_usage,
 )
 from pro_tes.celery_worker import celery
@@ -1361,7 +1362,9 @@ def _footprint_parameters(worker_id: str, cli: Any) -> FootprintParameters | Non
 
     Returns:
         The values of the backend: its labels `carbon.*` and `energy.*`,
-        else the defaults (cf. :py:func:`pro_tes.accounting.backend_parameters`);
+        else the defaults, with the live carbon intensity of its zone if
+        recent (`custom.accounting.footprint.live`, read from memory, cf.
+        :py:func:`pro_tes.accounting.backend_parameters`);
         `None` if estimates are off (`custom.accounting.footprint.enabled`),
         or the labels are invalid (checked at startup for configured
         backends; discovered backends get the labels of their registry
@@ -1372,7 +1375,7 @@ def _footprint_parameters(worker_id: str, cli: Any) -> FootprintParameters | Non
         return None
     labels = {} if cli is None else cli.backend.labels
     try:
-        return backend_parameters(labels, footprint)
+        return backend_parameters(labels, footprint, live_intensities(footprint))
     except InvalidLabel as exc:
         logger.warning("[%s] Footprint of the task not estimated: %s", worker_id, exc)
         return None

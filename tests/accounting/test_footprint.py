@@ -117,7 +117,12 @@ def test_parameters_from_labels() -> None:
     }
     parameters = backend_parameters(labels, Footprint())
     assert parameters == FootprintParameters(
-        zone=None, carbon_intensity=40.0, pue=1.2, power_per_core=8.0, power_per_gb=0.5
+        zone=None,
+        carbon_intensity=40.0,
+        carbon_intensity_source="label",
+        pue=1.2,
+        power_per_core=8.0,
+        power_per_gb=0.5,
     )
 
 
@@ -127,6 +132,8 @@ def test_parameters_zone() -> None:
     parameters = backend_parameters({"carbon.zone": " fi"}, config)
     assert parameters.zone == "FI"
     assert parameters.carbon_intensity == 75.71
+    assert parameters.carbon_intensity_source == "settings"
+    assert parameters.carbon_intensity_time is None
 
 
 def test_parameters_zone_unknown() -> None:

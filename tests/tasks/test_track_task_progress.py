@@ -16,6 +16,7 @@ from foca import get_collection, get_custom_config
 from foca.models.config import Config
 from foca.plugins import Backend
 from foca.plugins.backends import BackendListConfig, RegistryEntry, ServiceEntry
+from foca_plugins.generic.routing.carbon.live import Reading
 from kombu.exceptions import OperationalError
 import mongomock
 from pydantic import ValidationError
@@ -4172,6 +4173,44 @@ def test_footprint_parameters_from_labels(app: FlaskApp) -> None:
     assert parameters is not None
     assert parameters.carbon_intensity == 22.6
     assert track_task_progress._footprint_parameters("w", None) is not None
+
+
+def test_footprint_parameters_live(
+    app: FlaskApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The values of a backend take live carbon intensities of the process.
+
+    From the cache of the settings (cf. `live_intensities`), read only.
+    """
+    config = get_custom_config(CustomConfig)
+    config.accounting = Accounting(
+        enabled=True,
+        footprint=Footprint.model_validate(
+            {"enabled": True, "intensities": {"FI": 75.71}, "live": {"zones": ["FI"]}}
+        ),
+    )
+    fake = SimpleNamespace(
+        get=lambda zone: Reading(
+            intensity=41.5,
+            time=datetime(2026, 12, 15, 11, 0, tzinfo=UTC),
+            source="wattnet",
+        )
+    )
+    used: list[Footprint] = []
+
+    def live(footprint: Footprint) -> SimpleNamespace:
+        used.append(footprint)
+        return fake
+
+    monkeypatch.setattr(track_task_progress, "live_intensities", live)
+    cli = SimpleNamespace(
+        backend=Backend(id="b", url="https://b", labels={"carbon.zone": "fi"})
+    )
+    parameters = track_task_progress._footprint_parameters("w", cli)
+    assert parameters is not None
+    assert parameters.carbon_intensity == 41.5
+    assert parameters.carbon_intensity_source == "wattnet"
+    assert used == [config.accounting.footprint]
 
 
 def test_footprint_parameters_off(app: FlaskApp) -> None:

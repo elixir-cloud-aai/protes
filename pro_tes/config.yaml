@@ -474,11 +474,17 @@ custom:
     # the labels `carbon.zone` or `carbon.intensity`, `energy.pue`,
     # `energy.power_per_core` and `energy.power_per_gb` of each TES instance
     # in `custom.tes.backends`, or else these defaults (Green Algorithms').
-    # `intensities` maps grid zones to gCO2e/kWh; there are no defaults (see
-    # `docs/configuration.md`, Energy and emissions)
+    # `intensities` maps grid zones to gCO2e/kWh; there are no defaults;
+    # `intensities_time` is the time that they refer to. `live` (off: null)
+    # takes recent live values of zones from Wattnet, with the settings of
+    # the carbon routing plugins of foca-plugins (credentials from
+    # environment variables or files only; see `docs/configuration.md`,
+    # Energy and emissions, and Live carbon intensity)
     footprint:
       enabled: false
       intensities: {}
+      intensities_time: null
+      live: null
       pue: 1.56
       power_per_core: 12.0
       power_per_gb: 0.3725

@@ -60,6 +60,7 @@ ONE_TASK = {
     "g_co2e": 0,
     "energy_tasks": 0,
     "g_co2e_tasks": 0,
+    "g_co2e_live_tasks": 0,
     **NO_TRANSFER,
 }
 
@@ -292,6 +293,7 @@ def test_get_usage_aggregate(
         "g_co2e": None,
         "energy_tasks": 0,
         "g_co2e_tasks": 0,
+        "g_co2e_live_tasks": 0,
         # sums of estimates over fewer tasks with one than the minimum
         **NO_TRANSFER,
         **dict.fromkeys(

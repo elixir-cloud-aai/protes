@@ -64,6 +64,7 @@ from pro_tes.accounting.footprint import (
     InvalidLabel,
     backend_parameters,
     check_labels,
+    live_intensities,
 )
 from pro_tes.accounting.record import record_usage, usage_record
 from pro_tes.accounting.report import (
@@ -85,6 +86,7 @@ __all__ = [
     "backend_parameters",
     "check_labels",
     "execution_reports",
+    "live_intensities",
     "own_usage_totals",
     "record_usage",
     "task_usage",
