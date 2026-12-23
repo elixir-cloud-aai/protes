@@ -8,6 +8,9 @@ from typing import Any
 
 from foca import get_collection, get_custom_config
 from foca.plugins import PluginHost
+from foca.plugins.config import PluginsConfig
+from foca.plugins.loader import LoadedPlugin
+from foca_plugins.tes.data.placement import Placement, PlacementConfig
 from pymongo.collection import Collection
 import pytest
 import requests
@@ -16,7 +19,7 @@ import tes
 from pro_tes.accounting import Accounting
 from pro_tes.config_models import CustomConfig
 from pro_tes.events import source as event_source
-from pro_tes.stages import FIRST, StageFinished, hooks, source
+from pro_tes.stages import FIRST, StageFinished, history, hooks, source
 from pro_tes.tasks import track_task_progress as tracking
 from tests.conftest import DB
 from tests.events.test_delivery import GOT, Recorder, WithoutHook, make_host
@@ -368,6 +371,142 @@ def test_unrelayable_stage(
     assert stored(tasks)["task"]["state"] == "COMPLETE"
 
 
+# Settings of the data placement plugin: the logical work dir and two Nodes
+PLACEMENT = {
+    "prefix": "s3://work/",
+    "nodes": {
+        "node-a": {"prefix": "s3://node-a-work/"},
+        "node-b": {"prefix": "s3://node-b-work/"},
+    },
+}
+
+
+# Provenance of a task for which the stager and the placement plugin ran
+PLACEMENT_RAN = {"sha256:1": "a.stager", "sha256:2": "tes.data.placement"}
+
+
+@pytest.fixture
+def placement_host(monkeypatch: pytest.MonkeyPatch) -> Iterator[PluginHost]:
+    """Plugin host of the worker with a stager and the data placement plugin."""
+    conf = PluginsConfig.model_validate(
+        {
+            "available": {"a.stager": {}, "tes.data.placement": {}},
+            "pipeline": [{"id": "step", "plugin": "a.stager"}],
+        }
+    )
+    plugins: dict[str, tuple[type[Any], Any]] = {
+        "a.stager": (Stager, Stager.Config()),
+        "tes.data.placement": (Placement, PlacementConfig.model_validate(PLACEMENT)),
+    }
+    loaded = {
+        plugin_id: LoadedPlugin(
+            id=plugin_id,
+            cls=cls,
+            instance=cls(plugin_id, config),
+            distribution=None,
+            version=None,
+            entry_point=f"tests:{cls.__name__}",
+            record_digest=None,
+            available=conf.available[plugin_id],
+        )
+        for plugin_id, (cls, config) in plugins.items()
+    }
+    plugin_host = PluginHost(conf, api="tes", plugins=loaded)
+    classes = {key: loaded.cls for key, loaded in plugin_host.plugins.items()}
+    monkeypatch.setattr(source, "get_host", lambda: plugin_host)
+    monkeypatch.setattr(hooks, "plugin_classes", lambda: (None, classes))
+    yield plugin_host
+    plugin_host.close()
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"inputs": [{"url": "s3://work/run1/a.bam", "path": "/in/a.bam"}]},
+        # the logical prefix as the plugin normalizes it, and with credentials
+        # that proTES removes
+        {"inputs": [{"url": "S3://Work/run1/a.bam", "path": "/in/a.bam"}]},
+        {"inputs": [{"url": "s3://key:secret@work/run1/a.bam", "path": "/in"}]},
+        {"outputs": [{"url": "s3://work/run1/b.bam", "path": "/out/b.bam"}]},
+        # below the logical prefix, but with a path the plugin refuses
+        {"inputs": [{"url": "s3://work/run1/../../x", "path": "/in/x"}]},
+    ],
+)
+def test_next_stage_with_logical_urls_refused(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    placement_host: PluginHost,
+    forwarded: SimpleNamespace,
+    caplog: pytest.LogCaptureFixture,
+    files: dict[str, Any],
+) -> None:
+    """A next stage with URLs in the logical work dir isn't sent (#625).
+
+    The pipeline, and so the data placement plugin, doesn't run for later
+    stages: their logical URLs would reach the backend unresolved, and
+    their outputs wouldn't be indexed. The task ends as `SYSTEM_ERROR`, as
+    its owner would otherwise get the first stage's result.
+    """
+    staged(tasks, plugins=PLACEMENT_RAN)
+    ANSWERS["a.stager"] = {
+        "next_stage": {"name": "normal", "task": {**NEXT_TASK, **files}}
+    }
+    track(scheduled)
+    assert not forwarded.requests
+    document = stored(tasks)
+    assert document["task"]["state"] == "SYSTEM_ERROR"
+    assert document["tracking"]["poll"] == "ended"
+    message = document["task"]["logs"][-1]["system_logs"][-1]
+    assert "refused stage 'normal'" in message
+    assert "logical work dir" in message
+    assert "secret" not in message
+    assert "secret" not in caplog.text
+
+
+def test_next_stage_without_placement_sent(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    placement_host: PluginHost,
+    forwarded: SimpleNamespace,
+) -> None:
+    """A next stage of a task for which the placement plugin didn't run is sent.
+
+    E.g., a task that chose a preset without it: its first stage went out
+    with the same URLs, unresolved.
+    """
+    staged(tasks)
+    files = {"inputs": [{"url": "s3://work/run1/a.bam", "path": "/in/a.bam"}]}
+    ANSWERS["a.stager"] = {
+        "next_stage": {"name": "normal", "task": {**NEXT_TASK, **files}}
+    }
+    track(scheduled)
+    assert len(forwarded.requests) == 1
+    assert stored(tasks)["task"]["state"] == "COMPLETE"
+
+
+def test_next_stage_with_physical_urls_sent(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    placement_host: PluginHost,
+    forwarded: SimpleNamespace,
+) -> None:
+    """A next stage with URLs of a Node's storage only is sent."""
+    staged(tasks, plugins=PLACEMENT_RAN)
+    files = {
+        "inputs": [
+            {"url": "s3://node-a-work/run1/a.bam", "path": "/in/a.bam"},
+            {"content": "inline", "path": "/in/inline.txt"},
+        ],
+        "outputs": [{"url": "s3://node-a-work/run1/b.bam", "path": "/out/b.bam"}],
+    }
+    ANSWERS["a.stager"] = {
+        "next_stage": {"name": "normal", "task": {**NEXT_TASK, **files}}
+    }
+    track(scheduled)
+    assert len(forwarded.requests) == 1
+    assert stored(tasks)["task"]["state"] == "COMPLETE"
+
+
 def test_cancel_before_next_stage(
     tasks: Collection[dict[str, Any]],
     scheduled: list[dict[str, Any]],
@@ -658,7 +797,7 @@ def test_without_earlier_stages(tasks: Collection[dict[str, Any]]) -> None:
     """The final view of a task without earlier stages is used as it is."""
     staged(tasks)
     response = SimpleNamespace(state="COMPLETE", logs=[])
-    assert source.with_earlier_stages(tasks, ARGS["worker_id"], response) is response
+    assert history.with_earlier_stages(tasks, ARGS["worker_id"], response) is response
 
 
 class _Unserializable:
@@ -676,7 +815,7 @@ class _Unserializable:
 @pytest.mark.parametrize("value", [None, 1, "not a time"])
 def test_invalid_stored_times(value: Any) -> None:
     """Missing or invalid times of earlier stages count as unknown."""
-    assert source._parsed(value) is None
+    assert history.parsed_time(value) is None
 
 
 def test_unserializable_remote_task() -> None:
@@ -716,6 +855,52 @@ def test_task_finished_once(
     finished = [event for plugin_id, event, _ in GOT if plugin_id == "b.recorder"]
     assert [event.state for event in finished] == ["COMPLETE"]
     assert stored(tasks)["stages"]["number"] == 1
+
+
+def test_task_finished_all_stages_without_accounting(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    forwarded: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without accounting, the event of a staged task covers all stages too.
+
+    As with accounting (cf. `test_usage_of_all_stages`): the start of the
+    first stage, and the run times of both summed.
+    """
+    plugin_host = make_host({"a.stager": Stager, "b.recorder": Recorder})
+    classes = {key: loaded.cls for key, loaded in plugin_host.plugins.items()}
+    monkeypatch.setattr(source, "get_host", lambda: plugin_host)
+    monkeypatch.setattr(hooks, "plugin_classes", lambda: (None, classes))
+    monkeypatch.setattr(event_source, "get_host", lambda: plugin_host)
+    monkeypatch.setattr(event_source, "plugin_classes", lambda: (None, classes))
+    GOT.clear()
+    staged(tasks)
+    client_class.full_logs = {
+        "start_time": START,
+        "end_time": START + timedelta(minutes=10),
+    }
+    forwarded.states = ["COMPLETE"]
+
+    def answer(self: Stager, event: StageFinished, store: Any) -> Any:
+        """Go on after the first stage; the second runs 20 minutes."""
+        client_class.full_logs = {
+            "start_time": START + timedelta(hours=1),
+            "end_time": START + timedelta(hours=1, minutes=20),
+        }
+        return NEXT if event.number == 0 else None
+
+    monkeypatch.setattr(Stager, "on_stage_finished", answer)
+    try:
+        track(scheduled)
+    finally:
+        plugin_host.close()
+    assert not get_custom_config(CustomConfig).accounting.enabled
+    (event,) = [event for plugin_id, event, _ in GOT if plugin_id == "b.recorder"]
+    assert event.start_time == START
+    assert event.end_time == START + timedelta(hours=1, minutes=20)
+    assert event.run_seconds == 1800
 
 
 class Lost(BaseException):
@@ -1155,6 +1340,38 @@ def test_late_final_state_after_tracking_ended(
     assert not forwarded.requests
     assert len(events()) == 1
     assert stored(tasks)["task"]["state"] == "COMPLETE"
+
+
+def test_late_poll_after_refused_stage(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    placement_host: PluginHost,
+    forwarded: SimpleNamespace,
+) -> None:
+    """A late poll keeps a task whose next stage was refused `SYSTEM_ERROR`.
+
+    Unlike after a timeout (cf. `test_late_final_state_after_tracking_ended`),
+    it doesn't store the first stage as final, which the plugin didn't
+    mean to be the task's last.
+    """
+    staged(tasks, plugins=PLACEMENT_RAN)
+    files = {"inputs": [{"url": "s3://work/run1/a.bam", "path": "/in/a.bam"}]}
+    ANSWERS["a.stager"] = {
+        "next_stage": {"name": "normal", "task": {**NEXT_TASK, **files}}
+    }
+    run()
+    assert stored(tasks)["task"]["state"] == "SYSTEM_ERROR"
+    outcome = source.finished(
+        collection=tasks,
+        cli=None,
+        kwargs=dict(ARGS),
+        claim="other-claim",
+        response=SimpleNamespace(state="COMPLETE", logs=[]),
+        full=True,
+    )
+    assert outcome == source.Stale()
+    assert not forwarded.requests
 
 
 def test_late_poll_of_earlier_stage_after_tracking_ended(

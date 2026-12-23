@@ -265,7 +265,9 @@ expect: at the defaults, one user can fill about 4.6 MB of it (see the
 docs). Let clients use the logical prefix only once all pods run the new
 values (old pods forward logical URLs unchanged during the rollout), and
 with client pipelines, put the step into `plugins.clientPipelines.prepend`
-too. For example:
+too. The physical work dir at each Node is shared by all users (the
+per-user index is no access control), and the plugin doesn't combine with
+stage plugins yet (see the docs). For example:
 
 ```yaml
 plugins:
@@ -373,7 +375,7 @@ never appear in values files or ConfigMaps.
 | `broker.existingSecret` (required) | `broker-url`, optionally `result-backend`; `username`, `password` (bundled RabbitMQ only) | RabbitMQ; the app, the worker and Flower (`CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`) |
 | `flower.existingSecret` (if `flower.enabled`) | `basic-auth` (`<user>:<password>`) | Flower (`FLOWER_BASIC_AUTH`) |
 | `pluginStore.existingSecret` (optional) | `store-key-secret` | the app and the worker (`FOCA_PLUGINS_STORE_KEY_SECRET`, the key of the hashes that plugins store) |
-| any, via `protes.extraEnv` | any | the app and the worker |
+| any, via `protes.extraEnv` | any | the app and the worker (for example, `WATTNET_CLIENT_ID` and `WATTNET_CLIENT_SECRET` for live carbon intensities, see below) |
 
 `protes.extraEnv` adds environment variables to the app's and the worker's
 containers (Kubernetes `EnvVar`s), e.g., credentials of proTES for the TES
@@ -419,6 +421,30 @@ restart the app and the worker (see below), then revoke the old key at the
 TES instance (see [API keys of TES
 instances](https://github.com/elixir-cloud-aai/protes/blob/dev/docs/access-control.md#api-keys-of-tes-instances),
 also on task ownership at the TES instance).
+
+Credentials of [live carbon
+intensities](https://github.com/elixir-cloud-aai/protes/blob/dev/docs/configuration.md#live-carbon-intensity)
+(Wattnet's OAuth 2.0 client credentials, for the estimates of
+`config.custom.accounting.footprint.live` and the carbon routing plugins'
+`live`) come from a Secret too, never from `config`: pass its keys as
+`WATTNET_CLIENT_ID` and `WATTNET_CLIENT_SECRET`, the variables that both
+read by default, to the app and the worker (the worker estimates the
+footprints), for example:
+
+```yaml
+protes:
+  extraEnv:
+  - name: WATTNET_CLIENT_ID
+    valueFrom:
+      secretKeyRef:
+        name: protes-wattnet
+        key: client-id
+  - name: WATTNET_CLIENT_SECRET
+    valueFrom:
+      secretKeyRef:
+        name: protes-wattnet
+        key: client-secret
+```
 
 Set `pluginStore.existingSecret` if plugins keep their store in the
 database and it holds personal data: `ctx.store.key_for()` then keys its

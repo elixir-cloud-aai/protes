@@ -28,6 +28,7 @@ import yaml
 
 from pro_tes import app as app_module
 from pro_tes.app import init_app
+from pro_tes.events.source import _plugins
 from tests.conftest import DB, OTHER_USER, make_headers, set_overlays
 from tests.ga4gh.tes.conftest import (
     BASE_PATH,
@@ -318,6 +319,9 @@ def test_logical_inputs_resolved_by_index(
     assert [i.url for i in relayed_task.inputs] == ["s3://node-a-work/run/1/out.txt"]
     document = stored(mongo_client, second.get_json()["id"])
     assert [i["url"] for i in document["task"]["inputs"]] == ["s3://work/run/1/out.txt"]
+    # the provenance names the plugin, so that later stages are checked
+    # against its logical work dir (cf. `pro_tes.stages.source`)
+    assert PLUGIN in _plugins(document)
     other = client.post(
         f"{BASE_PATH}/tasks",
         json=task(inputs=["s3://work/run/1/out.txt"]),

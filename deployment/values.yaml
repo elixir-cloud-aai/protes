@@ -84,6 +84,14 @@ config:
     #     enabled: true
     #     intensities:
     #       SE: 22.6
+    #       FI: 75.71
+    #     # Example: live carbon intensities from Wattnet, which take
+    #     # precedence while recent (credentials from a Secret as
+    #     # WATTNET_CLIENT_ID and WATTNET_CLIENT_SECRET via
+    #     # `protes.extraEnv`, never here; see deployment/README.md, Secrets,
+    #     # and docs/configuration.md, Live carbon intensity)
+    #     live:
+    #       zones: [FI]
     # Example: seconds that each call of a plugin's hook `on_task_finished`
     # may take (default: 5; see docs/plugins.md, Finished tasks)
     # task_events:
@@ -249,7 +257,9 @@ plugins:
   #   # `budget_window` (default 86400) must be at most the store's `maxTtl`
   #   # for it (else `config.plugins.defaults.store.max_ttl`, default 30
   #   # days), else every task fails; set `pluginStore.existingSecret`. Add
-  #   # it to `pipeline`, too (see below)
+  #   # it to `pipeline`, too (see below). The physical work dir is shared
+  #   # by all users: the per-user index is no access control. Next stages
+  #   # of stage plugins with URLs in the logical work dir are refused
   #   tes.data.placement:
   #     distribution: foca-plugin-tes-data-placement
   #     config:
