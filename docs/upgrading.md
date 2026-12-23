@@ -83,15 +83,36 @@ hold an allocation-based estimate of their energy and emissions, from the
 labels `carbon.zone`, `carbon.intensity`, `energy.pue`,
 `energy.power_per_core` and `energy.power_per_gb` of their TES instances
 (see [Energy and emissions](configuration.md#energy-and-emissions)). It is
-off by default; earlier records get no estimate. With estimates on, proTES
-refuses to start if a configured entry of `custom.tes.backends` has one of
-the numeric labels with an invalid value (e.g., `energy.pue: "0.9"`).
-Instances of 0.10.0 refuse the new settings: add
-`custom.accounting.footprint` to a config that they share only once no
-instance of 0.10.0 runs anymore.
+off by default; earlier records get no estimate. The carbon intensity of
+an estimate comes from a recent live value of the TES instance's grid
+zone, if `custom.accounting.footprint.live` is set (Wattnet, with the
+settings of the carbon routing plugins' `live`; off by default);
+otherwise from the label `carbon.intensity`, then from `intensities`.
+Each estimate records the value with its source and time
+(`carbon_intensity_source`, `carbon_intensity_time`; see [Energy and
+emissions](configuration.md#energy-and-emissions)). To use live values:
+
+1. Create a Wattnet API credential (OAuth 2.0 client credentials).
+2. Store it in a Secret and pass its keys as `WATTNET_CLIENT_ID` and
+   `WATTNET_CLIENT_SECRET` to the app and the worker (with the Helm
+   chart, `protes.extraEnv` with `valueFrom.secretKeyRef`).
+3. Set `live.zones` to Wattnet's codes of the zones of the TES instances'
+   `carbon.zone` labels, and keep `intensities` as the fallback.
+
+Each worker process sends one request per zone and refresh, on the same
+rate limit of the account (60 per minute) as the routing plugins: raise
+`live.request_interval` with many worker processes. With estimates on,
+proTES refuses to start if a configured entry of `custom.tes.backends`
+has one of the numeric labels with an invalid value (for example,
+`energy.pue: "0.9"`). Instances of 0.10.0 refuse the new settings
+(`custom.accounting.footprint`, with `live` and `intensities_time`): add
+them to a config that they share only once no instance of 0.10.0 runs
+anymore.
 
 **New fields of `GET /usage`:** every total also holds `energy_kwh`,
-`g_co2e`, `energy_tasks` and `g_co2e_tasks` (0 without estimates; in the
+`g_co2e`, `energy_tasks`, `g_co2e_tasks` and `g_co2e_live_tasks` (the
+tasks of `g_co2e_tasks` whose estimate used a live carbon intensity; 0
+without estimates; in the
 anonymous totals of admins, the sums are `null` over fewer estimated tasks
 than `min_aggregate_tasks`). Clients that refuse unknown fields need an
 update.
