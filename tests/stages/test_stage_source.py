@@ -1342,6 +1342,38 @@ def test_late_final_state_after_tracking_ended(
     assert stored(tasks)["task"]["state"] == "COMPLETE"
 
 
+def test_late_poll_after_refused_stage(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    placement_host: PluginHost,
+    forwarded: SimpleNamespace,
+) -> None:
+    """A late poll keeps a task whose next stage was refused `SYSTEM_ERROR`.
+
+    Unlike after a timeout (cf. `test_late_final_state_after_tracking_ended`),
+    it doesn't store the first stage as final, which the plugin didn't
+    mean to be the task's last.
+    """
+    staged(tasks, plugins=PLACEMENT_RAN)
+    files = {"inputs": [{"url": "s3://work/run1/a.bam", "path": "/in/a.bam"}]}
+    ANSWERS["a.stager"] = {
+        "next_stage": {"name": "normal", "task": {**NEXT_TASK, **files}}
+    }
+    run()
+    assert stored(tasks)["task"]["state"] == "SYSTEM_ERROR"
+    outcome = source.finished(
+        collection=tasks,
+        cli=None,
+        kwargs=dict(ARGS),
+        claim="other-claim",
+        response=SimpleNamespace(state="COMPLETE", logs=[]),
+        full=True,
+    )
+    assert outcome == source.Stale()
+    assert not forwarded.requests
+
+
 def test_late_poll_of_earlier_stage_after_tracking_ended(
     tasks: Collection[dict[str, Any]], client_class: type[FakeClient]
 ) -> None:

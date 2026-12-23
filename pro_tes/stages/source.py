@@ -320,6 +320,36 @@ def _canceled(response: Any) -> Done:
     return Done(attr.evolve(response, state=TesState.CANCELED.value))
 
 
+def _late(
+    document: dict[str, Any], kwargs: dict[str, Any], response: Any, full: bool
+) -> Outcome:
+    """Get what follows a finished stage after proTES ended the tracking.
+
+    A late poll stores the final state of the current stage that the
+    backend reports, also after proTES ended the tracking (e.g., as
+    `SYSTEM_ERROR` after a timeout), but starts no further stage.
+
+    Args:
+        document: Stored task.
+        kwargs: Arguments of the poll.
+        response: The finished remote task.
+        full: Whether `response` is in the view `FULL`.
+
+    Returns:
+        `Done` with the stage; `Stale` if the poll is of an earlier stage,
+        or if the plugins ask for a next stage that proTES refuses (cf.
+        :py:func:`_go_on`): the task then stays `SYSTEM_ERROR`, and doesn't
+        finish with a stage that wasn't meant to be its last.
+    """
+    if (document.get("tes_endpoint") or {}).get("task_id") != kwargs["remote_task_id"]:
+        return Stale()
+    answer = _ask(document, kwargs, response, full)
+    if isinstance(answer, NextStage) and _refused(answer, document, kwargs):
+        return Stale()
+    keep = answer.keep if isinstance(answer, Finish) else None
+    return Done(response if keep is None else _with_executor_logs(response, keep))
+
+
 def finished(
     collection: Collection[dict[str, Any]],
     cli: Any,
@@ -354,16 +384,7 @@ def finished(
     if document is None:
         return Stale()
     if (document.get("tracking") or {}).get("poll") == TRACKING_ENDED:
-        # a late poll stores the final state of the current stage that the
-        # backend reports, also after proTES ended the tracking (e.g., as
-        # `SYSTEM_ERROR` after a timeout), but starts no further stage
-        if (document.get("tes_endpoint") or {}).get("task_id") != kwargs[
-            "remote_task_id"
-        ]:
-            return Stale()
-        answer = _ask(document, kwargs, response, full)
-        keep = answer.keep if isinstance(answer, Finish) else None
-        return Done(response if keep is None else _with_executor_logs(response, keep))
+        return _late(document, kwargs, response, full)
     blocked = _blocked(document, kwargs)
     if blocked is not None:
         return blocked
@@ -612,6 +633,29 @@ def _go_on(
         claim=claim,
         response=response,
         stage=_Next(answer=answer, number=number, task=outbound, stages=stages),
+    )
+
+
+def _refused(
+    answer: NextStage, document: dict[str, Any], kwargs: dict[str, Any]
+) -> bool:
+    """Check whether a next stage is refused for URLs in a logical work dir.
+
+    Args:
+        answer: The plugin's answer.
+        document: Stored task.
+        kwargs: Arguments of the poll.
+
+    Returns:
+        Whether the next stage can be relayed, and has URLs in the logical
+        work dir of a data placement plugin that ran for the task (cf.
+        :py:func:`_logical_plugin`).
+    """
+    host = get_host()
+    outbound = _outbound(answer, document, host.conf.tags.prefix, kwargs["worker_id"])
+    return (
+        outbound is not None
+        and _logical_plugin(outbound, host, _plugins(document)) is not None
     )
 
 

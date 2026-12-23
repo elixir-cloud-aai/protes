@@ -304,7 +304,8 @@ Rules of the stages:
   delivered again, change nothing. If proTES ended the tracking of a task
   (for example, as `SYSTEM_ERROR` after a timeout), a late poll still
   stores the final state of the current stage, but starts no further
-  stage.
+  stage; not if a plugin asks for a next stage that proTES refuses (see
+  below): the task then stays `SYSTEM_ERROR`.
 - If the task is being canceled when a plugin asks for the next stage (its
   owner canceled it, or proTES did, for example after it was stuck), the
   next stage isn't sent, and the task ends as `CANCELED`; a stage sent
