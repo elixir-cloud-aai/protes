@@ -351,6 +351,9 @@ jobs:
               fi
               python scripts/release_notes.py check "${notes}" 2> notes.txt || status=1
               sed "s/^::error /::${level} /" notes.txt
+          else
+              echo "::${level}::${notes} is missing: the release of v${version} needs curated notes"
+              status=1
           fi
           if [[ "${level}" == "error" ]]; then
               exit "${status}"
