@@ -21,21 +21,39 @@ estimate is labelled as such (`estimate: allocation-based`):
 
 The values of a TES instance are its labels in `custom.tes.backends` (cf.
 :py:data:`LABELS`), the same that the carbon routing plugins of FOCA
-read (`tes.routing.carbon` of foca-plugins), so that routing and
-footprints agree: the carbon intensity (`carbon.intensity`), or else its
-grid zone (`carbon.zone`), a key of `custom.accounting.footprint.intensities`;
-its PUE (`energy.pue`) and power draw (`energy.power_per_core`,
+read (`tes.routing.carbon` of foca-plugins), with the same order of the
+carbon intensity: a live value of its grid zone (`carbon.zone`), if
+`custom.accounting.footprint.live` is set and the value is recent (from
+Wattnet, through the plugins' module of live values, so that both read the
+same source), or else its label `carbon.intensity`, or else the zone's
+static value in `custom.accounting.footprint.intensities`; its PUE
+(`energy.pue`) and power draw (`energy.power_per_core`,
 `energy.power_per_gb`), or else the defaults of
 `custom.accounting.footprint`. Without a carbon intensity, the energy is
-estimated, the emissions are not.
+estimated, the emissions are not. Each estimate records the carbon
+intensity with its source and the time that it refers to.
 """
 
 from collections.abc import Mapping
+from datetime import UTC, datetime
 import math
 import re
+import threading
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+# The live values of the carbon routing plugins of foca-plugins (installed
+# with the train, cf. `pyproject.toml`): their documented interface for
+# other components (e.g., footprints of a gateway), so that routing and
+# footprints read the same source with the same settings
+from foca_plugins.generic.routing.carbon.live import LiveConfig, LiveIntensities
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+)
 
 METHOD = (
     "allocation-based estimate: requested CPU cores and RAM times run time,"
@@ -81,6 +99,15 @@ ZONE_PATTERN = re.compile(r"^[A-Z0-9][A-Z0-9_-]{0,31}$")
 # Watt-seconds (joules) per kilowatt-hour
 JOULES_PER_KWH = 3.6e6
 
+SOURCE_LABEL = "label"
+"""Source of carbon intensities from the label `carbon.intensity`, as the
+carbon routing plugins name it."""
+
+SOURCE_SETTINGS = "settings"
+"""Source of carbon intensities from `intensities` (static values, e.g.,
+yearly averages), as the carbon routing plugins name it."""
+
+
 Zone = Annotated[str, StringConstraints(pattern=ZONE_PATTERN.pattern)]
 
 
@@ -109,6 +136,13 @@ class Footprint(BaseModel):
             without the label `energy.power_per_core`.
         power_per_gb: Power draw per GB of memory, in W/GB, of TES instances
             without the label `energy.power_per_gb`.
+        intensities_time: Time that the values of `intensities` refer to
+            (e.g., the start of the year of yearly averages), recorded with
+            the estimates that use them; unknown if `None`.
+        live: Live carbon intensities of grid zones (the settings `live` of
+            the carbon routing plugins: provider, zones, refresh interval,
+            maximum age, provider settings; credentials only from
+            environment variables or files); off if `None`.
 
     Attributes:
         enabled: Whether the records of finished tasks get estimates.
@@ -116,12 +150,16 @@ class Footprint(BaseModel):
         pue: Default power usage effectiveness.
         power_per_core: Default power draw per CPU core, in W.
         power_per_gb: Default power draw per GB of memory, in W/GB.
+        intensities_time: Time that the values of `intensities` refer to.
+        live: Live carbon intensities of grid zones, if any.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = False
     intensities: dict[Zone, Annotated[float, Field(ge=0, le=MAX_INTENSITY)]] = {}
+    intensities_time: AwareDatetime | None = None
+    live: LiveConfig | None = None
     pue: float = Field(default=1.56, ge=1, le=MAX_PUE)
     power_per_core: float = Field(default=12.0, gt=0, le=MAX_POWER_PER_CORE)
     power_per_gb: float = Field(default=0.3725, ge=0, le=MAX_POWER_PER_GB)
@@ -159,6 +197,13 @@ class FootprintParameters(BaseModel):
         zone: Grid zone (label `carbon.zone`), upper-cased, if set.
         carbon_intensity: Carbon intensity of the grid, in g CO2e/kWh, if
             known.
+        carbon_intensity_source: Source of the carbon intensity: the live
+            provider (e.g., `wattnet`), the label `carbon.intensity`
+            (`label`) or `intensities` (`settings`); `None` if unknown.
+        carbon_intensity_time: Time that the carbon intensity refers to
+            (RFC 3339, UTC), if known: of a live value, the start of its
+            interval (not when it was fetched); of `intensities`, their
+            `intensities_time`.
         pue: Power usage effectiveness of the data centre.
         power_per_core: Power draw per CPU core, in W.
         power_per_gb: Power draw per GB of memory, in W/GB.
@@ -166,6 +211,8 @@ class FootprintParameters(BaseModel):
     Attributes:
         zone: Grid zone, if set.
         carbon_intensity: Carbon intensity of the grid, if known.
+        carbon_intensity_source: Source of the carbon intensity, if known.
+        carbon_intensity_time: Time that the carbon intensity refers to.
         pue: Power usage effectiveness of the data centre.
         power_per_core: Power draw per CPU core, in W.
         power_per_gb: Power draw per GB of memory, in W/GB.
@@ -175,6 +222,8 @@ class FootprintParameters(BaseModel):
 
     zone: str | None = None
     carbon_intensity: float | None = None
+    carbon_intensity_source: str | None = None
+    carbon_intensity_time: str | None = None
     pue: float
     power_per_core: float
     power_per_gb: float
@@ -230,37 +279,138 @@ def _zone(labels: Mapping[str, str]) -> str | None:
     return text.strip().upper() if isinstance(text, str) else None
 
 
+def _time(time: datetime | None) -> str | None:
+    """Format the time of a carbon intensity.
+
+    Args:
+        time: The time, with a time zone, if known.
+
+    Returns:
+        The time in UTC (RFC 3339, `Z`; with fractions of seconds if it has
+        any), or `None`.
+    """
+    if time is None:
+        return None
+    return time.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _intensity(
+    labels: Mapping[str, str],
+    zone: str | None,
+    config: Footprint,
+    live: LiveIntensities | None,
+) -> tuple[float | None, str | None, str | None]:
+    """Get the carbon intensity of a TES instance, as the routing plugins do.
+
+    Args:
+        labels: Labels of the TES instance.
+        zone: Its grid zone, normalized, if set.
+        config: Settings of the estimates.
+        live: Live carbon intensities of the process, if any.
+
+    Returns:
+        The carbon intensity, its source and its time (cf.
+        :py:class:`FootprintParameters`): a live value of the zone of at
+        most `live.max_age`, or else the label `carbon.intensity`, or else
+        the zone's value in `intensities`; all `None` without any.
+
+    Raises:
+        InvalidLabel: The label `carbon.intensity` has an invalid value
+            (also with a live value, as for configured TES instances).
+    """
+    label = _label(labels, LABEL_INTENSITY, 0, MAX_INTENSITY, strict=False)
+    reading = None if live is None or zone is None else live.get(zone)
+    if reading is not None:
+        return reading.intensity, reading.source, _time(reading.time)
+    if label is not None:
+        return label, SOURCE_LABEL, None
+    static = None if zone is None else config.intensities.get(zone)
+    if static is not None:
+        return static, SOURCE_SETTINGS, _time(config.intensities_time)
+    return None, None, None
+
+
 def backend_parameters(
-    labels: Mapping[str, str], config: Footprint
+    labels: Mapping[str, str],
+    config: Footprint,
+    live: LiveIntensities | None = None,
 ) -> FootprintParameters:
     """Get the values of a TES instance: its labels, else the defaults.
 
     Args:
         labels: Labels of the TES instance (`labels` of its entry).
         config: Settings of the estimates (`custom.accounting.footprint`).
+        live: Live carbon intensities of the process (cf.
+            :py:func:`live_intensities`), if any; read from memory only.
 
     Returns:
-        The values; the carbon intensity is that of the label
-        `carbon.intensity`, or else of the zone of `carbon.zone` in
-        `intensities`, or else unknown (`None`).
+        The values; the carbon intensity is a recent live value of the zone
+        of `carbon.zone`, or else that of the label `carbon.intensity`, or
+        else of the zone in `intensities`, or else unknown (`None`), with
+        its source and time.
 
     Raises:
         InvalidLabel: A label has an invalid value.
     """
     zone = _zone(labels)
-    intensity = _label(labels, LABEL_INTENSITY, 0, MAX_INTENSITY, strict=False)
-    if intensity is None and zone is not None:
-        intensity = config.intensities.get(zone)
+    intensity, source, time = _intensity(labels, zone, config, live)
     pue = _label(labels, LABEL_PUE, 1, MAX_PUE, strict=False)
     per_core = _label(labels, LABEL_POWER_PER_CORE, 0, MAX_POWER_PER_CORE, strict=True)
     per_gb = _label(labels, LABEL_POWER_PER_GB, 0, MAX_POWER_PER_GB, strict=False)
     return FootprintParameters(
         zone=zone,
         carbon_intensity=intensity,
+        carbon_intensity_source=source,
+        carbon_intensity_time=time,
         pue=config.pue if pue is None else pue,
         power_per_core=config.power_per_core if per_core is None else per_core,
         power_per_gb=config.power_per_gb if per_gb is None else per_gb,
     )
+
+
+_LIVE: tuple[str, LiveIntensities] | None = None
+"""Live carbon intensities of this process, with their settings (as JSON)."""
+
+_LIVE_LOCK = threading.Lock()
+
+
+def live_intensities(config: Footprint) -> LiveIntensities | None:
+    """Get the live carbon intensities of this process, started.
+
+    One cache per process (a daemon thread refreshes it; after a fork, the
+    next call starts it in the child), created on first use from the
+    settings, and created anew if they change (the old one is closed). Its
+    values are read from memory: estimates never wait on the network.
+
+    Args:
+        config: Settings of the estimates (`custom.accounting.footprint`).
+
+    Returns:
+        The cache; `None` if live values are off (`live` not set), after
+        stopping the cache of earlier settings, if any.
+    """
+    global _LIVE  # noqa: PLW0603 (one cache per process)
+    if config.live is None:
+        close_live_intensities()
+        return None
+    key = config.live.model_dump_json()
+    with _LIVE_LOCK:
+        if _LIVE is None or _LIVE[0] != key:
+            if _LIVE is not None:
+                _LIVE[1].close()
+            _LIVE = (key, LiveIntensities.from_config(config.live))
+        live = _LIVE[1]
+    live.start()  # nothing if it runs
+    return live
+
+
+def close_live_intensities() -> None:
+    """Stop the live carbon intensities of this process, if any."""
+    global _LIVE  # noqa: PLW0603 (one cache per process)
+    with _LIVE_LOCK:
+        if _LIVE is not None:
+            _LIVE[1].close()
+        _LIVE = None
 
 
 def check_labels(labels: Mapping[str, str]) -> None:

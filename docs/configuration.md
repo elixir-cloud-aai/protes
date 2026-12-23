@@ -1052,9 +1052,14 @@ counts 0.
 The values of each TES instance are labels of its entry in
 `custom.tes.backends` (for TES instances discovered in a service registry,
 of the registry's entry), the same that the carbon routing plugins of FOCA
-read (`tes.routing.carbon` of foca-plugins), so that routing and footprints
-agree. Labels are strings (numbers written as such, e.g., `"1.2"`) and
-public in the service info (unless `service_info.list_backends` is off).
+read (`tes.routing.carbon` of foca-plugins). Routing and footprints use the
+same values only if you give both the same settings: the same static
+`intensities` and, for [live carbon intensities](#live-carbon-intensity),
+the same `live` settings. Even then, a footprint may use another live value
+than the routing of its task did: the routing used the value when the task
+was created, the footprint uses the newest one when the task finished, and
+each process refreshes its values on its own. Labels are strings (numbers
+written as such, for example, `"1.2"`) and public in the service info (unless `service_info.list_backends` is off).
 With estimates on, proTES refuses to start if a configured entry has an
 invalid value; a discovered TES instance with an invalid value gets no
 estimate (logged as `Footprint of the task not estimated`). A zone that
@@ -1064,7 +1069,7 @@ known carbon intensity, as for the carbon routing plugins.
 | Label | Unit | Description |
 | --- | --- | --- |
 | `carbon.zone` | | grid zone of the TES instance, a key of `intensities` (e.g., a country code), compared without regard to case and surrounding spaces |
-| `carbon.intensity` | gCO2e/kWh, 0 to 5000 | carbon intensity of its electricity; takes precedence over `carbon.zone`, e.g., for a data centre with its own supply |
+| `carbon.intensity` | gCO2e/kWh, 0 to 5000 | carbon intensity of its electricity; takes precedence over the zone's entry in `intensities`, for example, for a data centre with its own supply, but not over a live value of the zone (see [Live carbon intensity](#live-carbon-intensity)) |
 | `energy.pue` | 1 to 10 | power usage effectiveness of its data centre; default `pue` |
 | `energy.power_per_core` | W, above 0 to 1000 | power draw per CPU core, e.g., the CPU's TDP divided by its cores; default `power_per_core` |
 | `energy.power_per_gb` | W/GB, 0 to 100 | power draw per GB of memory; default `power_per_gb` |
@@ -1076,6 +1081,8 @@ known carbon intensity, as for the carbon routing plugins.
 | `pue` | `1.56` | PUE of TES instances without `energy.pue` |
 | `power_per_core` | `12.0` | power draw per core, in W, of TES instances without `energy.power_per_core` |
 | `power_per_gb` | `0.3725` | power draw per GB of memory, in W/GB, of TES instances without `energy.power_per_gb` |
+| `intensities_time` | `null` | time that the values of `intensities` refer to, a date-time with a time zone (for example, `2024-01-01T00:00:00Z` for the yearly averages of 2024), recorded with each estimate that uses them (`carbon_intensity_time`); unknown if `null` |
+| `live` | `null` | live carbon intensities of grid zones (see [Live carbon intensity](#live-carbon-intensity)); off if `null` |
 
 The defaults are those of Green Algorithms, as in the carbon routing
 plugins: PUE 1.56, the global average of the [Uptime Institute's 2024
@@ -1116,9 +1123,115 @@ European countries:
 
 Each record holds the estimate with the values it used (`footprint`, see
 [Usage of a task](api.md#usage-of-a-task)), so later changes of the values
-don't change earlier estimates. Records of tasks that finished while
+don't change earlier estimates. The carbon intensity comes with its source
+(`carbon_intensity_source`: `wattnet` for a live value, `label` for the
+label `carbon.intensity`, `settings` for `intensities`) and the time that
+it refers to (`carbon_intensity_time`: of a live value, the start of its
+15-minute interval, not when it was fetched; for `intensities`, their
+`intensities_time`; else `null`). Records of tasks that finished while
 estimates were off, or before proTES 0.11.0, have none, and count 0 in the
 sums (`energy_tasks` and `g_co2e_tasks` count the tasks with estimates).
+
+#### Live carbon intensity
+
+With `live`, the estimates take the carbon intensity of the grid zones that
+it lists from a live source, as the carbon routing plugins do with their
+setting `live` (foca-plugins 0.5.0; proTES uses their module of live
+values, so the settings, the source and the order are the same). The first
+source is [Wattnet](https://wattnet.eu), a service of the Spanish National
+Research Council (CSIC) that computes the carbon intensity of electricity
+per ENTSO-E zone in 15-minute steps.
+
+```yaml
+custom:
+  accounting:
+    enabled: true
+    footprint:
+      enabled: true
+      # the fallback: yearly averages of 2024 (see "Data" above)
+      intensities: {FI: 75.71, CZ: 480.57, DE: 333.77, FR: 33.44}
+      intensities_time: "2024-01-01T00:00:00Z"
+      live:
+        provider: wattnet
+        zones: [FI, CZ, DE, FR]
+        # refresh_interval: 900
+        # max_age: 10800
+        wattnet:
+          client_id_file: /var/run/secrets/wattnet/client_id
+          client_secret_file: /var/run/secrets/wattnet/client_secret
+```
+
+- **Which value:** for a TES instance whose `carbon.zone` has a live value
+  at most `max_age` (3 hours) old when the task finishes, counted from the
+  time that the value refers to, the live value counts; otherwise the label
+  `carbon.intensity`, then the zone's entry in `intensities`; without any,
+  the task gets the energy only (unrated). A TES instance with
+  `carbon.intensity` and no `carbon.zone` always keeps its label. Keep
+  static values for all zones as the fallback. Wattnet's newest values are
+  about an hour old or more, as ENTSO-E's data are due within an hour after
+  each period.
+- **Refresh:** each Celery worker process refreshes all zones of
+  `live.zones` in a background thread, from when it starts (after 1 to 5
+  seconds), then every `refresh_interval` (15 minutes, plus up to 10% at
+  random). The estimates read the newest values from memory: a task never
+  waits on Wattnet to finish, and tasks that finish before the first
+  refresh, or while Wattnet fails, get the static values. A failed request
+  is logged as a warning, without credentials; the zone keeps its last
+  value until it is older than `max_age`, and the next refresh comes sooner
+  (after 1 minute at first, doubling up to `refresh_interval`). Requests go
+  through FOCA's guarded HTTP client (`https` only, public addresses, no
+  redirects), each within `live.wattnet.timeout` (10 seconds).
+- **Zones:** use Wattnet's codes ([zone
+  list](https://github.com/wattnet/wattnet-docs/blob/main/docs/methodology/zone-definition.md#current-zone-list))
+  in `live.zones`, `carbon.zone` and `intensities`: mostly country codes,
+  but, for example, `SE3`, not `SE`, for Stockholm.
+- **Credentials:** an account at Wattnet's [developer
+  portal](https://developers.wattnet.eu) and an API credential (OAuth 2.0
+  client credentials). proTES reads the client ID and secret from the
+  environment variables `WATTNET_CLIENT_ID` and `WATTNET_CLIENT_SECRET`
+  (names in `live.wattnet.client_id_env` and
+  `live.wattnet.client_secret_env`), or from files, for example, the keys of
+  a mounted Kubernetes Secret (`live.wattnet.client_id_file`,
+  `live.wattnet.client_secret_file`, which take precedence); never put them
+  in the configuration, which refuses fields for them. With the Helm chart,
+  see [Secrets](deployment.md#secrets).
+  The access token that Wattnet issues is kept in memory and renewed before
+  it expires.
+- **Rate limits:** Wattnet's free level allows 60 requests per minute,
+  counted per account. Each worker process sends one request per zone and
+  refresh, and so does each process of the app that runs a carbon routing
+  plugin with `live` (each plugin on its own): with many worker processes or
+  zones, or the same account for routing, raise `request_interval` (least
+  seconds between two requests of a refresh, default 1) or
+  `refresh_interval`.
+
+| Setting (`custom.accounting.footprint.live.`) | Default | Description |
+| --- | --- | --- |
+| `provider` | `wattnet` | source of the values |
+| `zones` | (required) | 1 to 32 zones to refresh, as in `carbon.zone`, with the provider's codes; compared without regard to case |
+| `refresh_interval` | `900` | seconds between refreshes (60 to 86400) |
+| `max_age` | `10800` | seconds after the time of a value up to which it is used (7200 to 86400); at least 1.1 times `refresh_interval` plus 3600, plus `request_interval` per zone after the first |
+| `request_interval` | `1.0` | least seconds between two requests of a refresh (0 to 60) |
+| `wattnet.scope` | `life-cycle` | scope of Wattnet's carbon footprint: `life-cycle` (with the emissions of building the plants, closer to life-cycle yearly averages) or `operational` |
+| `wattnet.client_id_env`, `wattnet.client_secret_env` | `WATTNET_CLIENT_ID`, `WATTNET_CLIENT_SECRET` | environment variables with the credentials |
+| `wattnet.client_id_file`, `wattnet.client_secret_file` | `null` | files with the credentials; take precedence over the variables |
+| `wattnet.timeout` | `10.0` | seconds per request (above 0 to 60) |
+| `wattnet.api_url`, `wattnet.token_url` | Wattnet's | `https` URLs of the API (version 1) and of the token endpoint |
+
+**Terms of Wattnet's values:** they come under the [Wattnet
+terms](https://wattnet.eu/terms), not an open data licence. Wattnet asks
+for attribution and gives no guarantee of accuracy or availability (it is a
+research tool, not a certified measurement service): attribute the values
+where you show or report estimates that use them, for example,
+"Carbon intensity: Wattnet (wattnet.eu), CSIC". Wattnet was built in the
+GreenDIGIT project (Horizon Europe, grant 101131207), whose funding ends on
+**28 February 2027**; if the service ends, the estimates fall back to the
+static values, and the log warns at each refresh.
+
+**Data transfers:** with `live`, Wattnet (`auth.wattnet.eu` and
+`api.wattnet.eu`, or the URLs set) gets your API credentials and the zones
+of `live.zones`, from each worker process; nothing about tasks, users or
+TES instances.
 
 ### Estimated input data transfers
 

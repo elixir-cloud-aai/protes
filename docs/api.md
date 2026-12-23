@@ -217,7 +217,7 @@ the run time in seconds, and the requested resources times the run time:
      "wall_seconds": 5400.0, "cpu_core_seconds": 10800.0,
      "ram_gb_seconds": 21600.0, "disk_gb_seconds": 54000.0,
      "energy_kwh": 0.35, "g_co2e": 26.5, "energy_tasks": 12,
-     "g_co2e_tasks": 12},
+     "g_co2e_tasks": 12, "g_co2e_live_tasks": 10},
     {"user_id": "client:engine", "acting_for": "alice", "tasks": 3, ...}
   ]
 }
@@ -226,7 +226,12 @@ the run time in seconds, and the requested resources times the run time:
 Each total also holds the sums of the allocation-based estimates of energy
 (`energy_kwh`, kWh) and emissions (`g_co2e`, gCO2e) of the tasks, and the
 numbers of tasks with such estimates (`energy_tasks`, `g_co2e_tasks`; see
-[Energy and emissions](configuration.md#energy-and-emissions)); tasks
+[Energy and emissions](configuration.md#energy-and-emissions)), and of
+those whose estimate of emissions used a live carbon intensity
+(`g_co2e_live_tasks`; the others used static values; in the anonymous
+totals of admins, `null` over fewer live estimates than
+`min_aggregate_tasks`, or with between 1 and that minimum minus 1 static
+ones); tasks
 without an estimate count 0, so the sums are 0 without estimates. These
 are estimates from the requested resources, not measurements.
 
@@ -334,7 +339,7 @@ numbers of tasks tell which sums cover how many tasks:
 The sums are 0 in the totals of a caller's own tasks without estimates. In
 `aggregate`, sums over a subset of the tasks are `null` below
 `min_aggregate_tasks`, also when the other totals are given; the numbers
-of tasks are always given:
+of tasks are always given, except `g_co2e_live_tasks` (see below):
 
 - all sums of estimates, if fewer tasks than the minimum have an estimate
   (`transfer_tasks`);
@@ -342,7 +347,11 @@ of tasks are always given:
   than the minimum have a known site (`transfer_site_tasks`), or if between
   1 and the minimum minus 1 tasks with an estimate have no known site
   (`transfer_tasks - transfer_site_tasks`): otherwise `input_bytes` minus
-  the site sums would give the bytes of those few tasks.
+  the site sums would give the bytes of those few tasks;
+- `g_co2e_live_tasks`, the number of live estimates (a count that is
+  withheld too), if fewer tasks than the minimum have one, or if between 1
+  and the minimum minus 1 estimates are static (`g_co2e_tasks -
+  g_co2e_live_tasks`); so it is also `null` while live values are off.
 
 The other sums cover all tasks with an estimate, so no difference of them
 singles out fewer tasks. For example, at the default minimum of 5, with 6
@@ -391,8 +400,11 @@ give `404 Not Found`. Times are date-times of RFC 3339, in UTC:
   "footprint": {
     "estimate": "allocation-based",
     "method": "allocation-based estimate: requested CPU cores and RAM times run time, ...",
-    "parameters": {"zone": "SE", "carbon_intensity": 22.6, "pue": 1.56,
-                   "power_per_core": 12.0, "power_per_gb": 0.3725},
+    "parameters": {"zone": "FI", "carbon_intensity": 22.6,
+                   "carbon_intensity_source": "wattnet",
+                   "carbon_intensity_time": "2026-11-13T09:45:00Z",
+                   "pue": 1.56, "power_per_core": 12.0,
+                   "power_per_gb": 0.3725},
     "energy_kwh": 0.0397644,
     "g_co2e": 0.89867544
   },
@@ -409,7 +421,11 @@ emissions](configuration.md#energy-and-emissions), with the values of the
 TES instance that it used; `null` if none was made (estimates off, unknown
 run time or no valid requested CPU cores, invalid labels of a discovered
 TES instance, or recorded by an earlier version of proTES). `g_co2e` is `null` if the carbon intensity of the TES instance is
-unknown.
+unknown. The carbon intensity comes with its source
+(`carbon_intensity_source`: `wattnet`, `label` or `settings`, or `null`)
+and the time that it refers to (`carbon_intensity_time`, or `null`); both
+are missing in estimates recorded by development builds before these fields
+existed.
 
 `input_transfer_estimate` is the [estimate of the input data that the task
 moved between sites](configuration.md#estimated-input-data-transfers):
