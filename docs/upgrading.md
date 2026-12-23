@@ -89,8 +89,8 @@ zone, if `custom.accounting.footprint.live` is set (Wattnet, with the
 settings of the carbon routing plugins' `live`; off by default);
 otherwise from the label `carbon.intensity`, then from `intensities`.
 Each estimate records the value with its source and time
-(`carbon_intensity_source`, `carbon_intensity_time`; see [Energy and
-emissions](configuration.md#energy-and-emissions)). To use live values:
+(`carbon_intensity_source`, `carbon_intensity_time`; see [Live carbon
+intensity](configuration.md#live-carbon-intensity)). To use live values:
 
 1. Create a Wattnet API credential (OAuth 2.0 client credentials).
 2. Store it in a Secret and pass its keys as `WATTNET_CLIENT_ID` and

@@ -23,7 +23,13 @@ from tests.conftest import DB
 
 START = datetime(2026, 11, 1, tzinfo=UTC)
 # Totals of the estimates of tasks without estimates
-NO_ESTIMATES = {"energy_kwh": 0, "g_co2e": 0, "energy_tasks": 0, "g_co2e_tasks": 0}
+NO_ESTIMATES = {
+    "energy_kwh": 0,
+    "g_co2e": 0,
+    "energy_tasks": 0,
+    "g_co2e_tasks": 0,
+    "g_co2e_live_tasks": 0,
+}
 # Fields of totals with the estimates of moved input data, without estimates
 NO_TRANSFER = {
     "transfer_tasks": 0,
@@ -129,6 +135,68 @@ def test_totals_of_estimates(usage: Collection[dict[str, Any]]) -> None:
     assert total["energy_tasks"] == 2
     assert total["g_co2e"] == 20.0
     assert total["g_co2e_tasks"] == 1
+
+
+def test_totals_of_live_estimates(usage: Collection[dict[str, Any]]) -> None:
+    """Estimates of emissions with live carbon intensities are counted (#626).
+
+    Those whose intensity came from a live provider (Wattnet); static values
+    (labels, `intensities`) and records of earlier versions are not.
+    """
+    base = {
+        "user_id": "erin",
+        "timed": True,
+        "finished_at": START,
+        **dict.fromkeys(SUMMED, 0.0),
+    }
+
+    def footprint(source: str | None) -> dict[str, Any]:
+        return {"parameters": {"carbon_intensity_source": source}}
+
+    usage.insert_many(
+        [
+            {**base, "_id": "L1", "g_co2e": 2.0, "footprint": footprint("wattnet")},
+            {**base, "_id": "L2", "g_co2e": 3.0, "footprint": footprint("settings")},
+            {**base, "_id": "L3", "g_co2e": 4.0, "footprint": footprint("label")},
+            {**base, "_id": "L4", "g_co2e": 5.0, "footprint": {"parameters": {}}},
+            # no emissions: not counted, whatever the source says
+            {**base, "_id": "L5", "g_co2e": None, "footprint": footprint("wattnet")},
+        ]
+    )
+    (total,) = usage_totals(usage, user_id="erin")
+    assert total["g_co2e_tasks"] == 4
+    assert total["g_co2e_live_tasks"] == 1
+    aggregate = aggregate_totals(usage, min_tasks=1)
+    assert aggregate["g_co2e_live_tasks"] == 1
+
+
+def test_aggregate_live_tasks_withheld(usage: Collection[dict[str, Any]]) -> None:
+    """The anonymous count of live estimates follows the minimum (#626).
+
+    It is withheld if fewer tasks than the minimum have a live estimate, or
+    if between 1 and the minimum minus 1 estimates are static (the
+    difference to `g_co2e_tasks` would tell); owners' totals keep it.
+    """
+    base = {"user_id": "erin", "timed": True, "finished_at": START}
+    live = {"parameters": {"carbon_intensity_source": "wattnet"}}
+    static = {"parameters": {"carbon_intensity_source": "settings"}}
+    usage.insert_many(
+        [
+            *(
+                {**base, "_id": f"L{n}", "g_co2e": 1.0, "footprint": live}
+                for n in range(3)
+            ),
+            {**base, "_id": "S1", "g_co2e": 1.0, "footprint": static},
+        ]
+    )
+    # 9 tasks, 4 with emissions, 3 of them live
+    assert aggregate_totals(usage, min_tasks=4)["g_co2e_live_tasks"] is None
+    assert aggregate_totals(usage, min_tasks=3)["g_co2e_live_tasks"] is None
+    assert aggregate_totals(usage, min_tasks=1)["g_co2e_live_tasks"] == 3
+    usage.insert_one({**base, "_id": "S2", "g_co2e": 1.0, "footprint": static})
+    assert aggregate_totals(usage, min_tasks=2)["g_co2e_live_tasks"] == 3
+    (own,) = usage_totals(usage, user_id="erin")
+    assert own["g_co2e_live_tasks"] == 3
 
 
 def test_totals_of_user(usage: Collection[dict[str, Any]]) -> None:
@@ -354,6 +422,7 @@ def test_aggregate_totals(
             # withheld: no task has estimates
             "energy_kwh": None,
             "g_co2e": None,
+            "g_co2e_live_tasks": None,
             # sums over fewer tasks with an estimate than the minimum
             **NO_TRANSFER,
             **dict.fromkeys(

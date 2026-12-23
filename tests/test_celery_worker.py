@@ -2,7 +2,7 @@
 
 from unittest.mock import MagicMock, patch
 
-from celery.signals import worker_init
+from celery.signals import worker_init, worker_process_init, worker_process_shutdown
 from celery.utils.quorum_queues import detect_quorum_queues
 from foca.models.config import Config
 from kombu.transport.native_delayed_delivery import (
@@ -13,6 +13,7 @@ from kombu.transport.native_delayed_delivery import (
 import pytest
 
 from pro_tes import celery_worker
+from pro_tes.accounting import Accounting, Footprint
 from pro_tes.config_models import ClientCredentials, CustomConfig, Tes
 from pro_tes.ga4gh.tes.backends import CLIENT_ID_ENV, CLIENT_SECRET_ENV
 from pro_tes.tasks.track_task_progress import task__track_task_progress
@@ -271,3 +272,43 @@ def test_delayed_delivery_on_worker_init() -> None:
     # not typed in Celery's stubs
     receivers = worker_init._live_receivers(celery_worker.celery)  # type: ignore[attr-defined]
     assert celery_worker.set_up_delayed_delivery in receivers
+
+
+def test_live_intensities_started_in_worker_processes(
+    custom: CustomConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each worker process starts its live carbon intensities (#626).
+
+    Only with estimates and live values on, so that the first tasks that
+    finish find values.
+    """
+    started: list[Footprint] = []
+    monkeypatch.setattr(celery_worker, "live_intensities", started.append)
+    receivers = worker_process_init._live_receivers(celery_worker.celery)  # type: ignore[attr-defined]
+    assert celery_worker.start_live_intensities in receivers
+    celery_worker.start_live_intensities()
+    assert started == []
+    footprint = Footprint.model_validate({"enabled": True, "live": {"zones": ["FI"]}})
+    custom.accounting = Accounting(enabled=False, footprint=footprint)
+    celery_worker.start_live_intensities()
+    assert started == []
+    custom.accounting = Accounting(enabled=True, footprint=footprint)
+    celery_worker.start_live_intensities()
+    assert started == [footprint]
+    monkeypatch.setitem(celery_worker.celery.conf, "foca", Config())
+    celery_worker.start_live_intensities()
+    assert started == [footprint]
+
+
+def test_live_intensities_stopped_in_worker_processes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each worker process stops its live carbon intensities at shutdown."""
+    stopped: list[bool] = []
+    monkeypatch.setattr(
+        celery_worker, "close_live_intensities", lambda: stopped.append(True)
+    )
+    receivers = worker_process_shutdown._live_receivers(celery_worker.celery)  # type: ignore[attr-defined]
+    assert celery_worker.stop_live_intensities in receivers
+    celery_worker.stop_live_intensities()
+    assert stopped == [True]
