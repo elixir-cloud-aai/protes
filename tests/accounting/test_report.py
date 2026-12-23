@@ -170,6 +170,35 @@ def test_totals_of_live_estimates(usage: Collection[dict[str, Any]]) -> None:
     assert aggregate["g_co2e_live_tasks"] == 1
 
 
+def test_aggregate_live_tasks_withheld(usage: Collection[dict[str, Any]]) -> None:
+    """The anonymous count of live estimates follows the minimum (#626).
+
+    It is withheld if fewer tasks than the minimum have a live estimate, or
+    if between 1 and the minimum minus 1 estimates are static (the
+    difference to `g_co2e_tasks` would tell); owners' totals keep it.
+    """
+    base = {"user_id": "erin", "timed": True, "finished_at": START}
+    live = {"parameters": {"carbon_intensity_source": "wattnet"}}
+    static = {"parameters": {"carbon_intensity_source": "settings"}}
+    usage.insert_many(
+        [
+            *(
+                {**base, "_id": f"L{n}", "g_co2e": 1.0, "footprint": live}
+                for n in range(3)
+            ),
+            {**base, "_id": "S1", "g_co2e": 1.0, "footprint": static},
+        ]
+    )
+    # 9 tasks, 4 with emissions, 3 of them live
+    assert aggregate_totals(usage, min_tasks=4)["g_co2e_live_tasks"] is None
+    assert aggregate_totals(usage, min_tasks=3)["g_co2e_live_tasks"] is None
+    assert aggregate_totals(usage, min_tasks=1)["g_co2e_live_tasks"] == 3
+    usage.insert_one({**base, "_id": "S2", "g_co2e": 1.0, "footprint": static})
+    assert aggregate_totals(usage, min_tasks=2)["g_co2e_live_tasks"] == 3
+    (own,) = usage_totals(usage, user_id="erin")
+    assert own["g_co2e_live_tasks"] == 3
+
+
 def test_totals_of_user(usage: Collection[dict[str, Any]]) -> None:
     """The totals may be limited to one user."""
     totals = usage_totals(usage, user_id="bob")
@@ -393,6 +422,7 @@ def test_aggregate_totals(
             # withheld: no task has estimates
             "energy_kwh": None,
             "g_co2e": None,
+            "g_co2e_live_tasks": None,
             # sums over fewer tasks with an estimate than the minimum
             **NO_TRANSFER,
             **dict.fromkeys(

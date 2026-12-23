@@ -388,10 +388,13 @@ components:
             TES instance has a known carbon intensity).
         g_co2e_live_tasks:
           type: integer
+          nullable: true
           description: >-
             Number of the tasks of `g_co2e_tasks` whose estimate used a live
             carbon intensity (for example, `carbon_intensity_source` `wattnet`, cf.
-            `TaskFootprint`); the others used static values.
+            `TaskFootprint`); the others used static values. Null if fewer
+            than `custom.accounting.min_aggregate_tasks` tasks have one, or
+            if between 1 and that minimum minus 1 estimates are static.
         transfer_tasks:
           type: integer
           description: >-

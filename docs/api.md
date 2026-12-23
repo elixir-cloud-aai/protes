@@ -228,7 +228,10 @@ Each total also holds the sums of the allocation-based estimates of energy
 numbers of tasks with such estimates (`energy_tasks`, `g_co2e_tasks`; see
 [Energy and emissions](configuration.md#energy-and-emissions)), and of
 those whose estimate of emissions used a live carbon intensity
-(`g_co2e_live_tasks`; the others used static values); tasks
+(`g_co2e_live_tasks`; the others used static values; in the anonymous
+totals of admins, `null` over fewer live estimates than
+`min_aggregate_tasks`, or with between 1 and that minimum minus 1 static
+ones); tasks
 without an estimate count 0, so the sums are 0 without estimates. These
 are estimates from the requested resources, not measurements.
 

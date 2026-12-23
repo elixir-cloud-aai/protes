@@ -11,6 +11,7 @@ and the time that it refers to. The provider is a fake: no network.
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 import threading
+import time
 from typing import Any
 
 from foca_plugins.generic.routing.carbon import live as shared
@@ -178,6 +179,15 @@ def test_config_intensities_time() -> None:
         settings(intensities_time="2024-01-01T00:00:00")
 
 
+def test_parameters_time_fraction() -> None:
+    """Fractions of seconds of `intensities_time` are kept (UTC, RFC 3339)."""
+    config = settings(
+        intensities={"FI": 75.71}, intensities_time="2024-01-01T02:00:00.25+02:00"
+    )
+    parameters = backend_parameters({"carbon.zone": "FI"}, config)
+    assert parameters.carbon_intensity_time == "2024-01-01T00:00:00.250000Z"
+
+
 def test_parameters_live() -> None:
     """A recent live value of the zone counts, with its source and time."""
     config = settings(intensities={"FI": 75.71})
@@ -312,6 +322,21 @@ def test_live_intensities_shared(monkeypatch: pytest.MonkeyPatch) -> None:
     assert footprint_module._LIVE is None
 
 
+def test_live_intensities_turned_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Settings without live values stop the cache of earlier settings.
+
+    So that no requests go out once `live` is unset.
+    """
+    provider = FakeProvider({})
+    monkeypatch.setitem(shared.PROVIDERS, "wattnet", lambda config: provider)
+    monkeypatch.setattr(LiveIntensities, "start", lambda self: None)
+    live = live_intensities(settings(live=LIVE))
+    assert live is not None
+    assert live_intensities(Footprint()) is None
+    assert live._closed is True
+    assert footprint_module._LIVE is None
+
+
 def test_live_intensities_fetch_fake(monkeypatch: pytest.MonkeyPatch) -> None:
     """The started cache gets values from the provider, in the background."""
     provider = FakeProvider({"FI": reading(41.5, datetime.now(UTC))})
@@ -320,11 +345,11 @@ def test_live_intensities_fetch_fake(monkeypatch: pytest.MonkeyPatch) -> None:
     live = live_intensities(settings(live=LIVE))
     assert live is not None
     assert provider.fetched.wait(timeout=10)
-    found = None
-    for _ in range(100):  # stored right after the fetch returns
-        found = live.get("FI")
-        if found is not None:
-            break
+    # stored right after the fetch returns; a generous deadline for slow CI
+    deadline = time.monotonic() + 10
+    found = live.get("FI")
+    while found is None and time.monotonic() < deadline:
         threading.Event().wait(0.01)
+        found = live.get("FI")
     assert found is not None
     assert found.intensity == 41.5

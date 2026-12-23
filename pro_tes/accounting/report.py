@@ -69,6 +69,8 @@ WITHHELD_BELOW: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         **{count: (field,) for field, count in ESTIMATED.items()},
         **TRANSFER_SUMMED,
+        # the count of live estimates itself (cf. :py:data:`LIVE_TASKS`)
+        LIVE_TASKS: (LIVE_TASKS,),
     }
 )
 
@@ -79,7 +81,11 @@ WITHHELD_BELOW: Mapping[str, tuple[str, ...]] = MappingProxyType(
 # (e.g., `input_bytes` minus the site sums give the bytes of the tasks whose
 # site is unknown)
 WITHHELD_COMPLEMENTS: Mapping[tuple[str, str], tuple[str, ...]] = MappingProxyType(
-    {(TRANSFER_TASKS, TRANSFER_SITE_TASKS): SITE_FIELDS}
+    {
+        (TRANSFER_TASKS, TRANSFER_SITE_TASKS): SITE_FIELDS,
+        # the count of live estimates would tell the few static ones
+        ("g_co2e_tasks", LIVE_TASKS): (LIVE_TASKS,),
+    }
 )
 
 # Groupings of the totals (`group_by` of :py:func:`usage_totals`), by the

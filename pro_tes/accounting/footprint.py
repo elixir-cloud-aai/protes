@@ -107,8 +107,6 @@ SOURCE_SETTINGS = "settings"
 """Source of carbon intensities from `intensities` (static values, e.g.,
 yearly averages), as the carbon routing plugins name it."""
 
-TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
-"""Format of the times of carbon intensities in estimates (RFC 3339, UTC)."""
 
 Zone = Annotated[str, StringConstraints(pattern=ZONE_PATTERN.pattern)]
 
@@ -288,9 +286,12 @@ def _time(time: datetime | None) -> str | None:
         time: The time, with a time zone, if known.
 
     Returns:
-        The time in UTC (RFC 3339), or `None`.
+        The time in UTC (RFC 3339, `Z`; with fractions of seconds if it has
+        any), or `None`.
     """
-    return None if time is None else time.astimezone(UTC).strftime(TIME_FORMAT)
+    if time is None:
+        return None
+    return time.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _intensity(
@@ -385,10 +386,12 @@ def live_intensities(config: Footprint) -> LiveIntensities | None:
         config: Settings of the estimates (`custom.accounting.footprint`).
 
     Returns:
-        The cache; `None` if live values are off (`live` not set).
+        The cache; `None` if live values are off (`live` not set), after
+        stopping the cache of earlier settings, if any.
     """
     global _LIVE  # noqa: PLW0603 (one cache per process)
     if config.live is None:
+        close_live_intensities()
         return None
     key = config.live.model_dump_json()
     with _LIVE_LOCK:
