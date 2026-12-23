@@ -381,6 +381,10 @@ PLACEMENT = {
 }
 
 
+# Provenance of a task for which the stager and the placement plugin ran
+PLACEMENT_RAN = {"sha256:1": "a.stager", "sha256:2": "tes.data.placement"}
+
+
 @pytest.fixture
 def placement_host(monkeypatch: pytest.MonkeyPatch) -> Iterator[PluginHost]:
     """Plugin host of the worker with a stager and the data placement plugin."""
@@ -443,7 +447,7 @@ def test_next_stage_with_logical_urls_refused(
     their outputs wouldn't be indexed. The task ends as `SYSTEM_ERROR`, as
     its owner would otherwise get the first stage's result.
     """
-    staged(tasks)
+    staged(tasks, plugins=PLACEMENT_RAN)
     ANSWERS["a.stager"] = {
         "next_stage": {"name": "normal", "task": {**NEXT_TASK, **files}}
     }
@@ -459,6 +463,27 @@ def test_next_stage_with_logical_urls_refused(
     assert "secret" not in caplog.text
 
 
+def test_next_stage_without_placement_sent(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    placement_host: PluginHost,
+    forwarded: SimpleNamespace,
+) -> None:
+    """A next stage of a task for which the placement plugin didn't run is sent.
+
+    E.g., a task that chose a preset without it: its first stage went out
+    with the same URLs, unresolved.
+    """
+    staged(tasks)
+    files = {"inputs": [{"url": "s3://work/run1/a.bam", "path": "/in/a.bam"}]}
+    ANSWERS["a.stager"] = {
+        "next_stage": {"name": "normal", "task": {**NEXT_TASK, **files}}
+    }
+    track(scheduled)
+    assert len(forwarded.requests) == 1
+    assert stored(tasks)["task"]["state"] == "COMPLETE"
+
+
 def test_next_stage_with_physical_urls_sent(
     tasks: Collection[dict[str, Any]],
     scheduled: list[dict[str, Any]],
@@ -466,7 +491,7 @@ def test_next_stage_with_physical_urls_sent(
     forwarded: SimpleNamespace,
 ) -> None:
     """A next stage with URLs of a Node's storage only is sent."""
-    staged(tasks)
+    staged(tasks, plugins=PLACEMENT_RAN)
     files = {
         "inputs": [
             {"url": "s3://node-a-work/run1/a.bam", "path": "/in/a.bam"},

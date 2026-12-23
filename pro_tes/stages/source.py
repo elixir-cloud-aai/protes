@@ -583,7 +583,7 @@ def _go_on(
     outbound = _outbound(answer, document, host.conf.tags.prefix, worker_id)
     if outbound is None:
         return Done(response)
-    placement = _logical_plugin(outbound, host)
+    placement = _logical_plugin(outbound, host, _plugins(document))
     if placement is not None:
         logger.error(
             "[%s] Stage %r not started: URLs in the logical work dir of plugin %r",
@@ -615,7 +615,7 @@ def _go_on(
     )
 
 
-def _logical_plugin(task: tes.Task, host: Any) -> str | None:
+def _logical_plugin(task: tes.Task, host: Any, ran: list[str]) -> str | None:
     """Find a data placement plugin whose logical work dir a task uses.
 
     The pipeline doesn't run for later stages, so such a plugin (cf.
@@ -626,19 +626,24 @@ def _logical_plugin(task: tes.Task, host: Any) -> str | None:
     Args:
         task: The task of the next stage, as it is relayed.
         host: Plugin host of the worker.
+        ran: Identifiers of the plugins that ran when the task was created
+            (only those resolved its first stage).
 
     Returns:
-        The identifier of a loaded location index plugin with an input or
-        output URL of the task at or below its logical prefix (also if the
-        URL's path is unsafe there); `None` if there is none.
+        The identifier of a loaded location index plugin that ran for the
+        task, with an input or output URL of the task at or below its
+        logical prefix (also if the URL's path is unsafe there); `None` if
+        there is none.
     """
+    # knows the placement plugin's settings on purpose: a stopgap, to be
+    # removed once the forward phase runs for later stages (#617)
     urls = [
         item.url
         for item in [*(task.inputs or []), *(task.outputs or [])]
         if isinstance(getattr(item, "url", None), str)
     ]
     for plugin_id, loaded in host.plugins.items():
-        if not isinstance(loaded.instance, LocationIndexPlugin):
+        if plugin_id not in ran or not isinstance(loaded.instance, LocationIndexPlugin):
             continue
         storage = StorageMap.from_config(loaded.instance.config)
         for url in urls:
