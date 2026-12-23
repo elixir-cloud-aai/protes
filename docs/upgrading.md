@@ -128,6 +128,21 @@ user behind such a client: state that they kept under the client alone
 before the upgrade isn't found for tasks that name a user (and stays the
 client's, for tasks that name none).
 
+**Routing choices forwarded for users need the user's grants (breaking
+change):** a service client that names the user it acts for
+(`on_behalf_of`) may choose a pipeline (`gateway.pipeline`) only if the
+named user may choose it as well, not with the client's roles alone (see
+[Choices forwarded for users](plugins.md#choices-forwarded-for-users)).
+Refusals are those of direct requests (`400`, problem type
+`invalid-pipeline`). The named user's roles are those that global role
+rules (`g`) grant to the user; roles from groups need the user's token,
+which proTES doesn't get. Nothing changes without `client_pipelines`, for
+clients that name no user, and for presets, plugins and
+`client_pipelines` without `roles`; a client that forwards choices limited
+to roles that its users get from groups is refused from now on, unless
+rules grant these roles to the users. Choices of backends
+(`gateway.backends`) have no roles and stay as they were.
+
 **Helm chart on foca-common 0.7.0 (was 0.4.0; stricter checks):** the
 chart's defaults render as before, except that the app's container gets
 the variable `PORT` (`8080`). Values that override the defaults may fail
