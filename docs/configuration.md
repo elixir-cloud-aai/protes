@@ -971,7 +971,11 @@ or paths of inputs and outputs, or other tags). The records are kept when
 tasks are deleted by the [retention of finished
 tasks](#retention-of-finished-tasks), until operators delete them (see
 [Usage records](operations.md#usage-records)). Turning accounting off stops
-the recording; stored records are still served.
+the recording; stored records are still served: in the totals, and as
+execution reports, but the owner of a deleted task gets `403 Forbidden`
+for its own record (`GET /tasks/{id}/usage`, see [Usage of a
+task](api.md#usage-of-a-task)), as the owner's role on the task is
+deleted with it.
 
 Admins get the totals over all tasks only if they cover at least
 `min_aggregate_tasks` tasks (default `5`; at least `1`); totals over fewer

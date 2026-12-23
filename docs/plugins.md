@@ -269,7 +269,11 @@ delivered again), so plugins must be idempotent; once the next stage was
 sent, further calls for the earlier one are not made, and their answers
 would change nothing. Each call runs in a thread of its own with the
 plugin's store, for at most `custom.task_stages.timeout` seconds (5 by
-default, at most 60; see [Plugins](configuration.md#plugins)). As for
+default, at most 60; see [Plugins](configuration.md#plugins)). A call
+that times out is abandoned, and the plugin is skipped while it still
+runs, for both hooks: as long as an abandoned call of `on_task_finished`
+or `on_stage_finished` runs, the worker calls neither hook of that plugin
+(a stage then finishes the task as its TES instance reports it). As for
 finished tasks, the worker then loads all plugins of `plugins.available`,
 so it needs the files that they check; if they can't be loaded, the stage
 finishes the task, logged.
@@ -281,7 +285,12 @@ What the owner sees:
 - The task's identifier stays the same; its logs are those of the last
   stage (with fewer executor logs if a plugin keeps only some).
 - The usage record, and so its estimate of energy and emissions, adds up
-  all stages; the provenance names the later stages (`stages`).
+  the run times of all stages, at the resources that the first stage
+  requested (a later stage that requests other resources is counted at
+  the first stage's); the provenance names the later stages (`stages`).
+- [Execution reports](api.md#execution-reports) count each stage as an
+  attempt with the owner's tool (the image of the first executor of the
+  task as its owner created it): a task with two stages gives two reports.
 - `on_task_finished` fires once, after the last stage; its event covers all
   stages (start of the first, end of the last, run times summed), with
   accounting on or off.
