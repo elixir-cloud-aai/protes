@@ -217,7 +217,7 @@ the run time in seconds, and the requested resources times the run time:
      "wall_seconds": 5400.0, "cpu_core_seconds": 10800.0,
      "ram_gb_seconds": 21600.0, "disk_gb_seconds": 54000.0,
      "energy_kwh": 0.35, "g_co2e": 26.5, "energy_tasks": 12,
-     "g_co2e_tasks": 12},
+     "g_co2e_tasks": 12, "g_co2e_live_tasks": 10},
     {"user_id": "client:engine", "acting_for": "alice", "tasks": 3, ...}
   ]
 }
@@ -226,7 +226,9 @@ the run time in seconds, and the requested resources times the run time:
 Each total also holds the sums of the allocation-based estimates of energy
 (`energy_kwh`, kWh) and emissions (`g_co2e`, gCO2e) of the tasks, and the
 numbers of tasks with such estimates (`energy_tasks`, `g_co2e_tasks`; see
-[Energy and emissions](configuration.md#energy-and-emissions)); tasks
+[Energy and emissions](configuration.md#energy-and-emissions)), and of
+those whose estimate of emissions used a live carbon intensity
+(`g_co2e_live_tasks`; the others used static values); tasks
 without an estimate count 0, so the sums are 0 without estimates. These
 are estimates from the requested resources, not measurements.
 
@@ -391,8 +393,11 @@ give `404 Not Found`. Times are date-times of RFC 3339, in UTC:
   "footprint": {
     "estimate": "allocation-based",
     "method": "allocation-based estimate: requested CPU cores and RAM times run time, ...",
-    "parameters": {"zone": "SE", "carbon_intensity": 22.6, "pue": 1.56,
-                   "power_per_core": 12.0, "power_per_gb": 0.3725},
+    "parameters": {"zone": "SE", "carbon_intensity": 22.6,
+                   "carbon_intensity_source": "wattnet",
+                   "carbon_intensity_time": "2026-11-13T10:15:00Z",
+                   "pue": 1.56, "power_per_core": 12.0,
+                   "power_per_gb": 0.3725},
     "energy_kwh": 0.0397644,
     "g_co2e": 0.89867544
   },
@@ -409,7 +414,10 @@ emissions](configuration.md#energy-and-emissions), with the values of the
 TES instance that it used; `null` if none was made (estimates off, unknown
 run time or no valid requested CPU cores, invalid labels of a discovered
 TES instance, or recorded by an earlier version of proTES). `g_co2e` is `null` if the carbon intensity of the TES instance is
-unknown.
+unknown. The carbon intensity comes with its source
+(`carbon_intensity_source`: `wattnet`, `label` or `settings`) and the time
+that it refers to (`carbon_intensity_time`, or `null`); estimates recorded
+before proTES 0.11.0 have neither.
 
 `input_transfer_estimate` is the [estimate of the input data that the task
 moved between sites](configuration.md#estimated-input-data-transfers):

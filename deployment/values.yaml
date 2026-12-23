@@ -84,6 +84,14 @@ config:
     #     enabled: true
     #     intensities:
     #       SE: 22.6
+    #       FI: 75.71
+    #     # Example: live carbon intensities from Wattnet, which take
+    #     # precedence while recent (credentials from a Secret as
+    #     # WATTNET_CLIENT_ID and WATTNET_CLIENT_SECRET via
+    #     # `protes.extraEnv`, never here; see deployment/README.md, Secrets,
+    #     # and docs/configuration.md, Live carbon intensity)
+    #     live:
+    #       zones: [FI]
     # Example: seconds that each call of a plugin's hook `on_task_finished`
     # may take (default: 5; see docs/plugins.md, Finished tasks)
     # task_events:
