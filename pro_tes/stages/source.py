@@ -635,7 +635,7 @@ def _logical_plugin(task: tes.Task, host: Any, ran: list[str]) -> str | None:
         logical prefix (also if the URL's path is unsafe there); `None` if
         there is none.
     """
-    # knows the placement plugin's settings on purpose: a stopgap, to be
+    # A stopgap that reads the placement plugin's settings on purpose: to be
     # removed once the forward phase runs for later stages (#617)
     urls = [
         item.url

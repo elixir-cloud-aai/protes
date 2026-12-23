@@ -329,14 +329,14 @@ Rules of the stages:
 - A next stage with an input or output URL in the logical work dir of the
   [data placement plugin](#data-placement-opt-in) (at or below its
   `prefix`), if that plugin ran for the task, isn't sent, and the task
-  ends as `SYSTEM_ERROR`, with a system log saying why (as when proTES
-  ends a task itself, its earlier stages get no usage record and no
-  `on_task_finished`): the plugin runs in the pipeline, which doesn't run for
-  later stages, so it would neither resolve such URLs nor index the
-  stage's outputs (until it does, see
-  [#617](https://github.com/elixir-cloud-aai/proTES/issues/617)). Stage
-  plugins that combine with it resolve the URLs themselves (URLs of a
-  Node's storage are sent), and the outputs of later stages aren't indexed.
+  ends as `SYSTEM_ERROR`, with a system log saying why: the plugin runs in
+  the pipeline, which doesn't run for later stages, so it would neither
+  resolve such URLs nor index the stage's outputs (until it does, see
+  [#617](https://github.com/elixir-cloud-aai/proTES/issues/617)). As when
+  proTES ends a task itself, its earlier stages then get no usage record
+  and no `on_task_finished`. Stage plugins that combine with it resolve
+  the URLs themselves (URLs of a Node's storage are sent), and the outputs
+  of later stages aren't indexed.
 
 The next stage is not checked against task limits or access rules, as the
 pipeline isn't run again: plugins are trusted with it as with the changes
@@ -589,9 +589,9 @@ stages, so the plugin would neither resolve their logical URLs nor index
 their outputs
 ([#617](https://github.com/elixir-cloud-aai/proTES/issues/617)). proTES
 refuses a next stage with an input or output URL in the logical work dir
-of a task that the plugin ran for (the task ends as `SYSTEM_ERROR`); this includes a stage that resubmits
-the task as its owner created it (`event.task`, which keeps its logical
-URLs). A stage plugin that must combine with it sends URLs of a Node's
+of a task that the plugin ran for (the task ends as `SYSTEM_ERROR`); this
+includes a stage that resubmits the task as its owner created it
+(`event.task`, which keeps its logical URLs). A stage plugin that must combine with it sends URLs of a Node's
 storage only, and the outputs of later stages aren't indexed.
 
 !!! warning "The physical work dir is shared by all users"
