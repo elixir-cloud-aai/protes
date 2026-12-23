@@ -714,7 +714,7 @@ tags](api.md#gateway-tags)) and the fields that TES servers set (e.g.,
 ### Choices forwarded for users
 
 A service client that names the user it acts for (`on_behalf_of`, see
-[Acting for users](access-control.md#acting-for-users)), e.g., a workflow
+[Acting for users](access-control.md#acting-for-users)), for example, a workflow
 engine that forwards the tags of a user's run, makes the choices for that
 user. proTES checks them against both: a pipeline (a preset, a pipeline as
 JSON, or the plugins in it) is allowed only if the client and the named
@@ -727,7 +727,7 @@ Request`, problem type `invalid-pipeline`, with the same `detail`), and
 the task isn't stored. Clients that name no user choose with their own
 roles.
 
-The named user's roles are those that global role rules (`g`, e.g., in
+The named user's roles are those that global role rules (`g`, for example, in
 `security.access_control.policies`) grant to the user, as stored (the
 user's subject namespaced by the client's issuer, prefixed with
 `security.access_control.subject_prefix`), also through other roles. Roles
@@ -737,7 +737,7 @@ roles (for example, the role `user`) is refused for named users. To offer
 a preset to everyone behind a client, leave its plugins' `roles` and those
 of `plugins.client_pipelines` empty (the client still needs to be allowed
 to create tasks); to offer it to some users only, grant them the role by
-rules, e.g., `[g, "user:<issuer>|<sub>", green]`.
+rules, for example, `[g, "user:<issuer>|<sub>", green]`.
 Choices of backends (`gateway.backends`) have no roles: a named user may
 choose the backends that the client may. The listing of choices
 (`GET /ga4gh/tes/v1/plugins`, below) shows the client's own choices, not

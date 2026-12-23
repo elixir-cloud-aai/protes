@@ -21,16 +21,17 @@ roles are refused for named users, unless rules grant the roles to them.
 """
 
 from foca import get_config
-from foca.plugins import InboundRequest, Principal
-from foca.plugins.engine import PluginHost
+from foca.plugins import Principal
+from foca.plugins.engine import PipelineRun
 from foca.security.access_control.enforcement import locked_enforcer
 
 
 def acting_for_roles(user: str) -> tuple[str, ...]:
     """Get the roles of a user that a service client acts for.
 
-    As FOCA resolves the roles of the identity of direct requests (cf.
-    :py:func:`foca.security.access_control.get_current_roles`): the roles
+    As FOCA resolves the roles that rules grant to the identity of direct
+    requests (cf. :py:func:`foca.security.access_control.get_current_roles`,
+    which works on the current request only; keep both in sync): the roles
     that global role rules (`g`) grant to the user, prefixed with
     `security.access_control.subject_prefix`, also transitively, within
     Casbin's maximum hierarchy level. Must be called in an app context.
@@ -73,7 +74,8 @@ def user_principal(principal: Principal) -> Principal | None:
 
     Args:
         principal: Caller of the request: a service client, with the user
-            it names as `acting_for` (cf. :py:func:`pro_tes.identity.get_acting_for`).
+            it names as `acting_for` (cf.
+            :py:func:`pro_tes.identity.get_acting_for`).
 
     Returns:
         The named user, with the issuer of the client (that of the users it
@@ -90,34 +92,29 @@ def user_principal(principal: Principal) -> Principal | None:
     )
 
 
-def check_acting_for_choices(
-    host: PluginHost,
-    inbound: InboundRequest,
-    principal: Principal,
-    request_id: str | None = None,
-) -> None:
+def check_acting_for_choices(run: PipelineRun) -> None:
     """Check the choices of a request also for the user a client acts for.
 
     The engine checks the choices of the pipeline and backends against the
     caller, here a service client, when the run starts; this function runs
     the same checks for the named user (cf. :py:func:`user_principal`), on a
-    run that is discarded (no plugin runs), so that the choices are allowed
-    only if both may make them. Requests without a named user, or without
-    choices, pass.
+    second run that is discarded (no plugin runs, nothing is stored), so
+    that the choices are allowed only if both may make them. Requests
+    without a named user, or without choices, pass (without resolving the
+    user's roles).
 
     Args:
-        host: Plugin host.
-        inbound: Inbound request, as the run of the client's request was
-            started with.
-        principal: Caller of the request, with the user that it acts for,
-            if any, as `acting_for`.
-        request_id: Identifier of the request, for logs.
+        run: Run of the request, just started with the caller (its
+            `principal`, with the user that it acts for, if any, as
+            `acting_for`); not changed.
 
     Raises:
         foca.plugins.selection.InvalidSelection: The named user may not make
             the choices (`400`), as for a direct request of the user.
     """
-    user = user_principal(principal)
+    if run.selection.pipeline is None and run.selection.backends is None:
+        return
+    user = user_principal(run.principal)
     if user is None:
         return
-    host.start(inbound, user, request_id=request_id)
+    run.host.start(run.inbound, user, request_id=run.request_id)

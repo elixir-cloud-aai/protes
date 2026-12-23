@@ -225,9 +225,19 @@ def test_forwarded_backends(
 
 
 def test_forwarded_without_choice(
-    with_plugins: PluginClient, backend: type[FakeBackend]
+    with_plugins: PluginClient,
+    backend: type[FakeBackend],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Tasks without choices are relayed for named users without grants."""
+    """Tasks without choices are relayed for named users without grants.
+
+    The user's roles are not resolved for them.
+    """
+
+    def unexpected(user: str) -> tuple[str, ...]:
+        raise AssertionError("roles resolved for a task without choices")
+
+    monkeypatch.setattr(forwarded_choices, "acting_for_roles", unexpected)
     client = with_plugins(PLUGINS, config_overlay=overlay(), **RESTRICTED_PRESET)
     response = submit(client, headers_of("client naming user"))
     assert response.status_code == 200, response.get_json()

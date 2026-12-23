@@ -451,11 +451,14 @@ class TaskRuns:
 
         # run the plugins of the request and route phases; the engine
         # sanitizes and validates the task after each plugin that changed it
-        inbound = replace(inbound, payload=deepcopy(payload_original))
-        run = get_host().start(inbound, principal, request_id=request_id)
+        run = get_host().start(
+            replace(inbound, payload=deepcopy(payload_original)),
+            principal,
+            request_id=request_id,
+        )
         # choices that a service client forwards for a user need the user's
         # grants too (#616); refused as the user's own, before anything runs
-        check_acting_for_choices(run.host, inbound, principal, request_id)
+        check_acting_for_choices(run)
         try:
             accepted, db_document, db_connector = self._run_pipeline(
                 run=run,

@@ -183,7 +183,7 @@ the anonymous totals of admins, the sums are `null` over fewer tasks than
 Instances of 0.10.0 that still run during a rolling update ignore the new
 field of records and leave the new fields out of their totals.
 
-**Routing choices forwarded for users need the user's grants (behaviour
+**Routing choices forwarded for users need the user's grants (breaking
 change):** a service client that names the user it acts for
 (`on_behalf_of`) may choose a pipeline (`gateway.pipeline`) only if the
 named user may choose it as well, not with the client's roles alone (see
