@@ -297,7 +297,11 @@ withheld, so that a narrow time range with few tasks doesn't tell what
 single users did: `aggregate` then holds only `"withheld": true`. Likewise,
 the sums of estimates (`energy_kwh`, `g_co2e`) are `null` if fewer tasks
 than the minimum have such estimates, also when the totals cover enough
-tasks.
+tasks. `g_co2e` is also `null` if between 1 and the minimum minus 1 tasks
+have an energy estimate but no emissions (`energy_tasks - g_co2e_tasks`,
+for example, tasks at a TES instance without a carbon intensity): otherwise
+`energy_kwh` minus `g_co2e` over the carbon intensity would give the energy
+of those few tasks.
 
 ```json
 {
@@ -385,7 +389,11 @@ task, for its owner only, not for admins either (rule
 unknown tasks, as for `GET /tasks/{id}`). Tasks without a record (not
 finished, finished while accounting was off, or not recorded, see
 [Accounting of resource usage](configuration.md#accounting-of-resource-usage))
-give `404 Not Found`. Times are date-times of RFC 3339, in UTC:
+give `404 Not Found`. Once the [retention of finished
+tasks](configuration.md#retention-of-finished-tasks) deleted a task, its
+owner gets `403 Forbidden` here too, as the owner's role on the task is
+removed with it: the record is kept and still counts in the owner's
+totals of `GET /usage`. Times are date-times of RFC 3339, in UTC:
 
 ```json
 {
@@ -448,8 +456,10 @@ JSON
 Schema](https://github.com/elixir-europe/compute_wp5/blob/76b2a13f371fa0cba3faa466bec2442f543ca7ea/execution_report.schema.json),
 against which the tests validate the reports. The response is a
 JSON array with one report per attempt of a task at its TES instance (task
-log; a task that its TES instance ran twice gives two reports), in the order
-in which the tasks finished:
+log; a task that its TES instance ran twice gives two reports, and so does
+a task with two [stages](plugins.md#finished-stages): each stage counts as
+an attempt with the owner's tool), in the order in which the tasks
+finished:
 
 ```json
 [

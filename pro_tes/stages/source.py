@@ -33,17 +33,20 @@ the remote task that it polls: polls of an earlier stage change nothing.
 """
 
 from dataclasses import dataclass
-from datetime import datetime
 import json
 import logging
 import time
-from types import SimpleNamespace
 from typing import Any
 
 import attr
 from foca import get_custom_config
 from foca.plugins import OutboundRequest
 from foca.plugins.runtime import get_host
+from foca_plugins.tes.data.placement import (
+    InvalidUrl,
+    LocationIndexPlugin,
+    StorageMap,
+)
 from pymongo import ReturnDocument
 from pymongo.collection import Collection
 import tes
@@ -55,6 +58,7 @@ from pro_tes.ga4gh.tes.states import States
 from pro_tes.ga4gh.tes.versions import CANONICAL, TesVersion
 from pro_tes.gateway import relayed_task
 from pro_tes.stages.event import FIRST, Finish, NextStage, StageFinished
+from pro_tes.stages.history import HISTORY_FIELD, history_entry
 from pro_tes.stages.hooks import ask, enabled
 from pro_tes.utils.misc import has_credentials, strip_auth
 
@@ -252,109 +256,6 @@ def _with_executor_logs(response: Any, keep: tuple[tuple[int, ...], ...]) -> Any
     return attr.evolve(response, logs=logs)
 
 
-def _time(value: Any) -> Any:
-    """Get a time of a task log as it is stored (ISO 8601).
-
-    Args:
-        value: Time, as py-tes serves it.
-
-    Returns:
-        The time as text, or `None`.
-    """
-    if value is None:
-        return None
-    isoformat = getattr(value, "isoformat", None)
-    return isoformat() if callable(isoformat) else str(value)
-
-
-def _parsed(value: Any) -> datetime | None:
-    """Parse a time of a task log as it is stored (cf. :py:func:`_time`).
-
-    Args:
-        value: Time, as text.
-
-    Returns:
-        The time, or `None` if there is none or it is invalid.
-    """
-    if not isinstance(value, str):
-        return None
-    try:
-        return datetime.fromisoformat(value)
-    except ValueError:
-        return None
-
-
-def _history_entry(
-    stages: dict[str, Any], remote_id: str, response: Any
-) -> dict[str, Any]:
-    """Get the record of a finished stage, as it is kept in the history.
-
-    Args:
-        stages: Stored stages of the task (`stages`).
-        remote_id: Identifier of the remote task of the stage.
-        response: The finished remote task.
-
-    Returns:
-        Name, number, remote identifier, final state, and per task log its
-        start and end and the sizes of its outputs.
-    """
-    return {
-        "name": stages.get("name", FIRST),
-        "number": stages.get("number", 0),
-        "remote_task_id": remote_id,
-        "state": str(response.state),
-        "logs": [
-            {
-                "start_time": _time(getattr(log, "start_time", None)),
-                "end_time": _time(getattr(log, "end_time", None)),
-                "outputs": [
-                    {"size_bytes": getattr(output, "size_bytes", None)}
-                    for output in getattr(log, "outputs", None) or []
-                ],
-            }
-            for log in response.logs or []
-        ],
-    }
-
-
-def with_earlier_stages(
-    collection: Collection[dict[str, Any]], worker_id: str, response: Any
-) -> Any:
-    """Add the task logs of a task's earlier stages to its final view.
-
-    So that its usage record sums all stages (cf.
-    :py:func:`pro_tes.accounting.record_usage`).
-
-    Args:
-        collection: Database collection of the tasks.
-        worker_id: Worker identifier of the task.
-        response: The finished task of the last stage.
-
-    Returns:
-        `response`, or an object with its state and the task logs of all
-        stages if the task had earlier ones.
-    """
-    document = collection.find_one(
-        {"worker_id": worker_id}, projection={"_id": False, "stages.history": True}
-    )
-    history = ((document or {}).get(STAGES_FIELD) or {}).get("history") or []
-    if not history:
-        return response
-    earlier = [
-        SimpleNamespace(
-            start_time=_parsed(log.get("start_time")),
-            end_time=_parsed(log.get("end_time")),
-            logs=[],
-            outputs=[SimpleNamespace(**output) for output in log.get("outputs") or []],
-        )
-        for stage in history
-        for log in stage.get("logs") or []
-    ]
-    return SimpleNamespace(
-        state=response.state, logs=[*earlier, *(response.logs or [])]
-    )
-
-
 def current_stage(
     collection: Collection[dict[str, Any]], worker_id: str, remote_id: str
 ) -> str | None:
@@ -419,6 +320,36 @@ def _canceled(response: Any) -> Done:
     return Done(attr.evolve(response, state=TesState.CANCELED.value))
 
 
+def _late(
+    document: dict[str, Any], kwargs: dict[str, Any], response: Any, full: bool
+) -> Outcome:
+    """Get what follows a finished stage after proTES ended the tracking.
+
+    A late poll stores the final state of the current stage that the
+    backend reports, also after proTES ended the tracking (e.g., as
+    `SYSTEM_ERROR` after a timeout), but starts no further stage.
+
+    Args:
+        document: Stored task.
+        kwargs: Arguments of the poll.
+        response: The finished remote task.
+        full: Whether `response` is in the view `FULL`.
+
+    Returns:
+        `Done` with the stage; `Stale` if the poll is of an earlier stage,
+        or if the plugins ask for a next stage that proTES refuses (cf.
+        :py:func:`_go_on`): the task then stays `SYSTEM_ERROR`, and doesn't
+        finish with a stage that wasn't meant to be its last.
+    """
+    if (document.get("tes_endpoint") or {}).get("task_id") != kwargs["remote_task_id"]:
+        return Stale()
+    answer = _ask(document, kwargs, response, full)
+    if isinstance(answer, NextStage) and _refused(answer, document, kwargs):
+        return Stale()
+    keep = answer.keep if isinstance(answer, Finish) else None
+    return Done(response if keep is None else _with_executor_logs(response, keep))
+
+
 def finished(
     collection: Collection[dict[str, Any]],
     cli: Any,
@@ -453,16 +384,7 @@ def finished(
     if document is None:
         return Stale()
     if (document.get("tracking") or {}).get("poll") == TRACKING_ENDED:
-        # a late poll stores the final state of the current stage that the
-        # backend reports, also after proTES ended the tracking (e.g., as
-        # `SYSTEM_ERROR` after a timeout), but starts no further stage
-        if (document.get("tes_endpoint") or {}).get("task_id") != kwargs[
-            "remote_task_id"
-        ]:
-            return Stale()
-        answer = _ask(document, kwargs, response, full)
-        keep = answer.keep if isinstance(answer, Finish) else None
-        return Done(response if keep is None else _with_executor_logs(response, keep))
+        return _late(document, kwargs, response, full)
     blocked = _blocked(document, kwargs)
     if blocked is not None:
         return blocked
@@ -678,9 +600,32 @@ def _go_on(
         return Done(response)
     if _cancel_in(document):
         return _canceled(response)
-    outbound = _outbound(answer, document, get_host().conf.tags.prefix, worker_id)
+    host = get_host()
+    outbound = _outbound(answer, document, host.conf.tags.prefix, worker_id)
     if outbound is None:
         return Done(response)
+    placement = _logical_plugin(outbound, host, _plugins(document))
+    if placement is not None:
+        logger.error(
+            "[%s] Stage %r not started: URLs in the logical work dir of plugin %r",
+            worker_id,
+            answer.name,
+            placement,
+        )
+        return Failed(
+            query={
+                "worker_id": worker_id,
+                CLAIM_FIELD: claim,
+                "tes_endpoint.task_id": kwargs["remote_task_id"],
+                POLL_FIELD: {"$ne": TRACKING_ENDED},
+                SENDING_FIELD: {"$exists": False},
+            },
+            message=(
+                f"proTES refused stage {answer.name!r} of the task: its input or"
+                " output URLs are in the logical work dir of the data placement"
+                f" plugin {placement!r}, which doesn't run for later stages"
+            ),
+        )
     return _start(
         collection=collection,
         cli=cli,
@@ -689,6 +634,70 @@ def _go_on(
         response=response,
         stage=_Next(answer=answer, number=number, task=outbound, stages=stages),
     )
+
+
+def _refused(
+    answer: NextStage, document: dict[str, Any], kwargs: dict[str, Any]
+) -> bool:
+    """Check whether a next stage is refused for URLs in a logical work dir.
+
+    Args:
+        answer: The plugin's answer.
+        document: Stored task.
+        kwargs: Arguments of the poll.
+
+    Returns:
+        Whether the next stage can be relayed, and has URLs in the logical
+        work dir of a data placement plugin that ran for the task (cf.
+        :py:func:`_logical_plugin`).
+    """
+    host = get_host()
+    outbound = _outbound(answer, document, host.conf.tags.prefix, kwargs["worker_id"])
+    return (
+        outbound is not None
+        and _logical_plugin(outbound, host, _plugins(document)) is not None
+    )
+
+
+def _logical_plugin(task: tes.Task, host: Any, ran: list[str]) -> str | None:
+    """Find a data placement plugin whose logical work dir a task uses.
+
+    The pipeline doesn't run for later stages, so such a plugin (cf.
+    `foca_plugins.tes.data.placement`) would neither resolve their logical
+    URLs nor index their outputs (#617): the logical URLs would reach the
+    backend as they are.
+
+    Args:
+        task: The task of the next stage, as it is relayed.
+        host: Plugin host of the worker.
+        ran: Identifiers of the plugins that ran when the task was created
+            (only those resolved its first stage).
+
+    Returns:
+        The identifier of a loaded location index plugin that ran for the
+        task, with an input or output URL of the task at or below its
+        logical prefix (also if the URL's path is unsafe there); `None` if
+        there is none.
+    """
+    # A stopgap that reads the placement plugin's settings on purpose: to be
+    # removed once the forward phase runs for later stages (#617)
+    urls = [
+        item.url
+        for item in [*(task.inputs or []), *(task.outputs or [])]
+        if isinstance(getattr(item, "url", None), str)
+    ]
+    for plugin_id, loaded in host.plugins.items():
+        if plugin_id not in ran or not isinstance(loaded.instance, LocationIndexPlugin):
+            continue
+        storage = StorageMap.from_config(loaded.instance.config)
+        for url in urls:
+            try:
+                logical = storage.relative(url) is not None
+            except InvalidUrl:
+                logical = True
+            if logical:
+                return str(plugin_id)
+    return None
 
 
 def _outbound(
@@ -824,9 +833,7 @@ def _start(
                 "stages.name": name,
                 "task.state": TesState.RUNNING.value,
             },
-            "$push": {
-                "stages.history": _history_entry(stage.stages, remote_id, response)
-            },
+            "$push": {HISTORY_FIELD: history_entry(stage.stages, remote_id, response)},
             "$unset": {SENDING_FIELD: "", **dict.fromkeys(STAGE_TRACKING, "")},
         },
         projection={"_id": False, "task.state": True},

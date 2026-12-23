@@ -83,27 +83,86 @@ hold an allocation-based estimate of their energy and emissions, from the
 labels `carbon.zone`, `carbon.intensity`, `energy.pue`,
 `energy.power_per_core` and `energy.power_per_gb` of their TES instances
 (see [Energy and emissions](configuration.md#energy-and-emissions)). It is
-off by default; earlier records get no estimate. With estimates on, proTES
-refuses to start if a configured entry of `custom.tes.backends` has one of
-the numeric labels with an invalid value (e.g., `energy.pue: "0.9"`).
-Instances of 0.10.0 refuse the new settings: add
-`custom.accounting.footprint` to a config that they share only once no
-instance of 0.10.0 runs anymore.
+off by default; earlier records get no estimate. The carbon intensity of
+an estimate comes from a recent live value of the TES instance's grid
+zone, if `custom.accounting.footprint.live` is set (Wattnet, with the
+settings of the carbon routing plugins' `live`; off by default);
+otherwise from the label `carbon.intensity`, then from `intensities`.
+Each estimate records the value with its source and time
+(`carbon_intensity_source`, `carbon_intensity_time`; see [Live carbon
+intensity](configuration.md#live-carbon-intensity)). To use live values:
+
+1. Create a Wattnet API credential (OAuth 2.0 client credentials).
+2. Store it in a Secret and pass its keys as `WATTNET_CLIENT_ID` and
+   `WATTNET_CLIENT_SECRET` to the app and the worker (with the Helm
+   chart, `protes.extraEnv` with `valueFrom.secretKeyRef`).
+3. Set `live.zones` to Wattnet's codes of the zones of the TES instances'
+   `carbon.zone` labels, and keep `intensities` as the fallback.
+
+Each worker process sends one request per zone and refresh, on the same
+rate limit of the account (60 per minute) as the routing plugins: raise
+`live.request_interval` with many worker processes. With estimates on,
+proTES refuses to start if a configured entry of `custom.tes.backends`
+has one of the numeric labels with an invalid value (for example,
+`energy.pue: "0.9"`). Instances of 0.10.0 refuse the new settings
+(`custom.accounting.footprint`, with `live` and `intensities_time`): add
+them to a config that they share only once no instance of 0.10.0 runs
+anymore.
 
 **New fields of `GET /usage`:** every total also holds `energy_kwh`,
-`g_co2e`, `energy_tasks` and `g_co2e_tasks` (0 without estimates; in the
+`g_co2e`, `energy_tasks`, `g_co2e_tasks` and `g_co2e_live_tasks` (the
+tasks of `g_co2e_tasks` whose estimate used a live carbon intensity; 0
+without estimates; in the
 anonymous totals of admins, the sums are `null` over fewer estimated tasks
 than `min_aggregate_tasks`). Clients that refuse unknown fields need an
 update.
 
 **New endpoint and rule:** `GET /tasks/{id}/usage` serves the record of a
 task to its owner (rule `owners-get-task-usage`). The rules of the base
-config have revision 2 (`security.access_control.policies_revision`), so
-instances of 0.10.0 that restart during a rolling update don't replace the
-new rules. If your config still sets `policies_revision: 2` (from the
-upgrade to 0.9.0), set it to `3` for this upgrade instead, as equal
-revisions replace the stored rules, and drop it with the next release that
-raises the base config's revision.
+config have revision 2 (`security.access_control.policies_revision`; 1 in
+0.10.0), so instances of 0.10.0 that restart during a rolling update don't
+replace the new rules. If your config still sets `policies_revision: 2`
+(from the upgrade to 0.9.0), **remove** that setting with this upgrade, in
+the same change as the new image: instances of 0.10.0 then run at their
+base config's revision 1, lower than that of the stored rules, and keep
+them, while 0.11.0 stores its rules at revision 2. Don't raise the setting
+to `3` instead: instances of 0.10.0 that restart with that config would
+have revision 3 as well, store their rules without
+`owners-get-task-usage`, and owners would get `403 Forbidden` for their
+records until the next start of 0.11.0 (if you set `3` already and no
+instance of 0.10.0 runs anymore, keep it, and drop it with the next
+release that raises the base config's revision to 3 or more; if one may
+still restart, stop it first). If you can't remove the setting
+(for example, it is shared with other changes), upgrade without a rolling
+update: stop all instances of 0.10.0 first.
+
+**Plugins see the user that a service client acts for:** when a service
+client allowed to act for users names a user (header of
+`custom.controllers.post_task.on_behalf_of_header`), plugins now get that
+user as `Principal.acting_for` (it was always `None`; see [Acting for
+users](access-control.md#acting-for-users)). The client still owns the
+task: the user is attributed only, and plugins must not grant access by
+it. Plugins that keep state per user and take `acting_for` into account
+(for example, the location index of the [data placement
+plugin](plugins.md#data-placement-opt-in), or a job cache) now keep it per
+user behind such a client: state that they kept under the client alone
+before the upgrade isn't found for tasks that name a user (and stays the
+client's, for tasks that name none).
+
+**Routing choices forwarded for users need the user's grants (breaking
+change):** a service client that names the user it acts for
+(`on_behalf_of`) may choose a pipeline (`gateway.pipeline`) only if the
+named user may choose it as well, not with the client's roles alone (see
+[Choices forwarded for users](plugins.md#choices-forwarded-for-users)).
+Refusals are those of direct requests (`400`, problem type
+`invalid-pipeline`). The named user's roles are those that global role
+rules (`g`) grant to the user; roles from groups need the user's token,
+which proTES doesn't get. Nothing changes without `client_pipelines`, for
+clients that name no user, and for presets, plugins and
+`client_pipelines` without `roles`; a client that forwards choices limited
+to roles that its users get from groups is refused from now on, unless
+rules grant these roles to the users. Choices of backends
+(`gateway.backends`) have no roles and stay as they were.
 
 **Helm chart on foca-common 0.7.0 (was 0.4.0; stricter checks):** the
 chart's defaults render as before, except that the app's container gets
@@ -182,6 +241,60 @@ the anonymous totals of admins, the sums are `null` over fewer tasks than
 `min_aggregate_tasks`). Clients that refuse unknown fields need an update.
 Instances of 0.10.0 that still run during a rolling update ignore the new
 field of records and leave the new fields out of their totals.
+
+**Data placement and stages don't combine yet:** a plugin that starts
+further stages of tasks and the data placement plugin can be enabled
+together, but proTES refuses a next stage with an input or output URL in
+the logical work dir (the task ends as `SYSTEM_ERROR`), as the pipeline
+doesn't run for later stages (see [Finished
+stages](plugins.md#finished-stages)). The physical work dir of the data
+placement plugin is shared by all users: its index per user is no access
+control (see [Data placement](plugins.md#data-placement-opt-in)).
+
+**Known limits of stages:** a staged task's usage record counts the run
+times of all stages at the resources of its first stage; each stage gives
+an [execution report](api.md#execution-reports) of its own with the
+owner's tool; and a plugin whose call of `on_task_finished` or
+`on_stage_finished` timed out and still runs is skipped for both hooks
+(see [Finished stages](plugins.md#finished-stages)).
+
+**Usage records after the retention of finished tasks:** once the
+[retention](configuration.md#retention-of-finished-tasks) deleted a task,
+its owner gets `403 Forbidden` for `GET /tasks/{id}/usage` (the owner's
+role on the task is deleted with it); the record is kept and still counts
+in the totals.
+
+**Rolling back to 0.10.0:** stop all instances of 0.11.0 first when tasks
+with stages or a plugin with `on_stage_finished` or `on_task_finished` are
+in use: workers of 0.10.0 finish a task with its current stage, without
+asking the plugins, and call no hook. Before the instances of 0.10.0
+start:
+
+- remove `custom.task_events`, `custom.task_stages` and
+  `custom.accounting.footprint` from the config (0.10.0 refuses them),
+  and FOCA 0.24's settings `plugins.defaults.http.resolve_threads` and
+  `resolve_failure_ttl` (FOCA 0.23 refuses them);
+- remove plugins that its image doesn't have (`tes.data.placement`,
+  `generic.routing.carbon`, `tes.routing.carbon`) and settings of
+  `tes.routing.distance` 0.3.0 (`measure_input_bytes`) from
+  `plugins.available` and the pipelines;
+- with the Helm chart, roll back to the chart of 0.10.0 as well, and
+  remove values that it doesn't know (for example, `protes.extraVolumes`, see
+  above).
+
+The stored rules stay at revision 2: instances of 0.10.0 (revision 1)
+keep them, and their extra rule `owners-get-task-usage` does nothing
+there, so `policies_force` isn't needed. `GET /tasks/{id}/usage` gives
+`404 Not Found` on 0.10.0. Usage records keep their estimates and the new
+fields, which 0.10.0 ignores; records of tasks that finish on 0.10.0 have
+none.
+
+**Tested TES implementations:** CI tested this release against Funnel
+0.12.3 (TES 1.1, by the label `tes.version` and from its service info),
+TESP-API 0.2.0 with Pulsar 0.14.16 (TES 1.0) and tesk-api 1.1.0 with the
+taskmaster and filer v0.10.6 (TES 1.0), as in [Notes on TES
+implementations](configuration.md#notes-on-tes-implementations). Not tested
+in CI: tesk-api 2.x (TES 1.1) and Poiesis.
 
 ## To version 0.10.0
 

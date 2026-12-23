@@ -265,7 +265,9 @@ expect: at the defaults, one user can fill about 4.6 MB of it (see the
 docs). Let clients use the logical prefix only once all pods run the new
 values (old pods forward logical URLs unchanged during the rollout), and
 with client pipelines, put the step into `plugins.clientPipelines.prepend`
-too. For example:
+too. The physical work dir at each Node is shared by all users (the
+per-user index is no access control), and the plugin doesn't combine with
+stage plugins yet (see the docs). For example:
 
 ```yaml
 plugins:

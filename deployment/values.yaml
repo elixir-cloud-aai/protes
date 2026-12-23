@@ -257,7 +257,9 @@ plugins:
   #   # `budget_window` (default 86400) must be at most the store's `maxTtl`
   #   # for it (else `config.plugins.defaults.store.max_ttl`, default 30
   #   # days), else every task fails; set `pluginStore.existingSecret`. Add
-  #   # it to `pipeline`, too (see below)
+  #   # it to `pipeline`, too (see below). The physical work dir is shared
+  #   # by all users: the per-user index is no access control. Next stages
+  #   # of stage plugins with URLs in the logical work dir are refused
   #   tes.data.placement:
   #     distribution: foca-plugin-tes-data-placement
   #     config:

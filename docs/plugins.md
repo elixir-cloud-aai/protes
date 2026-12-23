@@ -269,7 +269,11 @@ delivered again), so plugins must be idempotent; once the next stage was
 sent, further calls for the earlier one are not made, and their answers
 would change nothing. Each call runs in a thread of its own with the
 plugin's store, for at most `custom.task_stages.timeout` seconds (5 by
-default, at most 60; see [Plugins](configuration.md#plugins)). As for
+default, at most 60; see [Plugins](configuration.md#plugins)). A call
+that times out is abandoned, and the plugin is skipped while it still
+runs, for both hooks: as long as an abandoned call of `on_task_finished`
+or `on_stage_finished` runs, the worker calls neither hook of that plugin
+(a stage then finishes the task as its TES instance reports it). As for
 finished tasks, the worker then loads all plugins of `plugins.available`,
 so it needs the files that they check; if they can't be loaded, the stage
 finishes the task, logged.
@@ -281,8 +285,15 @@ What the owner sees:
 - The task's identifier stays the same; its logs are those of the last
   stage (with fewer executor logs if a plugin keeps only some).
 - The usage record, and so its estimate of energy and emissions, adds up
-  all stages; the provenance names the later stages (`stages`).
-- `on_task_finished` fires once, after the last stage.
+  the run times of all stages, at the resources that the first stage
+  requested (a later stage that requests other resources is counted at
+  the first stage's); the provenance names the later stages (`stages`).
+- [Execution reports](api.md#execution-reports) count each stage as an
+  attempt with the owner's tool (the image of the first executor of the
+  task as its owner created it): a task with two stages gives two reports.
+- `on_task_finished` fires once, after the last stage; its event covers all
+  stages (start of the first, end of the last, run times summed), with
+  accounting on or off.
 
 Rules of the stages:
 
@@ -293,7 +304,8 @@ Rules of the stages:
   delivered again, change nothing. If proTES ended the tracking of a task
   (for example, as `SYSTEM_ERROR` after a timeout), a late poll still
   stores the final state of the current stage, but starts no further
-  stage.
+  stage; not if a plugin asks for a next stage that proTES refuses (see
+  below): the task then stays `SYSTEM_ERROR`.
 - If the task is being canceled when a plugin asks for the next stage (its
   owner canceled it, or proTES did, for example after it was stuck), the
   next stage isn't sent, and the task ends as `CANCELED`; a stage sent
@@ -315,6 +327,17 @@ Rules of the stages:
 - A next stage that can't be relayed (for example, a task that the TES
   version of the instance can't express) is logged, and the task finishes
   as its last stage did.
+- A next stage with an input or output URL in the logical work dir of the
+  [data placement plugin](#data-placement-opt-in) (at or below its
+  `prefix`), if that plugin ran for the task, isn't sent, and the task
+  ends as `SYSTEM_ERROR`, with a system log saying why: the plugin runs in
+  the pipeline, which doesn't run for later stages, so it would neither
+  resolve such URLs nor index the stage's outputs (until it does, see
+  [#617](https://github.com/elixir-cloud-aai/proTES/issues/617)). As when
+  proTES ends a task itself, its earlier stages then get no usage record
+  and no `on_task_finished`. Stage plugins that combine with it resolve
+  the URLs themselves (URLs of a Node's storage are sent), and the outputs
+  of later stages aren't indexed.
 
 The next stage is not checked against task limits or access rules, as the
 pipeline isn't run again: plugins are trusted with it as with the changes
@@ -560,6 +583,28 @@ whose recording fails (for example a store error, or a process that stops
 right after the TES instance accepted the task) stays unrecorded: its
 readers go to the default Node, or are rejected. Give each run a work dir
 of its own below the logical prefix (see "Limits" in the README).
+
+**Stages:** the plugin doesn't combine with plugins that start [further
+stages](#finished-stages) of tasks yet: the pipeline doesn't run for later
+stages, so the plugin would neither resolve their logical URLs nor index
+their outputs
+([#617](https://github.com/elixir-cloud-aai/proTES/issues/617)). proTES
+refuses a next stage with an input or output URL in the logical work dir
+of a task that the plugin ran for (the task ends as `SYSTEM_ERROR`); this
+includes a stage that resubmits the task as its owner created it
+(`event.task`, which keeps its logical URLs). A stage plugin that must combine with it sends URLs of a Node's
+storage only, and the outputs of later stages aren't indexed.
+
+!!! warning "The physical work dir is shared by all users"
+
+    The plugin maps a logical path to the same physical path at a Node for
+    every user (the Node's prefix plus the path below the logical prefix);
+    only the index is kept per user. The index is no access control: tasks
+    of any user can read and overwrite the objects of others below the
+    logical prefix, as far as the backends' storage credentials allow.
+    Separate users by the storage itself (for example, by credentials per
+    user or per run), or enable the plugin only where its users may share
+    the work dir.
 
 **Plugin store:** the index is kept in FOCA's plugin store (see [Plugin
 store](operations.md#plugin-store)), which proTES keeps in its database,

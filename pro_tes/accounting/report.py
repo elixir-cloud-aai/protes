@@ -81,10 +81,13 @@ WITHHELD_BELOW: Mapping[str, tuple[str, ...]] = MappingProxyType(
 # fields of the numbers of tasks of the set and of the subset: the sums over
 # the set minus those over the subset would tell what those few tasks did
 # (e.g., `input_bytes` minus the site sums give the bytes of the tasks whose
-# site is unknown)
+# site is unknown; `energy_kwh` minus `g_co2e` over the carbon intensity
+# gives the energy of the tasks without emissions, which are a subset of
+# those with energy, cf. :py:func:`pro_tes.accounting.footprint.estimate`)
 WITHHELD_COMPLEMENTS: Mapping[tuple[str, str], tuple[str, ...]] = MappingProxyType(
     {
         (TRANSFER_TASKS, TRANSFER_SITE_TASKS): SITE_FIELDS,
+        (ESTIMATED["energy_kwh"], ESTIMATED["g_co2e"]): ("g_co2e",),
         # the count of live estimates would tell the few static ones
         ("g_co2e_tasks", LIVE_TASKS): (LIVE_TASKS,),
     }

@@ -684,3 +684,27 @@ def test_aggregate_totals_site_complement_withheld(
     else:
         assert aggregate["local_input_bytes"] == 3000
         assert aggregate["cross_site_input_bytes"] == 2000
+
+
+@pytest.mark.parametrize(("without_co2e", "withheld"), [(1, True), (0, False)])
+def test_aggregate_totals_emissions_complement_withheld(
+    usage: Collection[dict[str, Any]], without_co2e: int, withheld: bool
+) -> None:
+    """Emissions are `None` if too few tasks have energy but no emissions.
+
+    Otherwise `energy_kwh` minus `g_co2e` over the carbon intensity would
+    give the energy of the few tasks without emissions (here 5 tasks with
+    both estimates and 1 with energy only, at a minimum of 5).
+    """
+    add(usage, "Y1", "yves", 1)
+    task_ids = ["A1", "A2", "A3", "B1", "X1", "Y1"]
+    for index, task_id in enumerate(task_ids[: 5 + without_co2e]):
+        estimates: dict[str, float] = {"energy_kwh": 0.5}
+        if index < 5:
+            estimates["g_co2e"] = 2.0
+        usage.update_one({"_id": task_id}, {"$set": estimates})
+    aggregate = aggregate_totals(usage, min_tasks=5)
+    assert aggregate["energy_tasks"] == 5 + without_co2e
+    assert aggregate["g_co2e_tasks"] == 5
+    assert aggregate["energy_kwh"] == (5 + without_co2e) * 0.5
+    assert aggregate["g_co2e"] == (None if withheld else 10.0)
