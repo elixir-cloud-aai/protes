@@ -108,7 +108,10 @@ them, while 0.11.0 stores its rules at revision 2. Don't raise the setting
 to `3` instead: instances of 0.10.0 that restart with that config would
 have revision 3 as well, store their rules without
 `owners-get-task-usage`, and owners would get `403 Forbidden` for their
-records until the next start of 0.11.0. If you can't remove the setting
+records until the next start of 0.11.0 (if you set `3` already and no
+instance of 0.10.0 runs anymore, keep it, and drop it with the next
+release that raises the base config's revision to 3 or more; if one may
+still restart, stop it first). If you can't remove the setting
 (for example, it is shared with other changes), upgrade without a rolling
 update: stop all instances of 0.10.0 first.
 
@@ -232,13 +235,15 @@ asking the plugins, and call no hook. Before the instances of 0.10.0
 start:
 
 - remove `custom.task_events`, `custom.task_stages` and
-  `custom.accounting.footprint` from the config (0.10.0 refuses them);
+  `custom.accounting.footprint` from the config (0.10.0 refuses them),
+  and FOCA 0.24's settings `plugins.defaults.http.resolve_threads` and
+  `resolve_failure_ttl` (FOCA 0.23 refuses them);
 - remove plugins that its image doesn't have (`tes.data.placement`,
   `generic.routing.carbon`, `tes.routing.carbon`) and settings of
   `tes.routing.distance` 0.3.0 (`measure_input_bytes`) from
   `plugins.available` and the pipelines;
 - with the Helm chart, roll back to the chart of 0.10.0 as well, and
-  remove values that it doesn't know (e.g., `protes.extraVolumes`, see
+  remove values that it doesn't know (for example, `protes.extraVolumes`, see
   above).
 
 The stored rules stay at revision 2: instances of 0.10.0 (revision 1)
