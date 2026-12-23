@@ -292,7 +292,11 @@ withheld, so that a narrow time range with few tasks doesn't tell what
 single users did: `aggregate` then holds only `"withheld": true`. Likewise,
 the sums of estimates (`energy_kwh`, `g_co2e`) are `null` if fewer tasks
 than the minimum have such estimates, also when the totals cover enough
-tasks.
+tasks. `g_co2e` is also `null` if between 1 and the minimum minus 1 tasks
+have an energy estimate but no emissions (`energy_tasks - g_co2e_tasks`,
+e.g., tasks at a TES instance without a carbon intensity): otherwise
+`energy_kwh` minus `g_co2e` over the carbon intensity would give the energy
+of those few tasks.
 
 ```json
 {
