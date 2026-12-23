@@ -400,7 +400,11 @@ issuer in that header with `POST /tasks`, e.g., `X-On-Behalf-Of:
   keep state per user (for example, a cache of jobs) can tell apart the
   users behind one client; plugins get it as information only: unlike in
   FOCA's description of `Principal.acting_for`, the named user doesn't own
-  the task in proTES, the client does.
+  the task in proTES, the client does;
+- allows the routing choices of the task (tags `gateway.pipeline` and
+  `gateway.backends`) only if both the client and the named user may make
+  them, with the roles that rules grant to the named user (see [Choices
+  forwarded for users](plugins.md#choices-forwarded-for-users)).
 
 The client stays the owner of the task: it lists, reads and cancels it,
 the task counts against its limits and is accounted to it; the named user
@@ -417,8 +421,9 @@ from the same issuer (or one with the same `namespace`) and
 client can split its totals by named user (`GET /usage`, see
 [Usage](api.md#usage)); admins get only anonymous totals, and
 execution reports leave it out. The header is read on `POST /tasks` only,
-and ignored on other requests. proTES checks nothing about the named user
-(that the user exists, may run tasks, or consented): the client is trusted
+and ignored on other requests. Apart from the routing choices, proTES
+checks nothing about the named user (that the user exists, may run tasks,
+or consented): the client is trusted
 to name the user whose request it handles, so allow only clients that
 check their users themselves. proTES refuses to start if a client may act
 for users without the header, or the header is set without such a client.
