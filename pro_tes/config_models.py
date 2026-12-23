@@ -171,7 +171,8 @@ class PostTask(ConfigModel):
             for users (`on_behalf_of` of `security.auth.service_clients`)
             name the user that a task is for (cf.
             :py:mod:`pro_tes.identity`); off (`None`) by default. The client
-            stays the owner of the task.
+            stays the owner of the task; its routing choices need the named
+            user's grants too (cf. :py:mod:`pro_tes.forwarded_choices`).
 
     Attributes:
         db: DB insert behavior.

@@ -344,7 +344,8 @@ custom:
       # Header in which service clients with `on_behalf_of` name the user
       # that a task is for (e.g., `X-On-Behalf-Of`), off by default (null):
       # recorded and passed on to the backends with `identity_tags`; the
-      # client stays the owner (see `docs/access-control.md`, Acting for users)
+      # client stays the owner, and its routing choices need the named user's
+      # grants too (see `docs/access-control.md`, Acting for users)
       on_behalf_of_header: null
     # Tasks per page of `GET /tasks` if the request sets no `page_size`, and
     # at most (the TES specification requires fewer than 2048); at most
