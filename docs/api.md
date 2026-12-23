@@ -339,7 +339,7 @@ numbers of tasks tell which sums cover how many tasks:
 The sums are 0 in the totals of a caller's own tasks without estimates. In
 `aggregate`, sums over a subset of the tasks are `null` below
 `min_aggregate_tasks`, also when the other totals are given; the numbers
-of tasks are always given:
+of tasks are always given, except `g_co2e_live_tasks` (see below):
 
 - all sums of estimates, if fewer tasks than the minimum have an estimate
   (`transfer_tasks`);
@@ -347,7 +347,11 @@ of tasks are always given:
   than the minimum have a known site (`transfer_site_tasks`), or if between
   1 and the minimum minus 1 tasks with an estimate have no known site
   (`transfer_tasks - transfer_site_tasks`): otherwise `input_bytes` minus
-  the site sums would give the bytes of those few tasks.
+  the site sums would give the bytes of those few tasks;
+- `g_co2e_live_tasks`, the number of live estimates (a count that is
+  withheld too), if fewer tasks than the minimum have one, or if between 1
+  and the minimum minus 1 estimates are static (`g_co2e_tasks -
+  g_co2e_live_tasks`); so it is also `null` while live values are off.
 
 The other sums cover all tasks with an estimate, so no difference of them
 singles out fewer tasks. For example, at the default minimum of 5, with 6

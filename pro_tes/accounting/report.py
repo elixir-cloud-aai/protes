@@ -64,7 +64,9 @@ TIME_FIELDS = ("start_time", "end_time", "finished_at")
 # tasks in the field of the key is below the minimum of
 # :py:func:`aggregate_totals`, as they cover a subset of the tasks: the sums
 # of the estimates of energy and emissions (cf. :py:data:`ESTIMATED`) and
-# of moved input data (cf. :py:mod:`pro_tes.accounting.transfer`)
+# of moved input data (cf. :py:mod:`pro_tes.accounting.transfer`), and the
+# number of live estimates (cf. :py:data:`LIVE_TASKS`), the one count that
+# is withheld
 WITHHELD_BELOW: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         **{count: (field,) for field, count in ESTIMATED.items()},
@@ -375,7 +377,8 @@ def withhold_below(
         A copy of the totals, with the sums of subsets of fewer than
         `min_tasks` tasks, and those of subsets whose set has between 1 and
         `min_tasks - 1` tasks more, as `None`; the numbers of tasks are
-        kept.
+        kept, unless they are fields of `subsets` or `complements`
+        themselves (e.g., `g_co2e_live_tasks`).
     """
     withheld = {
         field
