@@ -628,8 +628,9 @@ run (e.g., when the job is re-run after a creation that wasn't reported).
 Releases are published one at a time, so that the latest release is decided
 in order (GitHub cancels a `publish` job that waits while a third one queues:
 re-run its failed jobs). Add curated notes to the [changelog](changelog.md) in
-`mkdocs.yml` (`nav`; the docs build fails otherwise), and refer to pages of the docs by name rather than by relative
-links, which don't work in GitHub releases. No packages are published to
+`mkdocs.yml` (`nav`; the docs build fails otherwise), and refer to pages of
+the docs by name rather than by relative links, which don't work in GitHub
+releases. No packages are published to
 PyPI. Tags of alpha, beta and release candidate versions (e.g., `vX.Y.Zrc1`,
 also `aN` and `bN`) get chart version `X.Y.Z-rc1` (or `-aN`, `-bN`) and never
 update the `latest` image. These and, until 1.0.0, all other releases are
@@ -724,8 +725,8 @@ the previous minor or patch release, not since `X.Y.Zrc1`). Generated notes
 in an unexpected format (without the `**Full Changelog**` line) are kept as
 they are, with a warning, as the image is published by then. Curated notes
 are published as written, so the release workflow fails before anything is
-published if they are missing, contain `TODO` or `FIXME`, are not in this format or
-link to versions that move (the latest docs, `/en/latest/`, or files on
+published if they are missing, contain `TODO` or `FIXME`, are not in this
+format or link to versions that move (the latest docs, `/en/latest/`, or files on
 branch `dev`, `blob/dev/`; link the release's, e.g., `/en/vX.Y.Z/`,
 `blob/vX.Y.Z/`, as the published notes don't change) or have relative links
 (see below) (`scripts/release_notes.py check`, tested in
@@ -950,8 +951,8 @@ before the tag of the release:
    `CITATION.cff` (`git tag -s vX.Y.Z <sha> -m vX.Y.Z`) to the fork only.
    If the fork has that tag already (e.g., copied from upstream), delete it
    in the fork first (`git push <fork> :refs/tags/vX.Y.Z`): a copied tag
-   points to upstream's commit and starts no run. The run publishes the image to your
-   organization, signs it and creates the fork's GitHub release.
+   points to upstream's commit and starts no run. The run publishes the
+   image to your organization, signs it and creates the fork's GitHub release.
    `push` and `release-image` wait for an approval if the fork's `release`
    environment has a required reviewer; `notify` is skipped (forks have no
    Pubgrade settings).

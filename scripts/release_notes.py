@@ -117,7 +117,7 @@ LINK_TARGET = re.compile(
 # own, wherever they are (also outside tags, in code), but not as parts of
 # other names (`data-src`) or of URLs (`?src=`)
 HTML_LINK = re.compile(
-    r"(?<=[\s/:\"'])(href|src|srcset)\s*=\s*"
+    r"(?:^|(?<=[\s/:\"']))(href|src|srcset)\s*=\s*"
     r"(?:\"([^\"]*)\"|'([^']*)'|([^\s\"'=<>`]+))",
     re.ASCII | re.IGNORECASE,
 )

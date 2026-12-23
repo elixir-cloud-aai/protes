@@ -328,6 +328,8 @@ def test_check_versioned_links(link: str) -> None:
         ('Intro, <img src=""> logo.\n', 1),
         ('Intro, <svg><use xlink:href="docs/x.svg"/></svg>.\n', 1),
         ('Intro, <a/href="docs/x.md">x</a>.\n', 1),
+        # At the very start of the notes, as the shared check rejects it too
+        ("src=y.png\n", 1),
         (
             '<picture><source srcset="logo-dark.png 1x, https://x.org/l.png 2x">'
             '<img src="https://x.org/l.png"></picture> Intro.\n',

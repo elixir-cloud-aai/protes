@@ -222,8 +222,8 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: python scripts/citation.py check "${VERSION}"
       # Curated release notes are published as written, so they must exist
-      # (`publish-release` needs them), be finished (no `TODO`, `FIXME`) and be in
-      # the agreed format, without links to versions that move
+      # (`publish-release` needs them), be finished (no `TODO`, `FIXME`) and
+      # be in the agreed format, without links to versions that move
       # (`scripts/release_notes.py`, which the shared action doesn't check)
       - name: Check release notes
         env:
@@ -740,8 +740,7 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.prepare.outputs.sha }}
           # All tags and `main`, to determine the highest release (dry runs;
-          # releases need only the curated notes, but a shallow checkout
-          # would save little)
+          # harmless in releases)
           fetch-depth: 0
       # Dry runs: for `scripts/release_version.py` (standard library only);
       # the Python version of `ci.yml`
