@@ -966,8 +966,9 @@ data transfers](#estimated-input-data-transfers)), the usage that the task
 or its TES instance reported, if any (see [Measured
 usage](#measured-usage)), and, for [execution
 reports](#execution-reports), the tool (name, version and identifiers, from
-the image of the first executor (of a task wrapped for [measured
-usage](#measured-usage), the first wrapped one), with no version if it is given with a
+the image of the first executor (of a task wrapped by a plugin of
+`measured.marker_plugins`, see [measured usage](#measured-usage), the first
+wrapped one), with no version if it is given with a
 digest, and the tags `biotools_id` and `rrid` of the task), the start, end
 and total size of the outputs of each attempt (task log), and the version of
 proTES; nothing else of the task (no commands, environment variables, URLs
@@ -1323,15 +1324,28 @@ The owner of a task gets its estimate with the record of the task (see
 TES says what a task requested, not what it used. Where a task reports what
 it used, its record holds that too (`measured`), **next to** the
 allocation-based estimate, which it never changes or relabels. The values
-follow the contract `usage.v1` of the design note "Measured usage of TES
-tasks" of ELIXIR On-Cloud, from one of two carriers, per executor:
+follow the contract `usage.v1` (the fields of [Usage of a
+task](api.md#usage-of-a-task); the marker format is in the [README of the
+plugin](https://github.com/elixir-cloud-aai/foca-plugins/tree/dev/plugins/tes/metrics/usage)),
+from one of two carriers, per executor:
 
 - **Keys of the TES instance** (`via: metadata`, preferred): keys
   `usage.v1.*` in the task log's `metadata`, for TES instances that measure
-  executors themselves, with `usage.v1.source` (`backend` or `task`) and
-  per executor `usage.v1.executor.<i>.<field>` (for example,
-  `usage.v1.executor.1.cpu_seconds: "10.12"`). No TES instance writes them
-  yet.
+  executors themselves. No TES instance writes them yet. The rules:
+    - `usage.v1.source` is `backend` (the TES instance measured) or `task`;
+      without it, the keys are ignored;
+    - per executor, `usage.v1.executor.<i>.<field>`, with `<i>` the
+      position of the executor's log in the task log (from 0) and
+      `<field>` one of the fields of `executors[]` in [Usage of a
+      task](api.md#usage-of-a-task) (for example,
+      `usage.v1.executor.1.cpu_seconds: "10.12"`); `method` and
+      `exit_code` are required, keys of executors without a log are
+      ignored, and so are keys of the whole task;
+    - values are strings: `method` is `cgroup2` or `rusage`; integers
+      (bytes, counts, `exit_code` up to 255) are written in base 10,
+      without sign, exponent or leading zeros; seconds and cores in the
+      same form with at most 6 fractional digits; all at most 2^53-1;
+      invalid values are left out.
 - **Marker lines** (`via: marker`, `source: task`): the gateway plugin
   `tes.metrics.usage` of foca-plugins wraps each executor's command with a
   collector that measures CPU time, peak memory and block I/O from inside

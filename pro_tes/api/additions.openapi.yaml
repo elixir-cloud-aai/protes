@@ -874,27 +874,27 @@ components:
         cpu_seconds:
           type: number
           nullable: true
-          description: Sum over the executors that reported it.
+          description: Sum over the executors that reported it (null if none did, or above 2^53-1).
         memory_peak_bytes:
           type: integer
           nullable: true
-          description: Maximum over the executors that reported it.
+          description: Maximum over the executors that reported it (null if none did, or above 2^53-1).
         max_rss_bytes:
           type: integer
           nullable: true
-          description: Maximum over the executors that reported it.
+          description: Maximum over the executors that reported it (null if none did, or above 2^53-1).
         io_read_bytes:
           type: integer
           nullable: true
-          description: Sum over the executors that reported it.
+          description: Sum over the executors that reported it (null if none did, or above 2^53-1).
         io_write_bytes:
           type: integer
           nullable: true
-          description: Sum over the executors that reported it.
+          description: Sum over the executors that reported it (null if none did, or above 2^53-1).
         oom_kills:
           type: integer
           nullable: true
-          description: Sum over the executors that reported it.
+          description: Sum over the executors that reported it (null if none did, or above 2^53-1).
     MeasuredExecutor:
       description: >-
         Usage of one executor (contract `usage.v1`); values that failed a

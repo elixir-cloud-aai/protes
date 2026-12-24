@@ -280,10 +280,13 @@ without measured tasks; in the anonymous totals of admins, the sum is
 unknown fields need an update. The new setting
 `custom.accounting.measured.marker_plugins` (default `[tes.metrics.usage]`)
 names the plugins whose markers are read; nothing changes for deployments
-that don't list such a plugin in `plugins.available`. Listing
+that don't list such a plugin in `plugins.available` (the plugin is not
+released and not in the image yet: the setting has no effect until a
+derived image installs it). Listing
 `tes.metrics.usage` there gives every task stages (it defines the hook
-`on_stage_finished`). The execution reports of a wrapped task name the
-tool of its first wrapped executor, not the collector. Instances of 0.10.0
+`on_stage_finished`). The execution reports of a task wrapped by a plugin of
+`marker_plugins` name the tool of its first wrapped executor, not the
+collector. Instances of 0.10.0
 that still run during a rolling update ignore the new fields.
 
 **Rolling back to 0.10.0:** stop all instances of 0.11.0 first when tasks

@@ -505,7 +505,7 @@ the plugin `tes.metrics.usage`, whose executors 1 and 2 are the user's:
   check are left out (absent means unknown, never zero);
 - totals over the executors that reported them: sums of `cpu_seconds`,
   I/O and `oom_kills`, maxima of `memory_peak_bytes` and `max_rss_bytes`
-  (`null` if none did).
+  (`null` if none did, or above 2^53-1).
 
 Values reported by tasks are not verified (see [Measured
 usage](configuration.md#measured-usage)): advice for the owner, never for
@@ -554,7 +554,7 @@ The fields come from the record of the task:
 
 | Field | Source |
 | --- | --- |
-| `tool_name` | the last component of the image repository of the first executor (e.g., `bwa` of `quay.io/biocontainers/bwa:0.7.18--he4a0461_1`) |
+| `tool_name` | the last component of the image repository of the first executor (e.g., `bwa` of `quay.io/biocontainers/bwa:0.7.18--he4a0461_1`); of a task wrapped for [measured usage](configuration.md#measured-usage) by a plugin of `custom.accounting.measured.marker_plugins`, of the first wrapped executor |
 | `tool_version` | the tag of that image, unless it is `latest` or the image is given with a digest (e.g., `ubuntu:24.04@sha256:<digest>`: container runtimes pull it by digest and don't check the tag, which could then hold any text); for tags of the form `<version>--<build>` (BioContainers), the part before `--` |
 | `tool_package_version` | the whole tag, if of the form `<version>--<build>` (not for images given with a digest) |
 | `tool_identifier` | `https://bio.tools/<id>` for a tag `biotools_id` of the task, `https://identifiers.org/RRID/RRID:SCR_<n>` for a tag `rrid` (`SCR_<n>` or `RRID:SCR_<n>`), if valid (checked against the pattern of such identifiers only, not looked up: the user who creates the task chooses its tags) and listed in `custom.accounting.reports.tags` (by default both), then the image repository (`docker://<repository>`, without tag and digest) |
