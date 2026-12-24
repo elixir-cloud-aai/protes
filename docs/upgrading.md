@@ -17,13 +17,14 @@ images tagged by date, on FOCA 0.12 ([From versions before
 ## To version 0.11.0
 
 **FOCA 0.24 (all deployments):** proTES now requires FOCA 0.24.0, on the
-FOCA 0.24.0 image, with the release train `foca-plugins` 0.5.0 (was 0.4.0;
+FOCA 0.24.0 image, with the release train `foca-plugins` 0.6.0 (was 0.4.0;
 its plugins `foca-plugin-generic-routing-random` and
 `foca-plugin-tes-routing-distance` 0.3.0 allow FOCA 0.24 only; see FOCA's
 [release notes of 0.24.0](https://github.com/elixir-cloud-aai/foca/releases/tag/v0.24.0),
 its [migration guide to 0.24](https://foca.readthedocs.io/en/v0.24.0/migration-0.24/)
-and the [release notes of foca-plugins
-0.5.0](https://github.com/elixir-cloud-aai/foca-plugins/releases/tag/foca-plugins-v0.5.0)).
+and the release notes of foca-plugins
+[0.5.0](https://github.com/elixir-cloud-aai/foca-plugins/releases/tag/foca-plugins-v0.5.0)
+and [0.6.0](https://github.com/elixir-cloud-aai/foca-plugins/releases/tag/foca-plugins-v0.6.0)).
 What this changes:
 
 - **Admin scripts (permissions API):** users without the namespace of a
@@ -48,13 +49,15 @@ What this changes:
   [Plugin images](plugin-images.md)).
 - **Data placement (opt-in):** the image also contains the data placement
   plugin of the train, `tes.data.placement`
-  (`foca-plugin-tes-data-placement` 0.1.0, pinned directly; not the
+  (`foca-plugin-tes-data-placement` 0.2.0, pinned directly; not the
   train's Crypt4GH plugin), which isn't enabled: without configuration,
   proTES behaves as before. To enable it, make it available and add a
   step to the pipeline (see [Data
   placement](plugins.md#data-placement-opt-in)); keep its `budget_window`
   at most the plugin store's `max_ttl` for it, else every task fails with
-  `503`. Derived images that install the plugin themselves: drop it from
+  `503`. It keeps each user's objects in a directory of their own below
+  each Node's prefix: tools that read or write a Node's storage outside
+  proTES (for example staged inputs) use `<Node prefix><owner>/...`. Derived images that install the plugin themselves: drop it from
   `plugins.in` (the image has it, and another version fails to resolve
   against the image).
 - **Image:** FOCA's image has the fixes of OpenSSL, glibc and shadow that
@@ -244,12 +247,37 @@ field of records and leave the new fields out of their totals.
 
 **Data placement and stages don't combine yet:** a plugin that starts
 further stages of tasks and the data placement plugin can be enabled
-together, but proTES refuses a next stage with an input or output URL in
-the logical work dir (the task ends as `SYSTEM_ERROR`), as the pipeline
-doesn't run for later stages (see [Finished
-stages](plugins.md#finished-stages)). The physical work dir of the data
-placement plugin is shared by all users: its index per user is no access
-control (see [Data placement](plugins.md#data-placement-opt-in)).
+together, but for tasks that the data placement plugin ran for, proTES
+refuses a next stage with an input or output URL that the plugin would
+rewrite or reject (the task ends as `SYSTEM_ERROR`): in the logical work
+dir, at a Node's storage (unless the plugin's `shared_work_dir` is
+`true`), other spellings of such URLs, or more URLs than its
+`max_task_urls`. The pipeline doesn't run for later stages, so their URLs
+would reach the TES instance without being mapped into the owner's
+directory (see [Finished stages](plugins.md#finished-stages)).
+
+**Deployments that ran the data placement plugin's 0.1.0** (development
+images of 0.11.0, or derived images that installed it): version 0.2.0
+keeps each user's objects in a directory of their own below each Node's
+prefix (see [Data placement](plugins.md#data-placement-opt-in), "Owner
+directories"). Objects written with 0.1.0 aren't moved, and its index
+entries now point into the users' directories, where those objects
+aren't. Either set `shared_work_dir: true` in the plugin's `config` to
+keep the shared layout of 0.1.0 (single-tenant deployments only: any
+user's tasks can then read, overwrite or delete the objects of others),
+or move each user's objects into their directory at each Node (or let
+them expire and run the tasks that wrote them again). Also with 0.2.0:
+tasks without an owner that use the work dir or a Node's storage are
+rejected (`403`; with 0.1.0 they read from the `default_node`), other
+spellings of URLs at the host of a prefix are rejected (`400`, also with
+`shared_work_dir: true`), and tasks with more than `max_task_urls` input
+and output URLs (by default 1000) too (`422`). Tools and engines that
+write or read a Node's storage outside proTES must use
+`<Node prefix><owner>/...`, or keep `shared_work_dir: true`. Stop all
+instances that run 0.1.0 before those with 0.2.0 start (for example by
+scaling the API and the workers to zero first): both map logical paths to
+different physical paths and share one index. See the plugin's
+[upgrade notes](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugin-tes-data-placement-v0.2.0/plugins/tes/data/placement#from-010).
 
 **Known limits of stages:** a staged task's usage record counts the run
 times of all stages at the resources of its first stage; each stage gives

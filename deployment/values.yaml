@@ -257,9 +257,12 @@ plugins:
   #   # `budget_window` (default 86400) must be at most the store's `maxTtl`
   #   # for it (else `config.plugins.defaults.store.max_ttl`, default 30
   #   # days), else every task fails; set `pluginStore.existingSecret`. Add
-  #   # it to `pipeline`, too (see below). The physical work dir is shared
-  #   # by all users: the per-user index is no access control. Next stages
-  #   # of stage plugins with URLs in the logical work dir are refused
+  #   # it to `pipeline`, too (see below). Each user's objects are kept in
+  #   # a directory of their own below each Node's prefix (tools outside
+  #   # proTES use `<Node prefix><owner>/...`); tasks without an owner that
+  #   # use the work dir or a Node's storage are rejected (403), other
+  #   # spellings of storage URLs too (400). Next stages of stage plugins
+  #   # with URLs that the plugin would rewrite or reject are refused
   #   tes.data.placement:
   #     distribution: foca-plugin-tes-data-placement
   #     config:
@@ -271,6 +274,11 @@ plugins:
   #           prefix: https://storage.example.org/work/
   #       default_node: node-b
   #       budget_window: 86400
+  #       # most input and output URLs per task (the default)
+  #       max_task_urls: 1000
+  #       # all users share one layout at each Node, as with the plugin's
+  #       # 0.1.0: single-tenant deployments only
+  #       # shared_work_dir: true
   #     store:
   #       # room for the index entries of about 14 users with full write
   #       # budgets (about 4.6 MB each at the defaults)

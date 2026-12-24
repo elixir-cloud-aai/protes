@@ -265,9 +265,14 @@ expect: at the defaults, one user can fill about 4.6 MB of it (see the
 docs). Let clients use the logical prefix only once all pods run the new
 values (old pods forward logical URLs unchanged during the rollout), and
 with client pipelines, put the step into `plugins.clientPipelines.prepend`
-too. The physical work dir at each Node is shared by all users (the
-per-user index is no access control), and the plugin doesn't combine with
-stage plugins yet (see the docs). For example:
+too. Each user's objects are kept in a directory of their own below each
+Node's prefix: tools that read or write a Node's storage outside proTES
+(for example staged inputs) use `<Node prefix><owner>/...`. Tasks without
+an owner that use the work dir or a Node's storage are rejected (`403`),
+as are other spellings of storage URLs (`400`). `shared_work_dir: true`
+keeps one layout shared by all users, as with the plugin's 0.1.0, for
+single-tenant deployments only. The plugin doesn't combine with stage
+plugins yet (see the docs). For example:
 
 ```yaml
 plugins:
@@ -283,6 +288,11 @@ plugins:
             prefix: https://storage.example.org/work/
         default_node: node-b
         budget_window: 86400
+        # most input and output URLs per task (the default)
+        max_task_urls: 1000
+        # all users share one layout at each Node, as with the plugin's
+        # 0.1.0: single-tenant deployments only
+        # shared_work_dir: true
       store:
         # room for the index entries of about 14 users with full write
         # budgets (about 4.6 MB each at the defaults)
