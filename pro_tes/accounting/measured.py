@@ -108,6 +108,8 @@ NUMBER_FIELDS = (
 CPU_FIELDS = ("cpu_seconds", "cpu_user_seconds", "cpu_system_seconds")
 METHODS = ("cgroup2", "rusage")
 MAX_EXIT_CODE = 255
+# Option of the collector's `run` for executors without a marker of their own
+NO_MARKER = "--no-marker"
 
 # Totals over executors: sums and maxima
 SUMS = ("cpu_seconds", "io_read_bytes", "io_write_bytes", "oom_kills")
@@ -177,6 +179,7 @@ class _Marker(BaseModel):
 
     model_config = ConfigDict(extra="ignore", strict=True, frozen=True)
 
+    # a strict integer: `Literal[1]` would accept `true` and `1.0`
     v: Annotated[int, Field(ge=1, le=1)]
     kind: Literal["setup", "executor", "summary"]
     collector: (
@@ -508,7 +511,7 @@ def _marker(line: str) -> _Marker | None:
         return None
 
 
-def _no_marker(executor: Mapping[str, Any]) -> bool:
+def _no_marker(executor: Any) -> bool:
     """Check whether a wrapped executor writes no marker of its own.
 
     The plugin wraps executors with `stderr` set with `--no-marker`: a
@@ -516,16 +519,15 @@ def _no_marker(executor: Mapping[str, Any]) -> bool:
     counts for them.
 
     Args:
-        executor: The stored executor, wrapped (cf.
-            :py:func:`wrapped_task`, which checked its command).
+        executor: The stored executor (any value).
 
     Returns:
         Whether its collector runs with `--no-marker`.
     """
-    options = list(executor["command"])
+    options = _command(executor)
     if "--" in options:
         options = options[: options.index("--")]
-    return "--no-marker" in options
+    return NO_MARKER in options
 
 
 def _executor_marker(log: Any, index: int) -> _Marker | None:
@@ -828,8 +830,8 @@ def measured_usage(
             and positions.summary_index < len(executor_logs)
             else {}
         )
-        # the predicate checked the executors
-        stored = task["executors"]
+        # a list, with an executor at each wrapped position (the predicate)
+        stored: Any = task.get("executors")
         for index in positions.wrapped:
             marker = (
                 _executor_marker(executor_logs[index], index)

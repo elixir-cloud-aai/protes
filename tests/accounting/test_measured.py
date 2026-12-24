@@ -609,6 +609,15 @@ def test_no_marker_executor_takes_summary() -> None:
     assert forged is None
 
 
+def test_no_marker_only_as_collector_option() -> None:
+    """`--no-marker` in the user's command doesn't count."""
+    task = wrapped()
+    task["executors"][1]["command"] = run_command(1, ["bwa", "--no-marker"])
+    usage = measure(tesk_logs(marker(1, cpu_seconds=1.0), None), document(task))
+    assert usage is not None
+    assert [e["cpu_seconds"] for e in usage["executors"]] == [1.0]
+
+
 def test_summary_in_stderr() -> None:
     """The summary block of `stderr` comes before that of `stdout`."""
     logs = tesk_logs(None, None)

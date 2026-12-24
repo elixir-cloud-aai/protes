@@ -1336,8 +1336,9 @@ from one of two carriers, per executor:
       without it, the keys are ignored;
     - per executor, `usage.v1.executor.<i>.<field>`, with `<i>` the
       position of the executor's log in the task log (from 0) and
-      `<field>` one of the fields of `executors[]` in [Usage of a
-      task](api.md#usage-of-a-task) (for example,
+      `<field>` one of the measured fields of `executors[]` in [Usage of a
+      task](api.md#usage-of-a-task), not `executor`, `log_index` or
+      `checked` (for example,
       `usage.v1.executor.1.cpu_seconds: "10.12"`); `method` and
       `exit_code` are required, keys of executors without a log are
       ignored, and so are keys of the whole task;
@@ -1409,7 +1410,10 @@ Per executor, proTES reads the marker that is the last line of its
 `stderr`, or else of its `stdout` (TESK and Poiesis return the mixed
 container log as `stdout`); for executors without one (for example, with
 `stderr` set to a file, or whose output the TES instance cut), the marker
-of the summary executor's last block. Only the last task log (the final
+of the summary executor's last block. For executors that the plugin wraps
+with `--no-marker` (those with `stderr` set), only the summary's marker
+counts: a marker in their own output was written by the user and is
+ignored. Only the last task log (the final
 attempt) and the last 64 KiB of each output are read; markers are parsed
 strictly (at most 4096 bytes, no duplicate members, no `NaN`), and
 values that are not plausible against the logs of the TES instance are
