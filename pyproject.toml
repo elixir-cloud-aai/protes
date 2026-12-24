@@ -129,13 +129,13 @@ dependencies = [
     # and `tes.routing.carbon` (installed, not enabled). The release train
     # pins each plugin to an exact version, which `uv.lock` records with
     # hashes; Dependabot bumps the train
-    "foca-plugins[generic-routing,tes-routing]==0.5.0",
+    "foca-plugins[generic-routing,tes-routing]==0.6.0",
     # The data placement plugin of the train (`tes.data.placement`; installed,
     # not enabled), pinned directly as the train pins it in its extras
     # `tes-data` and `tes`, which would also install the Crypt4GH plugin
     # (`tes.data.crypt4gh`, not in the image). Bumps of the train don't move
     # it: move it with them (checked by the tests)
-    "foca-plugin-tes-data-placement==0.1.0",
+    "foca-plugin-tes-data-placement==0.2.0",
     "gunicorn>=26.2.0,<28",
     # Used directly (`keyMatch2`, as the access control model matches paths,
     # cf. `check_provenance_rules`); FOCA bounds the minor
@@ -185,6 +185,14 @@ docs = [
     "mkdocstrings-python>=2.0.10,<3",
     "pymdown-extensions>=12.3,<14",
 ]
+
+# TEMPORARY (#632): foca-plugins 0.6.0 and foca-plugin-tes-data-placement
+# 0.2.0 from foca-plugins' `dev` at the release commit, until they are on PyPI
+# (elixir-cloud-aai/foca-plugins#161); remove this section and run `uv lock`
+# then. The release checks refuse Git sources (`scripts/check_release_pins.py`)
+[tool.uv.sources]
+foca-plugins = { git = "https://github.com/elixir-cloud-aai/foca-plugins", rev = "fe7f47ea48b1748c4b1409631e6b362a12845b3e", subdirectory = "meta" }
+foca-plugin-tes-data-placement = { git = "https://github.com/elixir-cloud-aai/foca-plugins", rev = "fe7f47ea48b1748c4b1409631e6b362a12845b3e", subdirectory = "plugins/tes/data/placement" }
 
 [dependency-groups]
 # The build requirements of the app (the same as `build-system.requires`,

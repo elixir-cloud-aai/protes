@@ -912,8 +912,8 @@ wheels = [
 
 [[package]]
 name = "foca"
-version = "0.24.0"
-source = { registry = "https://pypi.org/simple" }
+version = "0.24.1.dev2+gaa3dd50cd"
+source = { git = "https://github.com/elixir-cloud-aai/foca?branch=dev#aa3dd50cd09cc7769b98bc3d6effd3a3133e7eab" }
 dependencies = [
     { name = "addict" },
     { name = "celery" },
@@ -935,87 +935,59 @@ dependencies = [
     { name = "urllib3" },
     { name = "werkzeug" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/25/a3/f167c3153235f8971f6b7bf61f38dc65f212bca670973a1a52465599c8ff/foca-0.24.0.tar.gz", hash = "sha256:35e2cd8832ac2e23ba14c7bbd8427df46c58d3f924b473feecd770990832d8c3", size = 850739, upload-time = "2026-12-20T22:29:35.787Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/88/ac/0d83bdce794fd7f47096a893b066538d7539a3807675888c8b949a20a362/foca-0.24.0-py3-none-any.whl", hash = "sha256:230cf5d070f75459551befd3ee6975b6f4ab58d54f2e739ac163302364e8ed67", size = 440041, upload-time = "2026-12-20T22:29:34.381Z" },
-]
 
 [[package]]
 name = "foca-plugin-generic-routing-carbon"
 version = "0.1.0"
-source = { registry = "https://pypi.org/simple" }
+source = { git = "https://github.com/elixir-cloud-aai/foca-plugins?subdirectory=plugins%2Fgeneric%2Frouting%2Fcarbon&rev=fe7f47ea48b1748c4b1409631e6b362a12845b3e#fe7f47ea48b1748c4b1409631e6b362a12845b3e" }
 dependencies = [
     { name = "foca" },
     { name = "pydantic" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/df/73/cecc6376d0f994597d3568fc0ba4a1608fcec8dc5db0c97203e77f04b447/foca_plugin_generic_routing_carbon-0.1.0.tar.gz", hash = "sha256:15afb94721059ffe407ee7b8169607fcfc39df91670a4be42da682eff8b64d1e", size = 54326, upload-time = "2026-12-22T15:35:53.863Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/f1/53/db382c8bae639e0b1111eb61d5e5180eceec96f216cafb3c019c1cd15ffc/foca_plugin_generic_routing_carbon-0.1.0-py3-none-any.whl", hash = "sha256:50603b0ab6fb6b8a44c62ba4510ad868543af89fb0cc8e9b4d563bdeb2160abd", size = 31858, upload-time = "2026-12-22T15:35:52.947Z" },
 ]
 
 [[package]]
 name = "foca-plugin-generic-routing-random"
 version = "0.3.0"
-source = { registry = "https://pypi.org/simple" }
+source = { git = "https://github.com/elixir-cloud-aai/foca-plugins?subdirectory=plugins%2Fgeneric%2Frouting%2Frandom&rev=fe7f47ea48b1748c4b1409631e6b362a12845b3e#fe7f47ea48b1748c4b1409631e6b362a12845b3e" }
 dependencies = [
     { name = "foca" },
     { name = "pydantic" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/a3/a5/8c157d032a68c643cc1590405e1589db26d6c2893b4f5d4de7b060a11cbf/foca_plugin_generic_routing_random-0.3.0.tar.gz", hash = "sha256:eb6f75d8238fd874194e087194808f225b9dc6c9ab894fe4f1d219e41de5e460", size = 12096, upload-time = "2026-12-22T15:29:59.661Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/3c/37/07d0154321e72cb285dd4c62ef4d6fbf12c455b9cc079b43037324b12f37/foca_plugin_generic_routing_random-0.3.0-py3-none-any.whl", hash = "sha256:fb09fb62eb7c90c9b241127563e2847aa7566fa0af2db78211ff502620e1d23c", size = 9720, upload-time = "2026-12-22T15:29:58.478Z" },
 ]
 
 [[package]]
 name = "foca-plugin-tes-data-placement"
-version = "0.1.0"
-source = { registry = "https://pypi.org/simple" }
+version = "0.2.0"
+source = { git = "https://github.com/elixir-cloud-aai/foca-plugins?subdirectory=plugins%2Ftes%2Fdata%2Fplacement&rev=fe7f47ea48b1748c4b1409631e6b362a12845b3e#fe7f47ea48b1748c4b1409631e6b362a12845b3e" }
 dependencies = [
     { name = "foca" },
     { name = "pydantic" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/be/1b/552ebf6e61cdd9186f66c90a36a66e4c5e19ebb13d76f86cb3a6dfff0bc8/foca_plugin_tes_data_placement-0.1.0.tar.gz", hash = "sha256:689640968a1195fa08adabb801f8e78b548874c30b0450a01d0090ba16d80032", size = 34251, upload-time = "2026-12-22T15:41:08.744Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/80/e6/a144114411cfc7961d537b77d5af32804dc4ec2860e10cd200954154f33d/foca_plugin_tes_data_placement-0.1.0-py3-none-any.whl", hash = "sha256:011a6f33337e41a4152c278b6860e3ba42b2e38d15ecc82d5bec9c48191add61", size = 23982, upload-time = "2026-12-22T15:41:07.533Z" },
 ]
 
 [[package]]
 name = "foca-plugin-tes-routing-carbon"
 version = "0.1.0"
-source = { registry = "https://pypi.org/simple" }
+source = { git = "https://github.com/elixir-cloud-aai/foca-plugins?subdirectory=plugins%2Ftes%2Frouting%2Fcarbon&rev=fe7f47ea48b1748c4b1409631e6b362a12845b3e#fe7f47ea48b1748c4b1409631e6b362a12845b3e" }
 dependencies = [
     { name = "foca" },
     { name = "pydantic" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/b7/2a/4cd63e4f191112695abd329212354713b1cb4da4e362ffa848b785ff7cb5/foca_plugin_tes_routing_carbon-0.1.0.tar.gz", hash = "sha256:94d8e10df84707142bb114b0208b119841ec4d55b2a8545a8d37117d0826dac1", size = 54954, upload-time = "2026-12-22T15:38:48.757Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/54/61/155bfd068ec9764cc97b6e0e9fc0e2b47480c2781f5ac727864dd5ceced3/foca_plugin_tes_routing_carbon-0.1.0-py3-none-any.whl", hash = "sha256:73db9f1c480bb9fd08663c7976b56afa8cc7e4efb6d3476c2b247118a810010a", size = 32605, upload-time = "2026-12-22T15:38:47.804Z" },
 ]
 
 [[package]]
 name = "foca-plugin-tes-routing-distance"
 version = "0.3.0"
-source = { registry = "https://pypi.org/simple" }
+source = { git = "https://github.com/elixir-cloud-aai/foca-plugins?subdirectory=plugins%2Ftes%2Frouting%2Fdistance&rev=fe7f47ea48b1748c4b1409631e6b362a12845b3e#fe7f47ea48b1748c4b1409631e6b362a12845b3e" }
 dependencies = [
     { name = "foca" },
     { name = "maxminddb" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/46/6d/5931607b73052b1ebb78e40599f7b72bddf665a02df39e473680fde2d209/foca_plugin_tes_routing_distance-0.3.0.tar.gz", hash = "sha256:be034aff96e090d5356c75b02aeb19450edc7422eb2858a07c55c2821a6eee39", size = 69016, upload-time = "2026-12-22T15:30:03.461Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/95/63/4e5c5a03a3dc600bc213d2e092f1255996806380f006fe2b4e6a07dc6fed/foca_plugin_tes_routing_distance-0.3.0-py3-none-any.whl", hash = "sha256:a04f61c57a14dfcc9f6b7f329576fafdb485e4fc5a8d56105c247ad169b8d086", size = 39551, upload-time = "2026-12-22T15:30:02.264Z" },
-]
 
 [[package]]
 name = "foca-plugins"
-version = "0.5.0"
-source = { registry = "https://pypi.org/simple" }
+version = "0.6.0"
+source = { git = "https://github.com/elixir-cloud-aai/foca-plugins?subdirectory=meta&rev=fe7f47ea48b1748c4b1409631e6b362a12845b3e#fe7f47ea48b1748c4b1409631e6b362a12845b3e" }
 dependencies = [
     { name = "foca" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/b0/82/b9717addda5f6e9227a0a4df4810c2ccd4410e303ca67677dbbfe94c950a/foca_plugins-0.5.0.tar.gz", hash = "sha256:9eee85de6612fee21881a50489224deb63fb6bc9b76db897e1d8a06ac9945bb7", size = 7005, upload-time = "2026-12-22T15:42:58.179Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/69/de/90a1f0cb4b720b4bc48ce4f79eca50dc9e64413232de2a997ec454c77094/foca_plugins-0.5.0-py3-none-any.whl", hash = "sha256:b9d033adf3b82a0efd5006e1f077ba63f2732da15a6ac74b3affa6d3d23621a0", size = 6274, upload-time = "2026-12-22T15:42:57.262Z" },
 ]
 
 [package.optional-dependencies]
@@ -1941,8 +1913,8 @@ requires-dist = [
     { name = "connexion", specifier = ">=2.15.1,<3.0.0" },
     { name = "coverage", marker = "extra == 'dev'", specifier = ">=7.16" },
     { name = "foca", specifier = ">=0.24.0,<0.25" },
-    { name = "foca-plugin-tes-data-placement", specifier = "==0.1.0" },
-    { name = "foca-plugins", extras = ["generic-routing", "tes-routing"], specifier = "==0.5.0" },
+    { name = "foca-plugin-tes-data-placement", git = "https://github.com/elixir-cloud-aai/foca-plugins?subdirectory=plugins%2Ftes%2Fdata%2Fplacement&rev=fe7f47ea48b1748c4b1409631e6b362a12845b3e" },
+    { name = "foca-plugins", extras = ["generic-routing", "tes-routing"], git = "https://github.com/elixir-cloud-aai/foca-plugins?subdirectory=meta&rev=fe7f47ea48b1748c4b1409631e6b362a12845b3e" },
     { name = "griffelib", marker = "extra == 'docs'", specifier = ">=2.4,<3" },
     { name = "gunicorn", specifier = ">=26.2.0,<28" },
     { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.6.1,<2" },
