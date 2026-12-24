@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 import json
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 from foca.plugins.config import PluginsConfig
 import mongomock
@@ -1124,6 +1125,32 @@ def test_record_usage_without_earlier_record(
     record = usage.find_one({"_id": "TASK01"})
     assert record is not None
     assert record["measured"] is None
+
+
+def test_record_usage_not_measured_without_full_logs(
+    collections: tuple[Collection[dict[str, Any]], Collection[dict[str, Any]]],
+) -> None:
+    """Logs without the view `FULL` give no values, even with markers."""
+    tasks, usage = collections
+    basic = SimpleNamespace(state="COMPLETE", logs=tesk_logs(marker(1), marker(2)))
+    record_usage(tasks, usage, "W1", basic, "https://tes", full=False, plugins=[PLUGIN])
+    record = usage.find_one({"_id": "TASK01"})
+    assert record is not None
+    assert record["measured"] is None
+
+
+def test_metadata_source_not_a_string() -> None:
+    """A source that is no string (e.g., a list) is ignored."""
+    logs = tesk_logs(None, None)
+    logs[0].metadata = {"usage.v1.source": ["backend"]}
+    assert measure(logs) is None
+
+
+def test_deeply_nested_marker() -> None:
+    """A marker nested beyond the parser's limit counts as not reported."""
+    line = "TES-USAGE/1 " + "[" * 2000 + "]" * 2000
+    with patch("pro_tes.accounting.measured.json.loads", side_effect=RecursionError):
+        assert measure(tesk_logs(line, None)) is None
 
 
 def test_record_usage_served(

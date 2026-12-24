@@ -185,6 +185,7 @@ def usage_record(
     footprint: FootprintParameters | None = None,
     served: Sequence[Any] | None = None,
     plugins: Sequence[MarkerPlugin] = (),
+    measure: bool = True,
 ) -> dict[str, Any]:
     """Get the record of the resources that a finished task used.
 
@@ -246,6 +247,8 @@ def usage_record(
             `logs` if `None`.
         plugins: Settings of the plugins whose markers are read (cf.
             :py:func:`pro_tes.accounting.measured.marker_plugins`).
+        measure: Whether to read measured usage (only from the view
+            `FULL`, whose logs are complete).
 
     Returns:
         The record, by task identifier (`_id`).
@@ -304,7 +307,9 @@ def usage_record(
     # The final stage's logs are the last ones of `logs` (earlier stages
     # come first), as stored after a stage plugin's `keep`
     shown = logs[len(logs) - len(final) :] if served is not None else None
-    record[FIELD] = measured_usage(document, final, shown, plugins, now)
+    record[FIELD] = (
+        measured_usage(document, final, shown, plugins, now) if measure else None
+    )
     record[CPU_FIELD] = checked_cpu_seconds(record[FIELD])
     return record
 
@@ -375,6 +380,7 @@ def record_usage(
         footprint=footprint,
         served=None if served is None else getattr(served, "logs", None) or [],
         plugins=plugins,
+        measure=full,
     )
     if record[FIELD] is None and not full:
         # the logs of the view `FULL` had the values, if any

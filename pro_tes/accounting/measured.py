@@ -505,7 +505,7 @@ def _marker(line: str) -> _Marker | None:
             parse_constant=_constant,
         )
         return _Marker.model_validate(data)
-    except (ValueError, ValidationError):
+    except (ValueError, RecursionError, ValidationError):
         # without the line, which the task wrote
         logger.debug("Invalid usage marker ignored")
         return None
@@ -708,7 +708,7 @@ def _from_metadata(
         source or without such executors.
     """
     source = metadata.get(f"{METADATA_PREFIX}source")
-    if source not in LABELS:
+    if not isinstance(source, str) or source not in LABELS:
         return None
     fields = ("method", "exit_code", *NUMBER_FIELDS, *INTEGER_FIELDS)
     executors: dict[int, dict[str, Any]] = {}
