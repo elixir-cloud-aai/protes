@@ -549,7 +549,7 @@ def test_next_stage_with_node_urls_refused(
     }
     track(scheduled)
     assert not forwarded.requests
-    refused(tasks, "at a Node's storage")
+    refused(tasks, source._NODE_URLS)
     assert "secret" not in caplog.text
 
 
@@ -573,7 +573,7 @@ def test_next_stage_with_misspelled_urls_refused(
     }
     track(scheduled)
     assert not forwarded.requests
-    refused(tasks, "spelled otherwise")
+    refused(tasks, source._MISSPELLED_URLS)
 
 
 @pytest.mark.parametrize("placement_host", [{"max_task_urls": 2}], indirect=True)
@@ -646,7 +646,7 @@ def test_next_stage_with_logical_urls_refused_if_shared(
     }
     track(scheduled)
     assert not forwarded.requests
-    refused(tasks, "logical work dir")
+    refused(tasks, source._LOGICAL_URLS)
 
 
 def test_next_stage_with_other_urls_sent(

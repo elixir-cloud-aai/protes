@@ -57,7 +57,8 @@ What this changes:
   at most the plugin store's `max_ttl` for it, else every task fails with
   `503`. It keeps each user's objects in a directory of their own below
   each Node's prefix: tools that read or write a Node's storage outside
-  proTES (for example staged inputs) use `<Node prefix><owner>/...`. Derived images that install the plugin themselves: drop it from
+  proTES (for example staged inputs) use `<Node prefix><owner>/...`.
+  Derived images that install the plugin themselves: drop it from
   `plugins.in` (the image has it, and another version fails to resolve
   against the image).
 - **Image:** FOCA's image has the fixes of OpenSSL, glibc and shadow that

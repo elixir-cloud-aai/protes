@@ -664,12 +664,12 @@ def _refused(
 
 # Why a next stage is refused (cf. `_placement_refusal`); no URLs, which may
 # hold credentials or names of the owner's data
-LOGICAL_URLS = "input or output URLs in the logical work dir"
-NODE_URLS = (
+_LOGICAL_URLS = "input or output URLs in the logical work dir"
+_NODE_URLS = (
     "input or output URLs at a Node's storage, which would not be mapped into"
     " the owner's directory"
 )
-MISSPELLED_URLS = (
+_MISSPELLED_URLS = (
     "input or output URLs that are unsafe at a Node's storage, or spelled"
     " otherwise than the storage prefixes"
 )
@@ -741,15 +741,18 @@ def _acted_on(urls: list[str], config: LocationIndexConfig) -> str | None:
         except InvalidUrl:
             logical = True
         if logical:
-            return LOGICAL_URLS
+            return _LOGICAL_URLS
+        # an unsafe path below the logical prefix counts as logical, as the
+        # stage would name the work dir either way; other rejections of the
+        # plugin (unsafe at a Node, other spellings) share one reason
         try:
             located = storage.locate(url)
             if located is None:
                 storage.check_spelling(url)
         except InvalidUrl:
-            return MISSPELLED_URLS
+            return _MISSPELLED_URLS
         if located is not None and not config.shared_work_dir:
-            return NODE_URLS
+            return _NODE_URLS
     return None
 
 
