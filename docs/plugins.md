@@ -290,7 +290,9 @@ What the owner sees:
   the first stage's); the provenance names the later stages (`stages`).
 - [Execution reports](api.md#execution-reports) count each stage as an
   attempt with the owner's tool (the image of the first executor of the
-  task as its owner created it): a task with two stages gives two reports.
+  task as its owner created it, or the first wrapped one, see [Measured
+  usage](configuration.md#measured-usage)): a task with two stages gives
+  two reports.
 - `on_task_finished` fires once, after the last stage; its event covers all
   stages (start of the first, end of the last, run times summed), with
   accounting on or off.

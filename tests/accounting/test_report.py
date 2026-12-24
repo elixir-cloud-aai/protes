@@ -41,6 +41,8 @@ NO_TRANSFER = {
     "local_input_bytes": 0,
     "cross_site_input_bytes": 0,
 }
+# Fields of totals with measured usage, without measured usage
+NO_MEASURED = {"measured_tasks": 0, "measured_cpu_tasks": 0, "measured_cpu_seconds": 0}
 
 
 def add(
@@ -109,6 +111,7 @@ def test_totals(usage: Collection[dict[str, Any]]) -> None:
         "disk_gb_seconds": 9 * 3600.0,
         **NO_ESTIMATES,
         **NO_TRANSFER,
+        **NO_MEASURED,
     }
     assert totals[2]["wall_seconds"] == 1800.0
 
@@ -428,6 +431,9 @@ def test_aggregate_totals(
             **dict.fromkeys(
                 [key for key in NO_TRANSFER if not key.startswith("transfer_")]
             ),
+            # withheld: no task has checked CPU time
+            **NO_MEASURED,
+            "measured_cpu_seconds": None,
         }
 
 

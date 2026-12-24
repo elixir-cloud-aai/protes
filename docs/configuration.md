@@ -962,9 +962,13 @@ users](access-control.md#acting-for-users); `null` for other tasks), the
 task identifier, the URL of the TES instance, the final state, the times,
 the requested resources and the products above, the estimate of the input
 data that the task moved between sites, if measured (see [Estimated input
-data transfers](#estimated-input-data-transfers)), and, for [execution
+data transfers](#estimated-input-data-transfers)), the usage that the task
+or its TES instance reported, if any (see [Measured
+usage](#measured-usage)), and, for [execution
 reports](#execution-reports), the tool (name, version and identifiers, from
-the image of the first executor, with no version if it is given with a
+the image of the first executor (of a task wrapped by a plugin of
+`measured.marker_plugins`, see [measured usage](#measured-usage), the first
+wrapped one), with no version if it is given with a
 digest, and the tags `biotools_id` and `rrid` of the task), the start, end
 and total size of the outputs of each attempt (task log), and the version of
 proTES; nothing else of the task (no commands, environment variables, URLs
@@ -1314,6 +1318,127 @@ between 1 and `min_aggregate_tasks - 1` tasks with an estimate have no
 known site.
 The owner of a task gets its estimate with the record of the task (see
 [Usage of a task](api.md#usage-of-a-task)).
+
+### Measured usage
+
+TES says what a task requested, not what it used. Where a task reports what
+it used, its record holds that too (`measured`), **next to** the
+allocation-based estimate, which it never changes or relabels. The values
+follow the contract `usage.v1` (the fields of [Usage of a
+task](api.md#usage-of-a-task); the marker format is in the [README of the
+plugin](https://github.com/elixir-cloud-aai/foca-plugins/tree/dev/plugins/tes/metrics/usage)),
+from one of two carriers, per executor:
+
+- **Keys of the TES instance** (`via: metadata`, preferred): keys
+  `usage.v1.*` in the task log's `metadata`, for TES instances that measure
+  executors themselves. No TES instance writes them yet. The rules:
+    - `usage.v1.source` is `backend` (the TES instance measured) or `task`;
+      without it, the keys are ignored;
+    - per executor, `usage.v1.executor.<i>.<field>`, with `<i>` the
+      position of the executor's log in the task log (from 0) and
+      `<field>` one of the measured fields of `executors[]` in [Usage of a
+      task](api.md#usage-of-a-task), not `executor`, `log_index` or
+      `checked` (for example,
+      `usage.v1.executor.1.cpu_seconds: "10.12"`); `method` and
+      `exit_code` are required, keys of executors without a log are
+      ignored, and so are keys of the whole task;
+    - values are strings: `method` is `cgroup2` or `rusage`; integers
+      (bytes, counts, `exit_code` up to 255) are written in base 10,
+      without sign, exponent or leading zeros; seconds and cores in the
+      same form with at most 6 fractional digits; all at most 2^53-1;
+      invalid values are left out.
+- **Marker lines** (`via: marker`, `source: task`): the gateway plugin
+  `tes.metrics.usage` of foca-plugins wraps each executor's command with a
+  collector that measures CPU time, peak memory and block I/O from inside
+  the container and writes a line `TES-USAGE/1 {...}` at the end of the
+  executor's output. The plugin rewrites the user's task (it adds a volume,
+  a first and a last executor, and a wrapper around each command), so offer
+  it in an opt-in [preset](plugins.md#presets-for-roles) only, never in the
+  default pipeline, last among the preset's `request` plugins. The plugin
+  is not in the image yet (it isn't released): a derived image installs it,
+  as for other [plugins](plugins.md#installing-and-enabling-plugins).
+
+proTES reads markers only for tasks that opted in: the stored task matches
+the plugin's wrapped-task predicate (the setup executor with the plugin's
+`image` first, the reserved `volume` listed once, every executor between
+setup and summary wrapped with its own index), its provenance has a
+successful call of the plugin whose annotations, where present, agree,
+and the task finished in its first stage. proTES takes `image` and
+`volume` from the plugin's entry in `plugins.available` and needs nothing
+else of the plugin (not its package); which plugins' markers are read is
+set by `custom.accounting.measured.marker_plugins` (default
+`[tes.metrics.usage]`; `[]` reads no markers, keys of TES instances still
+count):
+
+```yaml
+plugins:
+  available:
+    tes.metrics.usage:
+      distribution: foca-plugin-tes-metrics-usage
+      config:
+        image: docker.io/elixircloud/foca-plugin-tes-metrics-usage-collector@sha256:<digest>
+        volume: /vol/usage
+  presets:
+    measured:
+      - id: route
+        alternatives:
+          - plugin: generic.routing.random
+      - id: usage
+        alternatives:
+          - plugin: tes.metrics.usage
+  client_pipelines:
+    enabled: true
+    allowed: [presets]
+custom:
+  accounting:
+    enabled: true
+    measured:
+      marker_plugins: [tes.metrics.usage]
+```
+
+Listing the plugin in `plugins.available` gives every task
+[stages](plugins.md#finished-stages), as it defines the hook
+`on_stage_finished`: it hides the logs of the executors it added from the
+owner (best effort). proTES reads the values from the logs as the TES
+instance served them, before that, and records with each executor where
+its log is in the stored task (`log_index`). The stored task's `executors`
+still list the added executors, so `executors[i]` and `logs[t].logs[i]` no
+longer pair by position: tell your clients (`executor` in `measured` is
+the position in `executors`).
+
+Per executor, proTES reads the marker that is the last line of its
+`stderr`, or else of its `stdout` (TESK and Poiesis return the mixed
+container log as `stdout`); for executors without one (for example, with
+`stderr` set to a file, or whose output the TES instance cut), the marker
+of the summary executor's last block. For executors that the plugin wraps
+with `--no-marker`, and for all executors with `stderr` set, only the
+summary's marker counts: a marker in their own output was written by the
+user and is ignored, so without a summary executor they report nothing. Only the last task log (the final
+attempt) and the last 64 KiB of each output are read; markers are parsed
+strictly (at most 4096 bytes, no duplicate members, no `NaN`), and
+values that are not plausible against the logs of the TES instance are
+left out: wall time above the executor's span (from its start, or else the
+attempt's, to its end, or else the attempt's, or else the time of
+recording) plus 5 s, and CPU time above that span times the requested CPU
+cores times 1.1. Without requested cores or a known start, the values are
+kept unchecked (`checked: false`). Errors are logged without content of the
+logs. Nothing is measured (`measured: null`) for tasks that didn't opt in,
+tasks whose logs came without the view `FULL` (a record without them
+keeps the values of an earlier one), tasks with a further stage, and tasks
+without any values (see [Usage of a task](api.md#usage-of-a-task) for the
+fields).
+
+The values come from inside a container that the user controls: they are
+**reported, not verified**, and user code can forge them within the
+plausibility checks or suppress them. Use them as advice for the owner
+(for example, to right-size requests), never for billing, quotas,
+scheduling that affects other users, or comparisons between users. They
+are task detail, for the owner only (`GET /tasks/{id}/usage`). Totals hold
+the number of tasks with measured usage (`measured_tasks`), of those with
+checked CPU time (`measured_cpu_tasks`), and the sum of that time
+(`measured_cpu_seconds`); in the anonymous totals of admins, the sum is
+`null` if fewer than `min_aggregate_tasks` tasks have checked CPU time.
+proTES makes no usage-based estimate of energy or emissions.
 
 ### Execution reports
 

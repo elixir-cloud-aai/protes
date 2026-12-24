@@ -264,6 +264,31 @@ its owner gets `403 Forbidden` for `GET /tasks/{id}/usage` (the owner's
 role on the task is deleted with it); the record is kept and still counts
 in the totals.
 
+**Measured usage in usage records (new fields and setting, opt-in):**
+usage records of finishing tasks hold `measured`, the usage that the task
+reported from inside its containers (marker lines of the gateway plugin
+`tes.metrics.usage` of foca-plugins, offered in an opt-in preset) or that
+its TES instance measured (keys `usage.v1.*` in task log metadata), next
+to the allocation-based estimate, which doesn't change; `null` otherwise,
+and absent in earlier records (see [Measured
+usage](configuration.md#measured-usage)). The values are reported, not
+verified. The owner of a task gets them with the record of the task
+(`GET /tasks/{id}/usage`). Every total of `GET /usage` also holds
+`measured_tasks`, `measured_cpu_tasks` and `measured_cpu_seconds` (0
+without measured tasks; in the anonymous totals of admins, the sum is
+`null` over fewer tasks than `min_aggregate_tasks`). Clients that refuse
+unknown fields need an update. The new setting
+`custom.accounting.measured.marker_plugins` (default `[tes.metrics.usage]`)
+names the plugins whose markers are read; nothing changes for deployments
+that don't list such a plugin in `plugins.available` (the plugin is not
+released and not in the image yet: the setting has no effect until a
+derived image installs it). Listing
+`tes.metrics.usage` there gives every task stages (it defines the hook
+`on_stage_finished`). The execution reports of a task wrapped by a plugin of
+`marker_plugins` name the tool of its first wrapped executor, not the
+collector. Instances of 0.10.0
+that still run during a rolling update ignore the new fields.
+
 **Rolling back to 0.10.0:** stop all instances of 0.11.0 first when tasks
 with stages or a plugin with `on_stage_finished` or `on_task_finished` are
 in use: workers of 0.10.0 finish a task with its current stage, without

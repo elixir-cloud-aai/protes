@@ -369,6 +369,15 @@ tasks with an estimate, 5 of them with a known site:
               "local_input_bytes": null, "cross_site_input_bytes": null}
 ```
 
+Totals also hold the number of tasks with [measured
+usage](configuration.md#measured-usage) (`measured_tasks`), of those with
+checked CPU time (`measured_cpu_tasks`), and the sum of that time in
+seconds (`measured_cpu_seconds`, 0 without such tasks). These values are
+**reported by the tasks, not verified**: user code can forge them within
+the plausibility checks, so read the sum as advice, never as evidence. In
+`aggregate`, `measured_cpu_seconds` is `null` if fewer tasks than the
+minimum have checked CPU time.
+
 The minimum is no privacy guarantee: it counts tasks, not users (one
 user's five tasks in a time range are given), and an admin can compare the
 totals of overlapping time ranges (differencing), e.g., two ranges that
@@ -445,6 +454,63 @@ task is unknown. It is `null` if the inputs were not measured (not routed
 by the distance routing plugin with `measure_input_bytes`, no or invalid
 annotations, or recorded by an earlier version of proTES).
 
+`measured` is the usage that the task reported from inside its containers,
+or that its TES instance measured (see [Measured
+usage](configuration.md#measured-usage)), next to the estimate, never
+instead of it; `null` if there is none. For example, a task wrapped by
+the plugin `tes.metrics.usage`, whose executors 1 and 2 are the user's:
+
+```json
+"measured": {
+  "measured": "reported by the task", "source": "task", "via": "marker",
+  "contract": "usage.v1", "collector": "0.1.0", "attempt": 0,
+  "expected": 2, "reported": 2, "complete": true,
+  "executors": [
+    {"executor": 1, "log_index": 0, "checked": true, "method": "cgroup2",
+     "exit_code": 0, "wall_seconds": 12.503, "cpu_seconds": 10.12,
+     "cpu_user_seconds": 9.8, "cpu_system_seconds": 0.32,
+     "memory_peak_bytes": 734003200, "max_rss_bytes": 612368384,
+     "io_read_bytes": 1048576, "io_write_bytes": 0, "oom_kills": 0,
+     "memory_limit_bytes": 2147483648, "cpu_limit_cores": 2},
+    {"executor": 2, "log_index": 1, "checked": true, "method": "cgroup2",
+     "exit_code": 0, "wall_seconds": 3.2, "cpu_seconds": 2.9}
+  ],
+  "cpu_seconds": 13.02, "memory_peak_bytes": 734003200,
+  "max_rss_bytes": 612368384, "io_read_bytes": 1048576,
+  "io_write_bytes": 0, "oom_kills": 0
+}
+```
+
+- `measured`, `source`, `via`: the label (`reported by the task` or
+  `measured by the backend`), who measured (`task` or `backend`), and the
+  carrier (`marker` lines or `metadata` keys of the task log);
+- `collector`: the version of the collector that wrote the markers;
+  `attempt`: the position of the task log the values come from (the last);
+- `expected`, `reported`, `complete`: the number of executors that should
+  have values (the wrapped executors, or the executor logs), of those that
+  have, and whether all have;
+- `executors`: per executor, its position in the stored `executors`
+  (`executor`, which lists the executors that a plugin added), the
+  position of its log in the stored task log (`log_index`, after the
+  plugin hid the added executors' logs; `null` if hidden), whether its
+  times could be checked against the logs of the TES instance and the
+  requested CPU cores (`checked`), and its values: `method` (`cgroup2`:
+  the container's own cgroup; `rusage`: reaped child processes only, then
+  without memory peak, I/O and OOM kills), `exit_code` (128+N if signal N
+  killed the command; 126 or 127 if it couldn't start, then without times;
+  125 for an error of the collector's arguments), times in seconds,
+  `memory_peak_bytes` (the cgroup's peak, with page cache),
+  `max_rss_bytes` (the largest single process), block-device I/O, OOM
+  kills, and the container's limits; values that are missing or failed a
+  check are left out (absent means unknown, never zero);
+- totals over the executors that reported them: sums of `cpu_seconds`,
+  I/O and `oom_kills`, maxima of `memory_peak_bytes` and `max_rss_bytes`
+  (`null` if none did, or above 2^53-1).
+
+Values reported by tasks are not verified (see [Measured
+usage](configuration.md#measured-usage)): advice for the owner, never for
+billing, quotas or comparisons between users.
+
 ### Execution reports
 
 `GET /usage/reports` (a proTES extension) returns the same records as
@@ -488,7 +554,7 @@ The fields come from the record of the task:
 
 | Field | Source |
 | --- | --- |
-| `tool_name` | the last component of the image repository of the first executor (e.g., `bwa` of `quay.io/biocontainers/bwa:0.7.18--he4a0461_1`) |
+| `tool_name` | the last component of the image repository of the first executor (for example, `bwa` of `quay.io/biocontainers/bwa:0.7.18--he4a0461_1`); of a task wrapped for [measured usage](configuration.md#measured-usage) by a plugin of `custom.accounting.measured.marker_plugins`, of the first wrapped executor |
 | `tool_version` | the tag of that image, unless it is `latest` or the image is given with a digest (e.g., `ubuntu:24.04@sha256:<digest>`: container runtimes pull it by digest and don't check the tag, which could then hold any text); for tags of the form `<version>--<build>` (BioContainers), the part before `--` |
 | `tool_package_version` | the whole tag, if of the form `<version>--<build>` (not for images given with a digest) |
 | `tool_identifier` | `https://bio.tools/<id>` for a tag `biotools_id` of the task, `https://identifiers.org/RRID/RRID:SCR_<n>` for a tag `rrid` (`SCR_<n>` or `RRID:SCR_<n>`), if valid (checked against the pattern of such identifiers only, not looked up: the user who creates the task chooses its tags) and listed in `custom.accounting.reports.tags` (by default both), then the image repository (`docker://<repository>`, without tag and digest) |

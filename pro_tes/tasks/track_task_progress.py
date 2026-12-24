@@ -48,6 +48,7 @@ from pro_tes.accounting import (
     InvalidLabel,
     backend_parameters,
     live_intensities,
+    marker_plugins,
     record_usage,
 )
 from pro_tes.celery_worker import celery
@@ -1387,6 +1388,8 @@ def _record_usage(
     kwargs: dict[str, Any],
     response: Any,
     cli: Any = None,
+    served: Any = None,
+    full: bool = True,
 ) -> None:
     """Record the resources that a finished task used (`custom.accounting`).
 
@@ -1404,8 +1407,13 @@ def _record_usage(
         cli: Client of the backend, whose labels may set the parameters of
             the estimates of energy and emissions (cf.
             :py:func:`_footprint_parameters`).
+        served: The finished task as served by its backend, before a stage
+            plugin hid executor logs, for its measured usage (cf.
+            :py:mod:`pro_tes.accounting.measured`); `response` if `None`.
+        full: Whether the task was served in the view `FULL`.
     """
     worker_id = kwargs["worker_id"]
+    measured = get_custom_config(CustomConfig).accounting.measured
     try:
         if _stages(collection=collection, worker_id=worker_id):
             # all stages count (cf. :py:mod:`pro_tes.stages`)
@@ -1417,6 +1425,9 @@ def _record_usage(
             response=response,
             backend=kwargs["remote_host"],
             footprint=_footprint_parameters(worker_id, cli),
+            served=served,
+            full=full,
+            plugins=marker_plugins(measured.marker_plugins),
         )
     except ConnectionFailure:
         raise
@@ -1736,6 +1747,8 @@ def _finish(
         collection=collection, kwargs=kwargs, claim=claim, state=response.state
     ):
         return
+    # before a stage plugin hides executor logs (cf. :py:mod:`pro_tes.stages`)
+    served = response
     if _stages(collection=collection, worker_id=worker_id):
         outcome = stages.finished(
             collection=collection,
@@ -1759,7 +1772,14 @@ def _finish(
         {"$unset": {FINISHED_AT_FIELD: ""}},
     )
     if get_custom_config(CustomConfig).accounting.enabled:
-        _record_usage(collection=collection, kwargs=kwargs, response=response, cli=cli)
+        _record_usage(
+            collection=collection,
+            kwargs=kwargs,
+            response=response,
+            cli=cli,
+            served=served,
+            full=got_full,
+        )
     try:
         # also by a stale run of the poll (cf. :py:func:`_claim`): final
         # states don't change at the backend, and its logs may be fuller
