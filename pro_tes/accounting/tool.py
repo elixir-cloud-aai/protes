@@ -119,23 +119,25 @@ def _tag_identifiers(tags: Any) -> list[str]:
     return identifiers
 
 
-def task_tool(task: dict[str, Any]) -> dict[str, Any] | None:
+def task_tool(task: dict[str, Any], index: int = 0) -> dict[str, Any] | None:
     """Get the tool that a task ran, for execution reports.
 
     Args:
         task: The task, as stored (`task` of its document).
+        index: Position of the executor whose image names the tool (e.g.,
+            not that of an executor that a plugin added, cf.
+            :py:func:`pro_tes.accounting.measured.tool_index`).
 
     Returns:
         Name (`name`), image repository (`repository`, without tag and
         digest), version (`version`) and package version
         (`package_version`) of the tool, if known, and its identifiers
-        (`identifiers`, IRIs); `None` if the first executor has no valid
-        image.
+        (`identifiers`, IRIs); `None` if that executor has no valid image.
     """
     executors = task.get("executors")
-    if not isinstance(executors, list) or not executors:
+    if not isinstance(executors, list) or len(executors) <= index:
         return None
-    executor = executors[0]
+    executor = executors[index]
     tool = _image_tool(executor.get("image") if isinstance(executor, dict) else None)
     if tool is None:
         return None

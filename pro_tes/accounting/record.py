@@ -1,6 +1,6 @@
 """Records of the resources that finished tasks used."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime
 from importlib.metadata import version
 import logging
@@ -11,6 +11,14 @@ from pymongo.collection import Collection
 from pymongo.errors import DuplicateKeyError
 
 from pro_tes.accounting.footprint import FootprintParameters, estimate
+from pro_tes.accounting.measured import (
+    CPU_FIELD,
+    FIELD,
+    MarkerPlugin,
+    checked_cpu_seconds,
+    measured_usage,
+    tool_index,
+)
 from pro_tes.accounting.tool import TAG_KEYS, task_tool
 from pro_tes.accounting.transfer import (
     ESTIMATE,
@@ -175,6 +183,8 @@ def usage_record(
     state: str,
     now: datetime,
     footprint: FootprintParameters | None = None,
+    served: Sequence[Any] | None = None,
+    plugins: Sequence[MarkerPlugin] = (),
 ) -> dict[str, Any]:
     """Get the record of the resources that a finished task used.
 
@@ -207,6 +217,14 @@ def usage_record(
     the annotations of the distance routing plugin in its provenance;
     `None` if its inputs were not measured.
 
+    The record also holds the usage that the task or its TES instance
+    reported (`measured`, cf.
+    :py:func:`pro_tes.accounting.measured.measured_usage`), next to the
+    estimate, which it never changes, and for totals the CPU time of its
+    checked executors (`measured_cpu_seconds`); both `None` if nothing was
+    reported. The tool of a task wrapped by a plugin whose markers are read
+    is that of its first wrapped executor.
+
     Args:
         document: Stored task, with its owner (`user_id`), the user that the
             service client owning it ran it for (`acting_for`, if any),
@@ -222,6 +240,12 @@ def usage_record(
         now: Current time, in UTC.
         footprint: Values of the TES instance for the estimate of energy and
             emissions, if estimated (cf. `custom.accounting.footprint`).
+        served: Task logs of the final stage as served by the TES instance,
+            before a stage plugin hid executor logs (cf.
+            :py:mod:`pro_tes.stages`), whose last ones `logs` ends with;
+            `logs` if `None`.
+        plugins: Settings of the plugins whose markers are read (cf.
+            :py:func:`pro_tes.accounting.measured.marker_plugins`).
 
     Returns:
         The record, by task identifier (`_id`).
@@ -272,9 +296,14 @@ def usage_record(
     # estimated, from the provenance (cf. :py:mod:`pro_tes.accounting.transfer`)
     record[ESTIMATE] = input_transfer_estimate(document.get("provenance"))
     # for execution reports (cf. :py:mod:`pro_tes.accounting.reports`)
-    record["tool"] = task_tool(task)
+    record["tool"] = task_tool(task, tool_index(task, plugins))
     record["attempts"] = [_attempt(log) for log in logs]
     record["protes_version"] = version("pro-tes")
+    # reported, next to the estimate (cf. :py:mod:`pro_tes.accounting.measured`)
+    final = logs if served is None else served
+    shown = logs[len(logs) - len(final) :] if served is not None else None
+    record[FIELD] = measured_usage(document, final, shown, plugins, now)
+    record[CPU_FIELD] = checked_cpu_seconds(record[FIELD])
     return record
 
 
@@ -285,13 +314,17 @@ def record_usage(
     response: Any,
     backend: str,
     footprint: FootprintParameters | None = None,
+    served: Any = None,
+    full: bool = True,
+    plugins: Sequence[MarkerPlugin] = (),
 ) -> None:
     """Record the resources that a task used, once it finished.
 
     The record replaces an earlier one of the task (e.g., if the poll that
     stores its final state is retried), unless it is untimed and the earlier
     one is timed: a poll delivered again gets the task without its full logs,
-    which may lack the times.
+    which may lack the times. Likewise, a record made without the view
+    `FULL` keeps the measured usage of the earlier one, if it has none.
 
     Args:
         tasks: Database collection of the tasks.
@@ -302,6 +335,12 @@ def record_usage(
         backend: URL of the TES instance.
         footprint: Values of the TES instance for the estimate of energy and
             emissions, if estimated (cf. :py:func:`usage_record`).
+        served: The final stage of the task as served by its TES instance,
+            before a stage plugin hid executor logs (`tes.Task`); `response`
+            if `None`.
+        full: Whether the task was served in the view `FULL`.
+        plugins: Settings of the plugins whose markers are read (cf.
+            :py:func:`usage_record`).
     """
     document = tasks.find_one(
         {"worker_id": worker_id},
@@ -316,6 +355,10 @@ def record_usage(
             **{f"task.tags.{key}": True for key in TAG_KEYS},
             # for the estimate of moved input data only
             **dict.fromkeys(PROVENANCE_FIELDS, True),
+            # for measured usage only (cf. :py:mod:`pro_tes.accounting.measured`)
+            "task.executors.command": True,
+            "task.volumes": True,
+            "stages.number": True,
         },
     )
     if document is None or not isinstance((document.get("task") or {}).get("id"), str):
@@ -328,7 +371,17 @@ def record_usage(
         state=str(response.state),
         now=datetime.now(UTC),
         footprint=footprint,
+        served=None if served is None else getattr(served, "logs", None) or [],
+        plugins=plugins,
     )
+    if record[FIELD] is None and not full:
+        # the logs of the view `FULL` had the values, if any
+        earlier = usage.find_one(
+            {"_id": record["_id"]}, projection={FIELD: True, CPU_FIELD: True}
+        )
+        if earlier is not None and earlier.get(FIELD) is not None:
+            record[FIELD] = earlier[FIELD]
+            record[CPU_FIELD] = earlier.get(CPU_FIELD)
     if record["timed"]:
         usage.replace_one({"_id": record["_id"]}, record, upsert=True)
         return

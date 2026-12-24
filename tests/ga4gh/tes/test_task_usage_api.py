@@ -15,6 +15,7 @@ import tes
 
 from pro_tes.accounting import FootprintParameters, usage_record
 from pro_tes.accounting.report import TASK_FIELDS
+from tests.accounting.test_measured import PLUGIN, document, marker, tesk_logs
 from tests.conftest import (
     ADMIN,
     ADMIN_USER,
@@ -134,6 +135,45 @@ def test_get_task_usage_of_other_owner(
         {"_id": recorded}, {"$set": {"user_id": "someone-else"}}
     )
     assert client.get(usage_path(recorded)).status_code == 404
+
+
+@pytest.fixture
+def measured(task_id: str, mongo_client: MongoClient[dict[str, Any]]) -> str:
+    """Identifier of a task with a usage record with measured usage (#633)."""
+    doc = stored(mongo_client, task_id)
+    wrapped = document()
+    record = usage_record(
+        document={
+            **wrapped,
+            "user_id": doc["user_id"],
+            "task": {**wrapped["task"], "id": task_id},
+        },
+        logs=tesk_logs(marker(1), marker(2)),
+        backend="https://tes.example.org",
+        state="COMPLETE",
+        now=START + timedelta(hours=2),
+        plugins=[PLUGIN],
+    )
+    mongo_client[DB]["usage"].insert_one(record)
+    return task_id
+
+
+def test_get_task_usage_measured(client: FlaskClient, measured: str) -> None:
+    """Owners get the measured usage next to the estimate, labelled."""
+    usage = client.get(usage_path(measured)).get_json()
+    assert usage["measured"]["measured"] == "reported by the task"
+    assert usage["measured"]["reported"] == 2
+    assert "measured_cpu_seconds" not in usage
+    assert usage["footprint"] is None
+
+
+@pytest.mark.parametrize("user", [OTHER_USER, OUTSIDER, ADMIN, ADMIN_USER])
+def test_get_task_usage_measured_forbidden(
+    client: FlaskClient, measured: str, user: str
+) -> None:
+    """Measured usage is task detail: everyone but the owner gets `403`."""
+    response = client.get(usage_path(measured), headers=make_headers(user))
+    assert response.status_code == 403
 
 
 def test_get_task_usage_no_token(anonymous_client: FlaskClient, recorded: str) -> None:

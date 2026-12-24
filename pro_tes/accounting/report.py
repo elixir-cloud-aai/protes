@@ -13,6 +13,7 @@ from typing import Any
 from foca_plugins.generic.routing.carbon.live import PROVIDERS
 from pymongo.collection import Collection
 
+from pro_tes.accounting.measured import CPU_FIELD, FIELD
 from pro_tes.accounting.record import RESOURCES
 from pro_tes.accounting.transfer import (
     ESTIMATE,
@@ -39,6 +40,13 @@ ESTIMATED = {"energy_kwh": "energy_tasks", "g_co2e": "g_co2e_tasks"}
 LIVE_TASKS = "g_co2e_live_tasks"
 LIVE_SOURCES = tuple(PROVIDERS)
 
+# Fields of totals with the number of tasks with measured usage (cf.
+# :py:mod:`pro_tes.accounting.measured`), and of those with checked CPU
+# time, whose sum `measured_cpu_seconds` is (reported by tasks, not
+# verified)
+MEASURED_TASKS = "measured_tasks"
+MEASURED_CPU_TASKS = "measured_cpu_tasks"
+
 # Fields of the record of a task that its owner gets (cf.
 # :py:func:`task_usage`); times as date-time of RFC 3339
 TASK_FIELDS = (
@@ -57,6 +65,7 @@ TASK_FIELDS = (
     *RESOURCES.values(),
     "footprint",
     ESTIMATE,
+    FIELD,
 )
 TIME_FIELDS = ("start_time", "end_time", "finished_at")
 
@@ -73,6 +82,8 @@ WITHHELD_BELOW: Mapping[str, tuple[str, ...]] = MappingProxyType(
         **TRANSFER_SUMMED,
         # the count of live estimates itself (cf. :py:data:`LIVE_TASKS`)
         LIVE_TASKS: (LIVE_TASKS,),
+        # the checked CPU time of measured usage
+        MEASURED_CPU_TASKS: (CPU_FIELD,),
     }
 )
 
@@ -125,7 +136,9 @@ def _sums() -> dict[str, Any]:
         (`untimed_tasks`), of those with estimates of energy and emissions
         (cf. :py:data:`ESTIMATED`), of those whose estimate of emissions
         used a live carbon intensity (cf. :py:data:`LIVE_TASKS`), the sums
-        of the fields of :py:data:`SUMMED`, and the numbers of tasks with
+        of the fields of :py:data:`SUMMED`, the numbers of tasks with
+        measured usage and with checked CPU time and the sum of that time
+        (cf. :py:data:`MEASURED_TASKS`), and the numbers of tasks with
         estimates of moved input data and the sums of the estimates (cf.
         :py:func:`pro_tes.accounting.transfer.transfer_sums`).
     """
@@ -152,6 +165,14 @@ def _sums() -> dict[str, Any]:
         ]
     }
     sums[LIVE_TASKS] = {"$sum": {"$cond": [live, 1, 0]}}
+    # records without measured usage have `None` (missing in earlier ones)
+    sums[MEASURED_TASKS] = {
+        "$sum": {"$cond": [{"$ifNull": [f"${FIELD}", False]}, 1, 0]}
+    }
+    sums[MEASURED_CPU_TASKS] = {
+        "$sum": {"$cond": [{"$isNumber": f"${CPU_FIELD}"}, 1, 0]}
+    }
+    sums[CPU_FIELD] = {"$sum": f"${CPU_FIELD}"}
     for field in SUMMED:
         sums[field] = {"$sum": f"${field}"}
     sums.update(transfer_sums())
@@ -219,6 +240,10 @@ def usage_totals(
         number of those whose site is known (`transfer_site_tasks`) and the
         sums of their `local_input_bytes` and `cross_site_input_bytes` (cf.
         :py:mod:`pro_tes.accounting.transfer`); all 0 without estimates.
+        Also the number of tasks with measured usage (`measured_tasks`),
+        of those with checked CPU time (`measured_cpu_tasks`), and the sum
+        of that time (`measured_cpu_seconds`; reported by the tasks, not
+        verified, cf. :py:mod:`pro_tes.accounting.measured`).
 
     Raises:
         ValueError: `group_by` is no grouping of :py:data:`GROUPINGS`.

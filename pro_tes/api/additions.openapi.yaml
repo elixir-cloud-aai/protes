@@ -124,8 +124,10 @@ paths:
         as recorded when it finished at its TES instance (if
         `custom.accounting.enabled`), with the allocation-based estimate of
         its energy and emissions (if
-        `custom.accounting.footprint.enabled`). For the owner of the task
-        only, not for admins.
+        `custom.accounting.footprint.enabled`), and the usage that the task
+        or its TES instance reported, if any (`measured`, next to the
+        estimate, never instead of it). For the owner of the task only, not
+        for admins.
       operationId: GetTaskUsage
       parameters:
       - name: id
@@ -456,6 +458,25 @@ components:
             `custom.accounting.min_aggregate_tasks` tasks have a known site,
             or if between 1 and that minimum minus 1 tasks with an estimate
             have no known site).
+        measured_tasks:
+          type: integer
+          description: >-
+            Number of the tasks with measured usage (`measured` of
+            `TaskUsage`).
+        measured_cpu_tasks:
+          type: integer
+          description: >-
+            Number of the tasks of `measured_tasks` with checked CPU time
+            (whose executors' values passed the plausibility checks against
+            the logs of the TES instance and the requested CPU cores).
+        measured_cpu_seconds:
+          type: number
+          nullable: true
+          description: >-
+            CPU time of the tasks of `measured_cpu_tasks`, in seconds:
+            reported by the tasks, not verified (forgeable within the
+            plausibility checks); null if fewer than
+            `custom.accounting.min_aggregate_tasks` tasks have it.
     UserUsage:
       description: >-
         The resources that the tasks of a user used: allocations (the
@@ -483,6 +504,9 @@ components:
       - transfer_site_tasks
       - local_input_bytes
       - cross_site_input_bytes
+      - measured_tasks
+      - measured_cpu_tasks
+      - measured_cpu_seconds
       properties:
         user_id:
           type: string
@@ -587,6 +611,21 @@ components:
             Estimate: bytes of the inputs that moved to the TES instance that
             ran the task (with a size, not near it, located or not), over the
             tasks whose site is known.
+        measured_tasks:
+          type: integer
+          description: >-
+            Number of the tasks with measured usage (`measured` of
+            `TaskUsage`).
+        measured_cpu_tasks:
+          type: integer
+          description: >-
+            Number of the tasks of `measured_tasks` with checked CPU time
+            (whose executors' values passed the plausibility checks).
+        measured_cpu_seconds:
+          type: number
+          description: >-
+            CPU time of the tasks of `measured_cpu_tasks`, in seconds, as
+            reported by the tasks (not verified); 0 if none.
     TaskUsage:
       description: >-
         The resources that a task used (proTES extension): allocations (the
@@ -613,6 +652,7 @@ components:
       - disk_gb_seconds
       - footprint
       - input_transfer_estimate
+      - measured
       properties:
         task_id:
           type: string
@@ -704,6 +744,16 @@ components:
             null if its inputs were not measured (not routed by the distance
             routing plugin with `measure_input_bytes`, no or invalid
             annotations, or recorded by an earlier version).
+        measured:
+          type: object
+          nullable: true
+          allOf:
+          - $ref: '#/components/schemas/MeasuredUsage'
+          description: >-
+            The usage that the task or its TES instance reported; null if
+            none did (the task didn't opt in, its logs came without the view
+            `FULL`, it finished in a later stage, or recorded by an earlier
+            version).
     InputTransferEstimate:
       description: >-
         Estimate of the input data that a task moved between sites (proTES
@@ -747,6 +797,183 @@ components:
             Bytes of the inputs that moved to the TES instance that ran the
             task (with a size, not near it, located or not); null if its site
             is unknown.
+    MeasuredUsage:
+      description: >-
+        Usage that a task reported from inside its containers (`source`
+        `task`, via marker lines of the gateway plugin `tes.metrics.usage`
+        of foca-plugins) or that its TES instance measured (`source`
+        `backend`, via keys `usage.v1.*` in `TaskLog.metadata`), per
+        executor (contract `usage.v1`, proTES extension). Values reported by
+        tasks are not verified: they are advice for the owner, never for
+        billing, quotas or comparisons between users. Absent fields mean
+        unknown, never zero.
+      type: object
+      required:
+      - measured
+      - source
+      - via
+      - contract
+      - collector
+      - attempt
+      - expected
+      - reported
+      - complete
+      - executors
+      - cpu_seconds
+      - memory_peak_bytes
+      - max_rss_bytes
+      - io_read_bytes
+      - io_write_bytes
+      - oom_kills
+      properties:
+        measured:
+          type: string
+          enum: [reported by the task, measured by the backend]
+          description: Label of the values, by source.
+        source:
+          type: string
+          enum: [task, backend]
+          description: >-
+            Who measured: the task, from inside its containers, or the TES
+            instance.
+        via:
+          type: string
+          enum: [marker, metadata]
+          description: >-
+            Carrier: marker lines in the executors' output, or keys in the
+            task log's metadata.
+        contract:
+          type: string
+          enum: [usage.v1]
+          description: Version of the contract of the values.
+        collector:
+          type: string
+          nullable: true
+          description: Version of the collector that wrote the markers, if any.
+        attempt:
+          type: integer
+          description: >-
+            Position of the task log (attempt) that the values come from: the
+            last one.
+        expected:
+          type: integer
+          description: >-
+            Number of executors that should have values: the wrapped
+            executors (markers), or the executor logs (metadata).
+        reported:
+          type: integer
+          description: Number of executors with values.
+        complete:
+          type: boolean
+          description: Whether every expected executor has values.
+        executors:
+          type: array
+          description: The values per executor, by position.
+          items:
+            $ref: '#/components/schemas/MeasuredExecutor'
+        cpu_seconds:
+          type: number
+          nullable: true
+          description: Sum over the executors that reported it.
+        memory_peak_bytes:
+          type: integer
+          nullable: true
+          description: Maximum over the executors that reported it.
+        max_rss_bytes:
+          type: integer
+          nullable: true
+          description: Maximum over the executors that reported it.
+        io_read_bytes:
+          type: integer
+          nullable: true
+          description: Sum over the executors that reported it.
+        io_write_bytes:
+          type: integer
+          nullable: true
+          description: Sum over the executors that reported it.
+        oom_kills:
+          type: integer
+          nullable: true
+          description: Sum over the executors that reported it.
+    MeasuredExecutor:
+      description: >-
+        Usage of one executor (contract `usage.v1`); values that failed a
+        plausibility check (wall time above the executor's span in the logs
+        of the TES instance plus 5 s, CPU time above that span times the
+        requested CPU cores times 1.1) are left out.
+      type: object
+      required:
+      - executor
+      - log_index
+      - checked
+      - method
+      - exit_code
+      properties:
+        executor:
+          type: integer
+          description: >-
+            Position of the executor in the task as stored (`executors`),
+            which lists the executors that a plugin added.
+        log_index:
+          type: integer
+          nullable: true
+          description: >-
+            Position of the executor's log in the stored task log, after a
+            plugin hid the logs of the executors it added; null if hidden.
+        checked:
+          type: boolean
+          description: >-
+            Whether the times could be checked (the executor's span and the
+            requested CPU cores are known).
+        method:
+          type: string
+          enum: [cgroup2, rusage]
+          description: >-
+            `cgroup2`: from the container's own cgroup (v2); `rusage`: from
+            the reaped child processes only (fallback, no cgroup values).
+        exit_code:
+          type: integer
+          description: >-
+            Exit code of the command (128+N if signal N killed it; 126 or 127
+            if it couldn't start, then without times; 125 for an error of
+            the collector's arguments).
+        wall_seconds:
+          type: number
+          description: Command start to command exit, in seconds.
+        cpu_seconds:
+          type: number
+          description: CPU time, user plus system, in seconds.
+        cpu_user_seconds:
+          type: number
+          description: User-mode CPU time, in seconds.
+        cpu_system_seconds:
+          type: number
+          description: Kernel-mode CPU time, in seconds.
+        memory_peak_bytes:
+          type: integer
+          description: >-
+            Peak memory of the container's cgroup (`memory.peak`, with page
+            cache: what memory limits are enforced against).
+        max_rss_bytes:
+          type: integer
+          description: Peak resident set size of the largest single process.
+        io_read_bytes:
+          type: integer
+          description: >-
+            Bytes read from block devices (network file systems and object
+            storage are not counted).
+        io_write_bytes:
+          type: integer
+          description: Bytes written to block devices (same limits).
+        oom_kills:
+          type: integer
+          description: Processes of the container killed by the OOM killer.
+        memory_limit_bytes:
+          type: integer
+          description: Memory limit of the container, if limited.
+        cpu_limit_cores:
+          type: number
+          description: CPU limit of the container, in cores, if limited.
     TaskFootprint:
       description: >-
         Allocation-based estimate of the energy and the emissions of a task

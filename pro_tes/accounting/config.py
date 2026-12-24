@@ -6,6 +6,7 @@ from foca.utils.urls import normalize_url
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 from pro_tes.accounting.footprint import Footprint
+from pro_tes.accounting.measured import Measured
 from pro_tes.accounting.tool import TAG_KEYS, IdentifierTag
 
 # IRIs (RFC 3987): a scheme, then characters that IRIs may have (no spaces,
@@ -268,6 +269,8 @@ class Accounting(BaseModel):
             are withheld, so that they don't tell what single users did.
         footprint: Estimates of the energy and the emissions of tasks (cf.
             :py:mod:`pro_tes.accounting.footprint`).
+        measured: Measured usage that tasks report (cf.
+            :py:mod:`pro_tes.accounting.measured`).
 
     Attributes:
         enabled: Whether the resources of finished tasks are recorded.
@@ -275,6 +278,7 @@ class Accounting(BaseModel):
         min_aggregate_tasks: The minimum number of tasks of anonymous
             totals (at least 1).
         footprint: Estimates of the energy and the emissions of tasks.
+        measured: Measured usage that tasks report.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -283,3 +287,4 @@ class Accounting(BaseModel):
     reports: ExecutionReports = ExecutionReports()
     min_aggregate_tasks: int = Field(default=5, ge=1)
     footprint: Footprint = Footprint()
+    measured: Measured = Measured()

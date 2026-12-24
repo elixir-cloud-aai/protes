@@ -66,6 +66,7 @@ from pro_tes.accounting.footprint import (
     check_labels,
     live_intensities,
 )
+from pro_tes.accounting.measured import Measured, marker_plugins
 from pro_tes.accounting.record import record_usage, usage_record
 from pro_tes.accounting.report import (
     aggregate_totals,
@@ -81,12 +82,14 @@ __all__ = [
     "Footprint",
     "FootprintParameters",
     "InvalidLabel",
+    "Measured",
     "TooManyRecords",
     "aggregate_totals",
     "backend_parameters",
     "check_labels",
     "execution_reports",
     "live_intensities",
+    "marker_plugins",
     "own_usage_totals",
     "record_usage",
     "task_usage",
