@@ -2,14 +2,17 @@
 
 from collections.abc import Iterator
 from datetime import timedelta
+import itertools
 import time
 from types import SimpleNamespace
 from typing import Any
 
 from foca import get_collection, get_custom_config
-from foca.plugins import PluginHost
+from foca.plugins import PluginHost, Principal
 from foca.plugins.config import PluginsConfig
+from foca.plugins.errors import PipelineRejected
 from foca.plugins.loader import LoadedPlugin
+from foca.plugins.testing import PluginHarness, make_backend, make_inbound
 from foca_plugins.tes.data.placement import Placement, PlacementConfig
 from pymongo.collection import Collection
 import pytest
@@ -19,6 +22,7 @@ import tes
 from pro_tes.accounting import Accounting
 from pro_tes.config_models import CustomConfig
 from pro_tes.events import source as event_source
+from pro_tes.gateway import relayed_task
 from pro_tes.stages import FIRST, StageFinished, history, hooks, source
 from pro_tes.tasks import track_task_progress as tracking
 from tests.conftest import DB
@@ -1575,3 +1579,72 @@ def test_without_credentials() -> None:
         "outputs": [{"url": "https://data.example.org/o"}],
         "logs": [{"outputs": [{"url": "s3://bucket/o"}]}, "not a log"],
     }
+
+
+# Spellings of the hosts and paths of storage URLs (cf. the plugin's
+# `StorageMap.check_spelling()`), against settings with a Node at an `s3`
+# prefix and one at an `https` prefix
+DIFF_PLACEMENT = {
+    "prefix": "s3://work/",
+    "nodes": {
+        "fi": {"prefix": "s3://fi-work/"},
+        "cz": {"prefix": "https://cz.example.org/work/"},
+    },
+    "default_node": "cz",
+}
+DIFF_HOSTS = [
+    *("s3://fi-work", "S3://FI-WORK", "s3://fi-work.", "s3:/fi-work"),
+    *("s3:fi-work", "s3:///fi-work", "s3://u:p@fi-work", "s3://fi-work:9000"),
+    *("https://cz.example.org", "https://cz.example.org:443"),
+    *("http://cz.example.org", "https://cz.example.org.", "HTTPS://CZ.EXAMPLE.ORG"),
+    *("https:\\\\cz.example.org", "https://cz%2eexample.org"),
+    *("https://cz.example.org:8443", "ftp://cz.example.org"),
+    *("s3://work", "s3://WORK", "s3://work.", "s3:/work", "gs://fi-work"),
+]
+DIFF_PATHS = [
+    *("/x", "/work/x", "/work", "/work/", "//work/x", "/./work/x"),
+    *("/work/../x", "/workx/x", "/work%2fx", "/WORK/x", "/", ""),
+    *("/a/../work/x", "/work/x?sig=1", "/work;p/x", "/%77ork/x", "/../fi-work/x"),
+]
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_guard_matches_plugin(shared: bool) -> None:
+    """The guard refuses exactly the URLs that the plugin rewrites or rejects.
+
+    Each URL, as proTES relays it, goes through the plugin's `forward` step
+    and the guard of later stages (`_acted_on`), so that a plugin release
+    that acts on other URLs fails this test.
+    """
+    settings = {**DIFF_PLACEMENT, "shared_work_dir": shared}
+    config = PlacementConfig.model_validate(settings)
+    harness = PluginHarness(Placement, config=settings, plugin_id="tes.data.placement")
+    owner = Principal(subject="alice", issuer="https://issuer.example.org")
+    differences = []
+    checked = 0
+    for host, path, kind in itertools.product(
+        DIFF_HOSTS, DIFF_PATHS, ("inputs", "outputs")
+    ):
+        task: dict[str, Any] = {
+            "executors": [{"image": "alpine", "command": ["true"]}],
+            kind: [{"url": f"{host}{path}", "path": "/p"}],
+        }
+        try:
+            relayed = relayed_task(task, prefix="gateway.")
+        except ValueError:
+            # not relayed at all (e.g., credentials that can't be removed)
+            continue
+        url = [*(relayed.inputs or []), *(relayed.outputs or [])][0].url
+        task[kind] = [{"url": url, "path": "/p"}]
+        try:
+            outbound = harness.run_forward(
+                make_backend("b", labels={"node": "fi"}), make_inbound(task), owner
+            )
+            acts = outbound is None or outbound.payload[kind][0]["url"] != url
+        except PipelineRejected:
+            acts = True
+        checked += 1
+        if acts != (source._acted_on([url], config) is not None):
+            differences.append((kind, url, acts))
+    assert differences == []
+    assert checked > len(DIFF_HOSTS) * len(DIFF_PATHS)
