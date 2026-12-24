@@ -301,6 +301,8 @@ def usage_record(
     record["protes_version"] = version("pro-tes")
     # reported, next to the estimate (cf. :py:mod:`pro_tes.accounting.measured`)
     final = logs if served is None else served
+    # The final stage's logs are the last ones of `logs` (earlier stages
+    # come first), as stored after a stage plugin's `keep`
     shown = logs[len(logs) - len(final) :] if served is not None else None
     record[FIELD] = measured_usage(document, final, shown, plugins, now)
     record[CPU_FIELD] = checked_cpu_seconds(record[FIELD])

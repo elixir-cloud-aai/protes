@@ -584,6 +584,31 @@ def test_markers_of_summary() -> None:
     ]
 
 
+def test_no_marker_executor_takes_summary() -> None:
+    """Executors wrapped with `--no-marker` take only the summary's marker.
+
+    A marker in their own output was written by the user (e.g., on TESK,
+    whose `stdout` mixes in the user's output while `stderr` goes to a
+    file).
+    """
+    task = wrapped()
+    task["executors"][1]["stderr"] = "/data/err"
+    task["executors"][1]["command"] = run_command(1, ["bwa"], no_marker=True)
+    logs = tesk_logs(
+        marker(1, cpu_seconds=1.0),
+        marker(2),
+        summary=[marker(1, "summary", cpu_seconds=5.0)],
+    )
+    usage = measure(logs, document(task))
+    assert usage is not None
+    assert [(e["executor"], e["cpu_seconds"]) for e in usage["executors"]] == [
+        (1, 5.0),
+        (2, 100.25),
+    ]
+    forged = measure(tesk_logs(marker(1, cpu_seconds=1.0), None), document(task))
+    assert forged is None
+
+
 def test_summary_in_stderr() -> None:
     """The summary block of `stderr` comes before that of `stdout`."""
     logs = tesk_logs(None, None)
@@ -633,6 +658,8 @@ def test_executor_marker_not_read(output: str) -> None:
         "TES-USAGE/1 not json",
         "TES-USAGE/1 [1]",
         marker(1, v=2),
+        marker(1, v=True),
+        marker(1, v=1.0),
         marker(1, kind="other"),
         marker(1, method="psutil"),
         marker(1, exit_code=256),

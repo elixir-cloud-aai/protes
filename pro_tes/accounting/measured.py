@@ -177,7 +177,7 @@ class _Marker(BaseModel):
 
     model_config = ConfigDict(extra="ignore", strict=True, frozen=True)
 
-    v: Literal[1]
+    v: Annotated[int, Field(ge=1, le=1)]
     kind: Literal["setup", "executor", "summary"]
     collector: (
         Annotated[str, StringConstraints(pattern=r"^[0-9A-Za-z.+_-]{1,64}$")] | None
@@ -508,6 +508,26 @@ def _marker(line: str) -> _Marker | None:
         return None
 
 
+def _no_marker(executor: Mapping[str, Any]) -> bool:
+    """Check whether a wrapped executor writes no marker of its own.
+
+    The plugin wraps executors with `stderr` set with `--no-marker`: a
+    marker in their output was written by the user, so only the summary
+    counts for them.
+
+    Args:
+        executor: The stored executor, wrapped (cf.
+            :py:func:`wrapped_task`, which checked its command).
+
+    Returns:
+        Whether its collector runs with `--no-marker`.
+    """
+    options = list(executor["command"])
+    if "--" in options:
+        options = options[: options.index("--")]
+    return "--no-marker" in options
+
+
 def _executor_marker(log: Any, index: int) -> _Marker | None:
     """Get the executor marker of a wrapped executor from its log.
 
@@ -808,10 +828,12 @@ def measured_usage(
             and positions.summary_index < len(executor_logs)
             else {}
         )
+        # the predicate checked the executors
+        stored = task["executors"]
         for index in positions.wrapped:
             marker = (
                 _executor_marker(executor_logs[index], index)
-                if index < len(executor_logs)
+                if index < len(executor_logs) and not _no_marker(stored[index])
                 else None
             ) or summary.get(index)
             if marker is not None:
