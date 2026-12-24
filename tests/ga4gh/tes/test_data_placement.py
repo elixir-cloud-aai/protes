@@ -20,7 +20,7 @@ from flask.testing import FlaskClient
 from foca import get_config
 from foca.config.config_parser import deep_merge
 from foca.plugins.config import PluginsConfig
-from foca_plugins.tes.data.placement import PlacementConfig
+from foca_plugins.tes.data.placement import PlacementConfig, owner_segment
 from packaging.requirements import Requirement
 from pymongo import MongoClient
 import pytest
@@ -29,7 +29,15 @@ import yaml
 from pro_tes import app as app_module
 from pro_tes.app import init_app
 from pro_tes.events.source import _plugins
-from tests.conftest import DB, OTHER_USER, make_headers, set_overlays
+from tests.conftest import (
+    DB,
+    ISSUER,
+    OTHER_USER,
+    USER,
+    make_headers,
+    set_overlays,
+    subject,
+)
 from tests.ga4gh.tes.conftest import (
     BASE_PATH,
     TASK,
@@ -72,6 +80,16 @@ WITH_DEFAULT_NODE: dict[str, Any] = {
         }
     },
 }
+# The opt-in with the layout of the plugin's 0.1.0 (single tenant only)
+SHARED: dict[str, Any] = {
+    **OPT_IN,
+    "available": {
+        PLUGIN: {
+            "distribution": DISTRIBUTION,
+            "config": {**CONFIG, "shared_work_dir": True},
+        }
+    },
+}
 # A budget window longer than the store's `max_ttl` for the plugin
 LONG_WINDOW: dict[str, Any] = {
     **OPT_IN,
@@ -108,6 +126,19 @@ def task(
             for i, url in enumerate(outputs or [])
         ],
     }
+
+
+def directory(user: str) -> str:
+    """Get the directory of a user's objects at each Node.
+
+    Args:
+        user: Subject as issued (`sub` claim), e.g., `USER`.
+
+    Returns:
+        The owner segment of the user (cf. `owner_segment()`), as the plugin
+        computes it from FOCA's principal (namespaced subject).
+    """
+    return owner_segment((ISSUER, "user", subject(user), ""))
 
 
 def base_plugins() -> dict[str, Any]:
@@ -300,27 +331,39 @@ def test_logical_inputs_resolved_by_index(
 ) -> None:
     """An output written at a Node is where later tasks read it from.
 
-    The first task writes to node-a's storage; the plugin records it in
-    the caller's index. A later task of the same caller that reads the
-    logical URL gets the physical URL at node-a, while the stored task
-    keeps the logical one. Another user's task doesn't find the object
-    (no default Node: rejected).
+    The first task writes to node-a's storage; the plugin maps the output
+    into the caller's directory at node-a and records it in the caller's
+    index. A later task of the same caller that reads the logical URL gets
+    the physical URL in the caller's directory at node-a, while the stored
+    tasks keep the URLs as sent. Another user's task doesn't find the
+    object (no default Node: rejected).
     """
+    own = directory(USER)
     first = client.post(
         f"{BASE_PATH}/tasks", json=task(outputs=["s3://node-a-work/run/1/out.txt"])
     )
     assert first.status_code == 200
+    ((_, first_relayed),) = relayed(backend)
+    assert [o.url for o in first_relayed.outputs] == [
+        f"s3://node-a-work/{own}/run/1/out.txt"
+    ]
+    document = stored(mongo_client, first.get_json()["id"])
+    assert [o["url"] for o in document["task"]["outputs"]] == [
+        "s3://node-a-work/run/1/out.txt"
+    ]
     assert mongo_client[DB]["plugin_store"].count_documents({}) > 0
     second = client.post(
         f"{BASE_PATH}/tasks", json=task(inputs=["s3://work/run/1/out.txt"])
     )
     assert second.status_code == 200
     (_, (_, relayed_task)) = relayed(backend)
-    assert [i.url for i in relayed_task.inputs] == ["s3://node-a-work/run/1/out.txt"]
+    assert [i.url for i in relayed_task.inputs] == [
+        f"s3://node-a-work/{own}/run/1/out.txt"
+    ]
     document = stored(mongo_client, second.get_json()["id"])
     assert [i["url"] for i in document["task"]["inputs"]] == ["s3://work/run/1/out.txt"]
     # the provenance names the plugin, so that later stages are checked
-    # against its logical work dir (cf. `pro_tes.stages.source`)
+    # against its settings (cf. `pro_tes.stages.source`)
     assert PLUGIN in _plugins(document)
     other = client.post(
         f"{BASE_PATH}/tasks",
@@ -329,6 +372,57 @@ def test_logical_inputs_resolved_by_index(
     )
     assert other.status_code == 422
     assert len(relayed(backend)) == 2
+
+
+@pytest.mark.parametrize("app", [OPT_IN], indirect=True)
+def test_node_urls_in_owner_directory(
+    client: FlaskClient, backend: type[FakeBackend]
+) -> None:
+    """URLs at a Node's storage go to the caller's directory there (#632).
+
+    Also when they name another owner's directory: it ends up below the
+    caller's own, so no owner reaches the objects of another.
+    """
+    own, others = directory(USER), directory(OTHER_USER)
+    assert own != others
+    sent = task(inputs=[f"s3://node-b-work/{others}/run/in.txt"])
+    response = client.post(f"{BASE_PATH}/tasks", json=sent)
+    assert response.status_code == 200
+    ((_, relayed_task),) = relayed(backend)
+    assert [i.url for i in relayed_task.inputs] == [
+        f"s3://node-b-work/{own}/{others}/run/in.txt"
+    ]
+
+
+@pytest.mark.parametrize("app", [OPT_IN, SHARED], indirect=True)
+@pytest.mark.parametrize(
+    "url",
+    ["s3:/node-a-work/run/in.txt", "s3://node-a-work./run/in.txt"],
+    ids=["slashes", "trailing-dot"],
+)
+def test_other_spellings_rejected(
+    client: FlaskClient, backend: type[FakeBackend], url: str
+) -> None:
+    """Other spellings of URLs at a storage host are rejected (400), in any mode."""
+    response = client.post(f"{BASE_PATH}/tasks", json=task(inputs=[url]))
+    assert response.status_code == 400
+    assert relayed(backend) == []
+
+
+@pytest.mark.parametrize("app", [SHARED], indirect=True)
+def test_shared_work_dir(client: FlaskClient, backend: type[FakeBackend]) -> None:
+    """With `shared_work_dir`, URLs at Nodes keep the layout of the plugin's 0.1.0."""
+    first = client.post(
+        f"{BASE_PATH}/tasks", json=task(outputs=["s3://node-a-work/run/1/out.txt"])
+    )
+    assert first.status_code == 200
+    second = client.post(
+        f"{BASE_PATH}/tasks", json=task(inputs=["s3://work/run/1/out.txt"])
+    )
+    assert second.status_code == 200
+    ((_, first_relayed), (_, second_relayed)) = relayed(backend)
+    assert [o.url for o in first_relayed.outputs] == ["s3://node-a-work/run/1/out.txt"]
+    assert [i.url for i in second_relayed.inputs] == ["s3://node-a-work/run/1/out.txt"]
 
 
 @pytest.mark.parametrize("app", [OPT_IN], indirect=True)
@@ -350,13 +444,18 @@ def test_unresolvable_tasks_rejected(
 def test_unknown_inputs_go_to_default_node(
     client: FlaskClient, backend: type[FakeBackend]
 ) -> None:
-    """With `default_node`, logical inputs of unknown location go to that Node."""
+    """With `default_node`, logical inputs of unknown location go to that Node.
+
+    To the caller's directory there, where staged inputs must be.
+    """
     response = client.post(
         f"{BASE_PATH}/tasks", json=task(inputs=["s3://work/staged/in.txt"])
     )
     assert response.status_code == 200
     ((_, relayed_task),) = relayed(backend)
-    assert [i.url for i in relayed_task.inputs] == ["s3://node-b-work/staged/in.txt"]
+    assert [i.url for i in relayed_task.inputs] == [
+        f"s3://node-b-work/{directory(USER)}/staged/in.txt"
+    ]
 
 
 @pytest.mark.parametrize("app", [LONG_WINDOW], indirect=True)
