@@ -381,13 +381,41 @@ PLACEMENT = {
 }
 
 
+# Settings of the data placement plugin that keep the layout of its 0.1.0
+SHARED = {"shared_work_dir": True}
+# URLs of a Node's storage, as the plugin matches them (also with another case
+# of scheme and host, or with credentials that proTES removes)
+AT_NODE = [
+    {"inputs": [{"url": "s3://node-a-work/run1/a.bam", "path": "/in/a.bam"}]},
+    {"inputs": [{"url": "S3://NODE-A-WORK/run1/a.bam", "path": "/in/a.bam"}]},
+    {"inputs": [{"url": "s3://key:secret@node-b-work/run1/a.bam", "path": "/in"}]},
+    {"outputs": [{"url": "s3://node-a-work/run1/b.bam", "path": "/out/b.bam"}]},
+]
+# URLs that the plugin refuses in any mode: unsafe paths at a Node's storage,
+# and other spellings of URLs at a storage host (that clients may read as
+# URLs below a prefix)
+MISSPELLED = [
+    {"inputs": [{"url": "s3://node-a-work/run1/../../x", "path": "/in/x"}]},
+    {"inputs": [{"url": "s3:/node-a-work/run1/a.bam", "path": "/in/a.bam"}]},
+    {"inputs": [{"url": "s3:///work/run1/a.bam", "path": "/in/a.bam"}]},
+    {"outputs": [{"url": "s3://node-a-work./run1/b.bam", "path": "/out/b.bam"}]},
+]
+
+
 # Provenance of a task for which the stager and the placement plugin ran
 PLACEMENT_RAN = {"sha256:1": "a.stager", "sha256:2": "tes.data.placement"}
 
 
 @pytest.fixture
-def placement_host(monkeypatch: pytest.MonkeyPatch) -> Iterator[PluginHost]:
-    """Plugin host of the worker with a stager and the data placement plugin."""
+def placement_host(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[PluginHost]:
+    """Plugin host of the worker with a stager and the data placement plugin.
+
+    The plugin has the settings `PLACEMENT`, updated by those of an indirect
+    parameter, if any (e.g., `SHARED`).
+    """
+    settings = {**PLACEMENT, **getattr(request, "param", {})}
     conf = PluginsConfig.model_validate(
         {
             "available": {"a.stager": {}, "tes.data.placement": {}},
@@ -396,7 +424,7 @@ def placement_host(monkeypatch: pytest.MonkeyPatch) -> Iterator[PluginHost]:
     )
     plugins: dict[str, tuple[type[Any], Any]] = {
         "a.stager": (Stager, Stager.Config()),
-        "tes.data.placement": (Placement, PlacementConfig.model_validate(PLACEMENT)),
+        "tes.data.placement": (Placement, PlacementConfig.model_validate(settings)),
     }
     loaded = {
         plugin_id: LoadedPlugin(
@@ -484,20 +512,161 @@ def test_next_stage_without_placement_sent(
     assert stored(tasks)["task"]["state"] == "COMPLETE"
 
 
-def test_next_stage_with_physical_urls_sent(
+def refused(tasks: Collection[dict[str, Any]], reason: str) -> None:
+    """Check that the next stage was refused, and the task ended.
+
+    Args:
+        tasks: Database collection of the tasks.
+        reason: Part of the message, which names why.
+    """
+    document = stored(tasks)
+    assert document["task"]["state"] == "SYSTEM_ERROR"
+    assert document["tracking"]["poll"] == "ended"
+    message = document["task"]["logs"][-1]["system_logs"][-1]
+    assert "refused stage 'normal'" in message
+    assert reason in message
+    assert "secret" not in message
+
+
+@pytest.mark.parametrize("files", AT_NODE)
+def test_next_stage_with_node_urls_refused(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    placement_host: PluginHost,
+    forwarded: SimpleNamespace,
+    caplog: pytest.LogCaptureFixture,
+    files: dict[str, Any],
+) -> None:
+    """A next stage with URLs of a Node's storage isn't sent (#632).
+
+    The plugin maps such URLs into the owner's directory at the Node, but
+    it doesn't run for later stages: they would reach the backend unmapped,
+    and could read or write other owners' directories.
+    """
+    staged(tasks, plugins=PLACEMENT_RAN)
+    ANSWERS["a.stager"] = {
+        "next_stage": {"name": "normal", "task": {**NEXT_TASK, **files}}
+    }
+    track(scheduled)
+    assert not forwarded.requests
+    refused(tasks, "at a Node's storage")
+    assert "secret" not in caplog.text
+
+
+@pytest.mark.parametrize("placement_host", [{}, SHARED], indirect=True)
+@pytest.mark.parametrize("files", MISSPELLED)
+def test_next_stage_with_misspelled_urls_refused(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    placement_host: PluginHost,
+    forwarded: SimpleNamespace,
+    files: dict[str, Any],
+) -> None:
+    """A next stage with URLs that the plugin refuses isn't sent (#632).
+
+    Unsafe paths at a Node's storage, and other spellings of URLs at a
+    storage host, which the plugin refuses in any mode (400).
+    """
+    staged(tasks, plugins=PLACEMENT_RAN)
+    ANSWERS["a.stager"] = {
+        "next_stage": {"name": "normal", "task": {**NEXT_TASK, **files}}
+    }
+    track(scheduled)
+    assert not forwarded.requests
+    refused(tasks, "spelled otherwise")
+
+
+@pytest.mark.parametrize("placement_host", [{"max_task_urls": 2}], indirect=True)
+def test_next_stage_with_too_many_urls_refused(
     tasks: Collection[dict[str, Any]],
     scheduled: list[dict[str, Any]],
     placement_host: PluginHost,
     forwarded: SimpleNamespace,
 ) -> None:
-    """A next stage with URLs of a Node's storage only is sent."""
+    """A next stage with more URLs than the plugin's `max_task_urls` isn't sent."""
     staged(tasks, plugins=PLACEMENT_RAN)
     files = {
         "inputs": [
-            {"url": "s3://node-a-work/run1/a.bam", "path": "/in/a.bam"},
+            {"url": f"https://data.example.org/{i}", "path": f"/in/{i}"}
+            for i in range(3)
+        ]
+    }
+    ANSWERS["a.stager"] = {
+        "next_stage": {"name": "normal", "task": {**NEXT_TASK, **files}}
+    }
+    track(scheduled)
+    assert not forwarded.requests
+    refused(tasks, "more than 2 input and output URLs")
+
+
+@pytest.mark.parametrize("placement_host", [SHARED], indirect=True)
+@pytest.mark.parametrize("files", AT_NODE)
+def test_next_stage_with_node_urls_sent_if_shared(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    placement_host: PluginHost,
+    forwarded: SimpleNamespace,
+    files: dict[str, Any],
+) -> None:
+    """With `shared_work_dir`, a next stage with URLs of a Node's storage is sent.
+
+    The plugin doesn't map them either: all owners share one layout.
+    """
+    staged(tasks, plugins=PLACEMENT_RAN)
+    ANSWERS["a.stager"] = {
+        "next_stage": {
+            "name": "normal",
+            "task": {
+                **NEXT_TASK,
+                **files,
+                "inputs": [
+                    *files.get("inputs", []),
+                    {"content": "inline", "path": "/in/inline.txt"},
+                ],
+            },
+        }
+    }
+    track(scheduled)
+    assert len(forwarded.requests) == 1
+    assert stored(tasks)["task"]["state"] == "COMPLETE"
+
+
+@pytest.mark.parametrize("placement_host", [SHARED], indirect=True)
+def test_next_stage_with_logical_urls_refused_if_shared(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    placement_host: PluginHost,
+    forwarded: SimpleNamespace,
+) -> None:
+    """With `shared_work_dir`, a next stage with logical URLs is still refused."""
+    staged(tasks, plugins=PLACEMENT_RAN)
+    files = {"inputs": [{"url": "s3://work/run1/a.bam", "path": "/in/a.bam"}]}
+    ANSWERS["a.stager"] = {
+        "next_stage": {"name": "normal", "task": {**NEXT_TASK, **files}}
+    }
+    track(scheduled)
+    assert not forwarded.requests
+    refused(tasks, "logical work dir")
+
+
+def test_next_stage_with_other_urls_sent(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    placement_host: PluginHost,
+    forwarded: SimpleNamespace,
+) -> None:
+    """A next stage with URLs neither in the work dir nor at a Node is sent.
+
+    Also URLs at a storage host whose path is outside the prefixes.
+    """
+    staged(tasks, plugins=PLACEMENT_RAN)
+    files = {
+        "inputs": [
+            {"url": "https://data.example.org/run1/a.bam", "path": "/in/a.bam"},
+            {"url": "s3://node-a-work-2/run1/a.bam", "path": "/in/b.bam"},
             {"content": "inline", "path": "/in/inline.txt"},
         ],
-        "outputs": [{"url": "s3://node-a-work/run1/b.bam", "path": "/out/b.bam"}],
+        "outputs": [{"url": "s3://results/run1/b.bam", "path": "/out/b.bam"}],
     }
     ANSWERS["a.stager"] = {
         "next_stage": {"name": "normal", "task": {**NEXT_TASK, **files}}
