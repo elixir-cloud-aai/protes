@@ -609,6 +609,17 @@ def test_no_marker_executor_takes_summary() -> None:
     assert forged is None
 
 
+def test_stderr_executor_takes_summary() -> None:
+    """Executors with `stderr` set count only the summary's marker.
+
+    Also if a client wrapped the task without `--no-marker`.
+    """
+    task = wrapped()
+    task["executors"][1]["stderr"] = "/data/err"
+    usage = measure(tesk_logs(marker(1, cpu_seconds=1.0), None), document(task))
+    assert usage is None
+
+
 def test_no_marker_only_as_collector_option() -> None:
     """`--no-marker` in the user's command doesn't count."""
     task = wrapped()

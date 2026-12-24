@@ -1411,9 +1411,9 @@ Per executor, proTES reads the marker that is the last line of its
 container log as `stdout`); for executors without one (for example, with
 `stderr` set to a file, or whose output the TES instance cut), the marker
 of the summary executor's last block. For executors that the plugin wraps
-with `--no-marker` (those with `stderr` set), only the summary's marker
-counts: a marker in their own output was written by the user and is
-ignored. Only the last task log (the final
+with `--no-marker`, and for all executors with `stderr` set, only the
+summary's marker counts: a marker in their own output was written by the
+user and is ignored, so without a summary executor they report nothing. Only the last task log (the final
 attempt) and the last 64 KiB of each output are read; markers are parsed
 strictly (at most 4096 bytes, no duplicate members, no `NaN`), and
 values that are not plausible against the logs of the TES instance are

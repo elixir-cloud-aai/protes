@@ -516,14 +516,17 @@ def _no_marker(executor: Any) -> bool:
 
     The plugin wraps executors with `stderr` set with `--no-marker`: a
     marker in their output was written by the user, so only the summary
-    counts for them.
+    counts for them; the same holds for executors with `stderr` set that
+    a client wrapped without the option (the plugin keeps wrapped tasks).
 
     Args:
         executor: The stored executor (any value).
 
     Returns:
-        Whether its collector runs with `--no-marker`.
+        Whether its collector runs with `--no-marker`, or it has `stderr`.
     """
+    if isinstance(executor, Mapping) and executor.get("stderr"):
+        return True
     options = _command(executor)
     if "--" in options:
         options = options[: options.index("--")]
