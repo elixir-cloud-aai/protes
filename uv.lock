@@ -6,6 +6,9 @@ resolution-markers = [
     "python_full_version < '3.15'",
 ]
 
+[manifest]
+overrides = [{ name = "foca", specifier = "==0.24.0" }]
+
 [[package]]
 name = "addict"
 version = "2.4.0"
@@ -912,8 +915,8 @@ wheels = [
 
 [[package]]
 name = "foca"
-version = "0.24.1.dev2+gaa3dd50cd"
-source = { git = "https://github.com/elixir-cloud-aai/foca?branch=dev#aa3dd50cd09cc7769b98bc3d6effd3a3133e7eab" }
+version = "0.24.0"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "addict" },
     { name = "celery" },
@@ -934,6 +937,10 @@ dependencies = [
     { name = "swagger-ui-bundle" },
     { name = "urllib3" },
     { name = "werkzeug" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/25/a3/f167c3153235f8971f6b7bf61f38dc65f212bca670973a1a52465599c8ff/foca-0.24.0.tar.gz", hash = "sha256:35e2cd8832ac2e23ba14c7bbd8427df46c58d3f924b473feecd770990832d8c3", size = 850739, upload-time = "2026-12-20T22:29:35.787Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/88/ac/0d83bdce794fd7f47096a893b066538d7539a3807675888c8b949a20a362/foca-0.24.0-py3-none-any.whl", hash = "sha256:230cf5d070f75459551befd3ee6975b6f4ab58d54f2e739ac163302364e8ed67", size = 440041, upload-time = "2026-12-20T22:29:34.381Z" },
 ]
 
 [[package]]

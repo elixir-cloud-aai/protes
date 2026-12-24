@@ -194,6 +194,12 @@ docs = [
 foca-plugins = { git = "https://github.com/elixir-cloud-aai/foca-plugins", rev = "fe7f47ea48b1748c4b1409631e6b362a12845b3e", subdirectory = "meta" }
 foca-plugin-tes-data-placement = { git = "https://github.com/elixir-cloud-aai/foca-plugins", rev = "fe7f47ea48b1748c4b1409631e6b362a12845b3e", subdirectory = "plugins/tes/data/placement" }
 
+# TEMPORARY (#632), with the Git sources above: foca-plugins' workspace takes
+# FOCA from its `dev` branch, which the base image doesn't have; remove it
+# with them
+[tool.uv]
+override-dependencies = ["foca==0.24.0"]
+
 [dependency-groups]
 # The build requirements of the app (the same as `build-system.requires`,
 # checked by the tests), locked in `uv.lock` with their hashes, so that CI's
