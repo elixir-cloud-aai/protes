@@ -22,6 +22,7 @@ import tes
 from pro_tes.accounting import Accounting
 from pro_tes.config_models import CustomConfig
 from pro_tes.events import source as event_source
+from pro_tes.exceptions import BadRequest
 from pro_tes.gateway import relayed_task
 from pro_tes.stages import FIRST, StageFinished, history, hooks, source
 from pro_tes.tasks import track_task_progress as tracking
@@ -1631,7 +1632,7 @@ def test_guard_matches_plugin(shared: bool) -> None:
         }
         try:
             relayed = relayed_task(task, prefix="gateway.")
-        except ValueError:
+        except (BadRequest, ValueError):
             # not relayed at all (e.g., credentials that can't be removed)
             continue
         url = [*(relayed.inputs or []), *(relayed.outputs or [])][0].url
