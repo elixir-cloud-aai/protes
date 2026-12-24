@@ -26,6 +26,7 @@ from pro_tes.exceptions import BadRequest
 from pro_tes.gateway import relayed_task
 from pro_tes.stages import FIRST, StageFinished, history, hooks, source
 from pro_tes.tasks import track_task_progress as tracking
+from pro_tes.utils.misc import strip_auth
 from tests.conftest import DB
 from tests.events.test_delivery import GOT, Recorder, WithoutHook, make_host
 from tests.stages.test_stage_event import ANSWERS, CALLS, Stager
@@ -517,6 +518,20 @@ def test_next_stage_without_placement_sent(
     assert stored(tasks)["task"]["state"] == "COMPLETE"
 
 
+def sent_urls(forwarded: SimpleNamespace) -> list[str]:
+    """Get the input and output URLs of the only stage sent.
+
+    Args:
+        forwarded: Requests that sent stages (cf. `forwarded`).
+
+    Returns:
+        The URLs, inputs first, as sent.
+    """
+    ((_, task),) = forwarded.requests
+    items = [*(task.inputs or []), *(task.outputs or [])]
+    return [item.url for item in items if item.url is not None]
+
+
 def refused(tasks: Collection[dict[str, Any]], reason: str) -> None:
     """Check that the next stage was refused, and the task ended.
 
@@ -632,7 +647,12 @@ def test_next_stage_with_node_urls_sent_if_shared(
         }
     }
     track(scheduled)
-    assert len(forwarded.requests) == 1
+    # as sent: credentials removed (cf. `strip_auth`), other URLs unchanged
+    urls = [
+        item["url"] for item in [*files.get("inputs", []), *files.get("outputs", [])]
+    ]
+    expected = [strip_auth(url) if "@" in url else url for url in urls]
+    assert sent_urls(forwarded) == expected
     assert stored(tasks)["task"]["state"] == "COMPLETE"
 
 
@@ -677,7 +697,11 @@ def test_next_stage_with_other_urls_sent(
         "next_stage": {"name": "normal", "task": {**NEXT_TASK, **files}}
     }
     track(scheduled)
-    assert len(forwarded.requests) == 1
+    assert sent_urls(forwarded) == [
+        "https://data.example.org/run1/a.bam",
+        "s3://node-a-work-2/run1/a.bam",
+        "s3://results/run1/b.bam",
+    ]
     assert stored(tasks)["task"]["state"] == "COMPLETE"
 
 
