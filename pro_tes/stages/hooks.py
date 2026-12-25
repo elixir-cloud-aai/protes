@@ -20,6 +20,7 @@ from pro_tes.stages.event import (
     StageFinished,
     parse_answer,
 )
+from pro_tes.utils.misc import error_text
 
 logger = logging.getLogger(__name__)
 
@@ -117,12 +118,11 @@ def ask(
             answer = parse_answer(answers[0], event.remote)
         except Exception as exc:
             logger.warning(
-                "Plugin %r failed on stage %r of task %r: %s: %s",
+                "Plugin %r failed on stage %r of task %r: %s",
                 plugin_id,
                 event.stage,
                 event.task_id,
-                type(exc).__name__,
-                exc,
+                error_text(exc),
             )
             continue
         if answer != Finish():

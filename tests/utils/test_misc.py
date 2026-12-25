@@ -66,6 +66,7 @@ def test_has_credentials_malformed() -> None:
             "HTTPS://host.example.org/dir/file.txt#part",
         ),
         ("http://host.example.org?token=x", "http://host.example.org"),
+        (" https://host.example.org/o?sig=1", "https://host.example.org/o"),
         ("https://host.example.org/out", "https://host.example.org/out"),
         ("https://[bad/out?sig=1", "https://[bad/out"),
         ("https://[bad/out", "https://[bad/out"),
@@ -101,11 +102,19 @@ def test_stored_output_url(url: str, expected: str) -> None:
         ("https://user:p@ss@host.example.org/x", "https://host.example.org/x"),
         ("https://host.example.org/x?", "https://host.example.org/x?"),
         ("s3://bucket/key?x and /data/out", "s3://bucket/key?x and /data/out"),
+        # escaped line breaks, e.g., in JSON or in reprs
+        (
+            '{"msg": "failed\\nhttps://h.example.org/o?sig=1"}',
+            f'{{"msg": "failed\\nhttps://h.example.org/o?{REDACTED}"}}',
+        ),
+        ("x_https://h.example.org/o?sig=1", f"x_https://h.example.org/o?{REDACTED}"),
+        ("s3://AKIA:secret@bucket/k?x", "s3://bucket/k?x"),
+        ("ftp://u:pw@h.example.org/p", "ftp://h.example.org/p"),
         ("no URL here", "no URL here"),
     ],
 )
 def test_redact_urls(text: str, expected: str) -> None:
-    """Queries and user info of HTTP(S) URLs in texts are removed."""
+    """Queries of HTTP(S) URLs and user info of URLs in texts are removed."""
     assert redact_urls(text) == expected
 
 

@@ -249,11 +249,17 @@ def test_create_task_logs_no_urls(
     response = client.post(f"{BASE_PATH}/tasks", json=task)
     assert response.status_code == 200
     task_id = response.get_json()["id"]
-    assert f"Task '{task_id}' inserted to database" in caplog.text
-    assert "could not be retrieved" in caplog.text
-    assert "UnmarshalError" in caplog.text
-    assert "example.org/out" not in caplog.text
-    assert "s3://bucket/in" not in caplog.text
+    # not the debug logs of libraries (e.g., PyMongo's commands)
+    text = "\n".join(
+        record.getMessage()
+        for record in caplog.records
+        if record.name.startswith("pro_tes")
+    )
+    assert f"Task '{task_id}' inserted to database" in text
+    assert "could not be retrieved" in text
+    assert "UnmarshalError" in text
+    assert "example.org/out" not in text
+    assert "s3://bucket/in" not in text
 
 
 def test_create_task_files(client: FlaskClient, backend: type[FakeBackend]) -> None:

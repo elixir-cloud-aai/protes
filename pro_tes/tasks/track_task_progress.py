@@ -707,6 +707,22 @@ def _limit_logs(logs: list[TesTaskLog], limit: int) -> None:
             log.system_logs = [_cut(text, size) for text in log.system_logs]
 
 
+def _redact_system_logs(logs: list[TesTaskLog]) -> None:
+    """Redact the URLs in the system logs of a task.
+
+    System logs may quote signed URLs (e.g., of outputs that couldn't be
+    uploaded; #604): their queries, and the user info of all URLs, are
+    removed (cf.
+    :py:func:`pro_tes.utils.misc.redact_urls`).
+
+    Args:
+        logs: Logs of a task; changed in place.
+    """
+    for log in logs:
+        if log.system_logs is not None:
+            log.system_logs = [redact_urls(text) for text in log.system_logs]
+
+
 def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) -> None:
     """Store the final state, logs and outputs of a finished task.
 
@@ -715,7 +731,7 @@ def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) 
     is limited (cf. :py:func:`_store_within_limit`). HTTP(S) URLs of outputs
     are stored without query and user info, other URLs without user info
     (cf. :py:func:`pro_tes.utils.misc.stored_output_url`), and system logs
-    without queries and user info of HTTP(S) URLs (cf.
+    without queries of HTTP(S) URLs and user info of URLs (cf.
     :py:func:`pro_tes.utils.misc.redact_urls`).
 
     Args:
@@ -728,12 +744,8 @@ def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) 
     """
     task_converted: TesTask = TaskModelConverter(task=response).convert_task()
     limit = get_custom_config(CustomConfig).controllers.post_task.max_log_size
-    # system logs may quote signed URLs (e.g., of outputs that couldn't be
-    # uploaded; #604): before they are cut, which may leave a URL without
-    # its scheme
-    for log in task_converted.logs or []:
-        if log.system_logs is not None:
-            log.system_logs = [redact_urls(text) for text in log.system_logs]
+    # before the logs are cut, which may leave a URL without its scheme
+    _redact_system_logs(task_converted.logs or [])
     _limit_logs(task_converted.logs or [], limit)
     document = db_client.get_document()
     document.task.state = task_converted.state
@@ -1024,11 +1036,10 @@ def _stuck_timed_out(
         cli.cancel_task(task_id=kwargs["remote_task_id"])
     except Exception as exc:
         logger.warning(
-            "[%s] Task not canceled at its backend %s: %s: %s",
+            "[%s] Task not canceled at its backend %s: %s",
             worker_id,
             backend,
-            type(exc).__name__,
-            exc,
+            error_text(exc),
         )
         canceled = False
     else:
@@ -1222,11 +1233,10 @@ def _retry_stuck_cancel(
         cli.cancel_task(task_id=kwargs["remote_task_id"])
     except Exception as exc:
         logger.warning(
-            "[%s] Task not canceled at its backend %s again: %s: %s",
+            "[%s] Task not canceled at its backend %s again: %s",
             kwargs["worker_id"],
             strip_auth(kwargs["remote_host"]),
-            type(exc).__name__,
-            exc,
+            error_text(exc),
         )
     else:
         logger.info(
@@ -1919,20 +1929,18 @@ def task__track_task_progress(
         # the retry couldn't be published either: the broker delivers the
         # poll again
         logger.warning(
-            "[%s] Poll failed, returned to the broker: %s: %s",
+            "[%s] Poll failed, returned to the broker: %s",
             worker_id,
-            type(exc).__name__,
-            exc,
+            error_text(exc),
         )
         raise Reject(exc, requeue=True) from exc
     except PyMongoError as exc:
         countdown = interval(doublings=self.request.retries)
         logger.warning(
-            "[%s] Poll failed, retrying in %d seconds: %s: %s",
+            "[%s] Poll failed, retrying in %d seconds: %s",
             worker_id,
             countdown,
-            type(exc).__name__,
-            exc,
+            error_text(exc),
         )
         try:
             # retried until MongoDB is available (`max_retries=None`)

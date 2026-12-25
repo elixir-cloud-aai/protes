@@ -9,11 +9,14 @@ from tes.utils import UnmarshalError
 
 # Replaces the queries of HTTP(S) URLs in texts (cf. `redact_urls`)
 REDACTED = "<redacted>"
-# HTTP(S) URLs in texts: scheme, user info (up to the last `@` of the
-# authority, as in `strip_auth`), host and path, and query; quotes and angle
-# brackets end a URL, as texts quote them
-_HTTP_URL = re.compile(
-    r"\b(https?://)(?:[^\s/?#\"'<>]*@)?([^\s?#\"'<>]*)(\?[^\s#\"'<>]+)?",
+# URLs in texts: scheme, user info (up to the last `@` of the authority, as
+# in `strip_auth`), host and path, and query; quotes and angle brackets end a
+# URL, as texts quote them. Without a word boundary before the scheme, as
+# texts may escape what precedes it (e.g., `\nhttps://` in JSON): a match
+# within a word only removes more
+_URL = re.compile(
+    r"([a-z][a-z0-9+.-]*://)(?:[^\s/?#\"'<>]*@)?([^\s?#\"'<>]*)"
+    r"(\?[^\s#\"'<>]+)?",
     re.IGNORECASE,
 )
 
@@ -66,8 +69,10 @@ def stored_output_url(url: str) -> str:
     Returns:
         The URL to store.
     """
-    if url[:8].lower().startswith(("http://", "https://")):
-        rest, hash_sign, fragment = url.partition("#")
+    if url.lstrip().lower().startswith(("http://", "https://")):
+        # by hand, not with `urlsplit`, which refuses malformed URLs (e.g.,
+        # with unbalanced brackets), whose queries must go as well
+        rest, hash_sign, fragment = url.lstrip().partition("#")
         scheme, _, rest = rest.split("?", 1)[0].partition("://")
         authority, slash, path = rest.partition("/")
         authority = authority[authority.rfind("@") + 1 :]
@@ -80,32 +85,37 @@ def stored_output_url(url: str) -> str:
 
 
 def redact_urls(text: str) -> str:
-    """Remove the queries and user info of HTTP(S) URLs in a text.
+    """Remove the queries of HTTP(S) URLs and the user info of URLs in a text.
 
-    Queries (e.g., the signatures of presigned URLs) are replaced by
-    `?<redacted>`; other URLs (e.g., `s3://` ones, whose object keys may
-    contain `?`) are kept.
+    Queries of HTTP(S) URLs (e.g., the signatures of presigned URLs) are
+    replaced by `?<redacted>`; those of other URLs (e.g., `s3://` ones, whose
+    object keys may contain `?`) are kept. All URLs lose their user info.
 
     Args:
         text: Text, e.g., a system log of a task.
 
     Returns:
-        The text without queries and user info of HTTP(S) URLs.
+        The text without queries of HTTP(S) URLs and user info of URLs.
     """
-    return _HTTP_URL.sub(
-        lambda match: f"{match[1]}{match[2]}{f'?{REDACTED}' if match[3] else ''}",
-        text,
-    )
+
+    def redacted(match: re.Match[str]) -> str:
+        scheme, rest, query = match[1], match[2], match[3] or ""
+        # also, e.g., `nhttps://` after an escaped line break
+        if query and scheme.lower().endswith(("http://", "https://")):
+            query = f"?{REDACTED}"
+        return f"{scheme}{rest}{query}"
+
+    return _URL.sub(redacted, text)
 
 
 def error_text(exc: Exception) -> str:
     """Describe an error without the data of tasks that its message may quote.
 
     Validation errors are described without the values validated (messages
-    of validators are kept, without queries and user info of HTTP(S) URLs),
+    of validators are kept, without queries of HTTP(S) URLs and user info),
     and errors of py-tes (which quote the objects that they couldn't read,
     e.g., the output logs of a task) are only named; other messages are kept
-    without queries and user info of HTTP(S) URLs (cf.
+    without queries of HTTP(S) URLs and user info of URLs (cf.
     :py:func:`redact_urls`).
 
     Args:

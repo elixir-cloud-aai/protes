@@ -1121,6 +1121,26 @@ def test_output_url_queries_removed(
     assert "Signature" not in str(tasks.find_one({}))
 
 
+def test_system_logs_redacted_before_cut(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Signed URLs are redacted before system logs are cut (#604).
+
+    A cut may leave a URL without its scheme, which isn't recognised then.
+    """
+    post_task = get_custom_config(CustomConfig).controllers.post_task
+    monkeypatch.setattr(post_task, "max_log_size", 60)
+    url = "https://bucket.s3.example.org/out?X-Amz-Signature=" + "s" * 40
+    client_class.full_logs = {"system_logs": [f"upload to {url} failed"]}
+    run()
+    (system_log,) = stored_log(tasks)["system_logs"]
+    assert system_log.startswith(track_task_progress.TRUNCATED)
+    assert system_log.endswith("out?<redacted> failed")
+    assert "Signature" not in system_log
+
+
 def test_poll_error_without_task_data(
     tasks: Collection[dict[str, Any]],
     client_class: type[FakeClient],

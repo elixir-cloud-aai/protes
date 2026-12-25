@@ -20,6 +20,7 @@ from typing import Any
 from foca.plugins import Plugin, PluginHost
 
 from pro_tes.events.event import TaskFinished
+from pro_tes.utils.misc import error_text
 
 logger = logging.getLogger(__name__)
 
@@ -161,11 +162,10 @@ def deliver(host: PluginHost, event: TaskFinished, timeout: float) -> int:
             _call(plugin_id, partial(hook, event, store), timeout)
         except Exception as exc:
             logger.warning(
-                "Plugin %r failed on finished task %r: %s: %s",
+                "Plugin %r failed on finished task %r: %s",
                 plugin_id,
                 event.task_id,
-                type(exc).__name__,
-                exc,
+                error_text(exc),
             )
             continue
         delivered += 1
