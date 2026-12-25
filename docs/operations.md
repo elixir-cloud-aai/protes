@@ -23,7 +23,8 @@ instances that a task is forwarded to, and errors of the TES instances. Read the
 `docker compose logs` or `kubectl logs`.
 
 The URLs of a task's inputs and outputs may be signed (for example,
-presigned URLs), so proTES' messages leave them out, at every level:
+presigned URLs), so proTES' log messages about tasks leave out the tasks,
+or at least the signed parts of URLs, at every level:
 
 - messages name tasks by their identifiers (or worker identifiers), not
   with their contents;
@@ -31,12 +32,13 @@ presigned URLs), so proTES' messages leave them out, at every level:
 - errors of py-tes (which quote the objects that they couldn't read, for
   example, a task that a TES instance serves invalid) are logged by name
   only;
-- other errors are logged without the queries of HTTP(S) URLs and the
-  user info of URLs.
+- other errors are logged without the queries and user info of HTTP(S)
+  URLs, and without passwords in other URLs (`user:password@`).
 
-The debug logs of libraries are not covered: PyMongo, for example, logs
-its commands, tasks included, at `DEBUG`. Lower the level of the
-`pymongo` logger only for a short time, if at all.
+Not covered are the tracebacks of unexpected errors (`Traceback`), which
+quote the error as raised, and the debug logs of libraries: PyMongo, for
+example, logs its commands, tasks included, at `DEBUG`. Lower the level of
+the `pymongo` logger only for a short time, if at all.
 
 ## Task tracking
 

@@ -761,7 +761,8 @@ custom:
   (`logs[].outputs[].url`, also of the files of directory outputs) and from
   the system logs (queries as `?<redacted>`); other URLs (for example,
   `s3://` ones, whose object keys may contain `?`) lose only their user
-  info. Plugins see the logs of finished stages in the same way. The
+  info (in system logs, only user info with a password, as in
+  `docker://image@sha256:...` it names no user). Plugins see the logs of finished stages in the same way. The
   standard output and error of executors are stored as the TES instance
   serves them. With `0`, proTES neither gets nor stores them;
 - `post_task.max_create_time`: the number of seconds (default 3600, at

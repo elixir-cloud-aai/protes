@@ -293,10 +293,11 @@ that still run during a rolling update ignore the new fields.
 task finishes, proTES now stores the URLs of HTTP(S) outputs in its logs
 (`logs[].outputs[].url`) without their query and user info, and replaces
 the queries of HTTP(S) URLs in its system logs with `?<redacted>` (and
-drops the user info of URLs there), so that signed URLs (for example, presigned upload
+drops credentials in URLs there), so that signed URLs (for example, presigned upload
 URLs) aren't kept (see `post_task.max_log_size` in
-[Tasks](configuration.md#tasks)). Clients that read these URLs from `GET
-/tasks/{id}` or `GET /tasks` (view `FULL`) get them without the query;
+[Tasks](configuration.md#tasks)). Clients that read these URLs from
+`GET /tasks/{id}` or `GET /tasks` (views `BASIC` and `FULL`; system logs
+only in `FULL`) get them without the query;
 the task's own `outputs` are unchanged. Tasks that finished before keep
 their logs as stored. Log messages leave out the URLs of tasks (see
 [Logs](operations.md#logs)): the message of a task stored at `DEBUG`
