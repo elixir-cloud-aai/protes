@@ -20,12 +20,23 @@ The Docker Compose setup and the [Helm chart](deployment.md) run all of them.
 The app and the workers log to standard error (section `log` of the
 config): each request to the API, the plugins loaded and failed, the TES
 instances that a task is forwarded to, and errors of the TES instances. Read them with
-`docker compose logs` or `kubectl logs`. Messages name tasks by their
-identifiers (or worker identifiers), not with their inputs and outputs,
-whose URLs may be signed; errors that may quote a task (for example, of a task that a
-TES instance serves invalid) are logged without the values (validation
-errors) or by name only (errors of py-tes), and other errors without the
-queries and user info of HTTP(S) URLs.
+`docker compose logs` or `kubectl logs`.
+
+The URLs of a task's inputs and outputs may be signed (for example,
+presigned URLs), so proTES' messages leave them out, at every level:
+
+- messages name tasks by their identifiers (or worker identifiers), not
+  with their contents;
+- validation errors are logged without the values validated;
+- errors of py-tes (which quote the objects that they couldn't read, for
+  example, a task that a TES instance serves invalid) are logged by name
+  only;
+- other errors are logged without the queries of HTTP(S) URLs and the
+  user info of URLs.
+
+The debug logs of libraries are not covered: PyMongo, for example, logs
+its commands, tasks included, at `DEBUG`. Lower the level of the
+`pymongo` logger only for a short time, if at all.
 
 ## Task tracking
 

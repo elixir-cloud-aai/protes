@@ -292,13 +292,17 @@ that still run during a rolling update ignore the new fields.
 **Output URLs in task logs without queries (behaviour change):** when a
 task finishes, proTES now stores the URLs of HTTP(S) outputs in its logs
 (`logs[].outputs[].url`) without their query and user info, and replaces
-the queries of HTTP(S) URLs in its system logs with `?<redacted>`, so that
-signed URLs (for example, presigned upload URLs) aren't kept (see
-`post_task.max_log_size` in [Tasks](configuration.md#tasks)). Clients that
-read these URLs from `GET /tasks/{id}` get them without the query; the
-task's own `outputs` are unchanged. Tasks that finished before keep their
-logs as stored. The message of a task stored at `DEBUG` names only the
-task's identifier, no longer the whole task.
+the queries of HTTP(S) URLs in its system logs with `?<redacted>` (and
+drops the user info of URLs there), so that signed URLs (for example, presigned upload
+URLs) aren't kept (see `post_task.max_log_size` in
+[Tasks](configuration.md#tasks)). Clients that read these URLs from `GET
+/tasks/{id}` or `GET /tasks` (view `FULL`) get them without the query;
+the task's own `outputs` are unchanged. Tasks that finished before keep
+their logs as stored. Log messages leave out the URLs of tasks (see
+[Logs](operations.md#logs)): the message of a task stored at `DEBUG`
+names only the task's identifier, no longer the whole task, and warnings
+and errors describe errors differently (for example, `UnmarshalError`
+without its message): adapt alerts that match their texts.
 
 **Rolling back to 0.10.0:** stop all instances of 0.11.0 first when tasks
 with stages or a plugin with `on_stage_finished` or `on_task_finished` are
