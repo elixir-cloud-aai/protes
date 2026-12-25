@@ -28,7 +28,9 @@ or at least the signed parts of URLs, at every level:
 
 - messages name tasks by their identifiers (or worker identifiers), not
   with their contents;
-- validation errors are logged without the values validated;
+- validation errors are logged by the locations and types of their
+  errors, without the values validated (also in the `400` responses to
+  invalid tasks);
 - errors of py-tes (which quote the objects that they couldn't read, for
   example, a task that a TES instance serves invalid) are logged by name
   only;

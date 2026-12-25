@@ -299,7 +299,11 @@ URLs) aren't kept (see `post_task.max_log_size` in
 `GET /tasks/{id}` or `GET /tasks` (views `BASIC` and `FULL`; system logs
 only in `FULL`) get them without the query;
 the task's own `outputs` are unchanged. Tasks that finished before keep
-their logs as stored. Log messages leave out the URLs of tasks (see
+their logs as stored, as do tasks that instances of 0.10.0 finish during a
+rolling update: stop them first (no rolling update) if no such logs may be
+stored. The `400` responses to tasks that fail validation name the invalid
+fields and the types of their errors (for example, `outputs.0.path:
+missing`), no longer the messages of the validators. Log messages leave out the URLs of tasks (see
 [Logs](operations.md#logs)): the message of a task stored at `DEBUG`
 names only the task's identifier, no longer the whole task, and warnings
 and errors describe errors differently (for example, `UnmarshalError`
