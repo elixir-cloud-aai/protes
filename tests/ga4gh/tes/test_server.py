@@ -227,6 +227,35 @@ def test_create_task_state_unavailable(
     assert backend.canceled == ["remote-1"]
 
 
+def test_create_task_logs_no_urls(
+    client: FlaskClient,
+    backend: type[FakeBackend],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The URLs of a task's inputs and outputs are logged at no level (#604).
+
+    Neither when the task is stored, nor in errors of the TES instance that
+    quote the task (e.g., of py-tes, if the task it serves is invalid).
+    """
+    signed = "https://bucket.s3.example.org/out?X-Amz-Signature=abc"
+    task = {**TASK_FILES, "outputs": [{"url": signed, "path": "/out"}]}
+
+    def unreadable(self: FakeBackend, task_id: str, **kwargs: Any) -> tes.Task:
+        raise tes.utils.UnmarshalError(f"{{'url': '{signed}'}} could not be read")
+
+    monkeypatch.setattr(backend, "get_task", unreadable)
+    caplog.set_level("DEBUG")
+    response = client.post(f"{BASE_PATH}/tasks", json=task)
+    assert response.status_code == 200
+    task_id = response.get_json()["id"]
+    assert f"Task '{task_id}' inserted to database" in caplog.text
+    assert "could not be retrieved" in caplog.text
+    assert "UnmarshalError" in caplog.text
+    assert "example.org/out" not in caplog.text
+    assert "s3://bucket/in" not in caplog.text
+
+
 def test_create_task_files(client: FlaskClient, backend: type[FakeBackend]) -> None:
     """Backends get the inputs and outputs as they are."""
     response = client.post(f"{BASE_PATH}/tasks", json=TASK_FILES)
