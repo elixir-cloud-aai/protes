@@ -12,11 +12,12 @@ REDACTED = "<redacted>"
 # URLs in texts: scheme, user info (up to the last `@` of the authority, as
 # in `strip_auth`), host and path, and query; quotes and angle brackets end a
 # URL, as texts quote them. Without a word boundary before the scheme, as
-# texts may escape what precedes it (e.g., `\nhttps://` in JSON): a match
-# within a word only removes more
+# texts may escape what precedes it (e.g., `\nhttps://` in JSON, matched as
+# scheme `nhttps`), but only at the start of a run of scheme characters, so
+# that long runs (e.g., of hex digits) are scanned in linear time
 _URL = re.compile(
-    r"([a-z][a-z0-9+.-]*://)(?:[^\s/?#\"'<>]*@)?([^\s?#\"'<>]*)"
-    r"(\?[^\s#\"'<>]+)?",
+    r"(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*://)([^\s/?#\"'<>]*@)?"
+    r"([^\s?#\"'<>]*)(\?[^\s#\"'<>]+)?",
     re.IGNORECASE,
 )
 
@@ -89,7 +90,9 @@ def redact_urls(text: str) -> str:
 
     Queries of HTTP(S) URLs (e.g., the signatures of presigned URLs) are
     replaced by `?<redacted>`; those of other URLs (e.g., `s3://` ones, whose
-    object keys may contain `?`) are kept. All URLs lose their user info.
+    object keys may contain `?`) are kept. HTTP(S) URLs lose their user
+    info, other URLs only user info with a password (`user:password@`), as,
+    e.g., `docker://image@sha256:...` names no user.
 
     Args:
         text: Text, e.g., a system log of a task.
@@ -99,11 +102,16 @@ def redact_urls(text: str) -> str:
     """
 
     def redacted(match: re.Match[str]) -> str:
-        scheme, rest, query = match[1], match[2], match[3] or ""
+        scheme, user_info, rest = match[1], match[2] or "", match[3]
+        query = match[4] or ""
         # also, e.g., `nhttps://` after an escaped line break
-        if query and scheme.lower().endswith(("http://", "https://")):
-            query = f"?{REDACTED}"
-        return f"{scheme}{rest}{query}"
+        if scheme.lower().endswith(("http://", "https://")):
+            user_info = ""
+            if query:
+                query = f"?{REDACTED}"
+        elif ":" in user_info:
+            user_info = ""
+        return f"{scheme}{user_info}{rest}{query}"
 
     return _URL.sub(redacted, text)
 
@@ -112,10 +120,10 @@ def error_text(exc: Exception) -> str:
     """Describe an error without the data of tasks that its message may quote.
 
     Validation errors are described without the values validated (messages
-    of validators are kept, without queries of HTTP(S) URLs and user info),
+    of validators are kept, redacted as by :py:func:`redact_urls`),
     and errors of py-tes (which quote the objects that they couldn't read,
     e.g., the output logs of a task) are only named; other messages are kept
-    without queries of HTTP(S) URLs and user info of URLs (cf.
+    without queries of HTTP(S) URLs and credentials in URLs (cf.
     :py:func:`redact_urls`).
 
     Args:

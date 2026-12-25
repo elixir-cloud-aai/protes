@@ -1,5 +1,7 @@
 """Tests of the miscellaneous utilities."""
 
+import time
+
 from pydantic import BaseModel, ValidationError
 import pytest
 from tes.utils import UnmarshalError
@@ -110,12 +112,28 @@ def test_stored_output_url(url: str, expected: str) -> None:
         ("x_https://h.example.org/o?sig=1", f"x_https://h.example.org/o?{REDACTED}"),
         ("s3://AKIA:secret@bucket/k?x", "s3://bucket/k?x"),
         ("ftp://u:pw@h.example.org/p", "ftp://h.example.org/p"),
+        # names no user
+        ("docker://ubuntu@sha256:abc", "docker://ubuntu@sha256:abc"),
+        ("https://token@h.example.org/p", "https://h.example.org/p"),
         ("no URL here", "no URL here"),
     ],
 )
 def test_redact_urls(text: str, expected: str) -> None:
-    """Queries of HTTP(S) URLs and user info of URLs in texts are removed."""
+    """Queries of HTTP(S) URLs and credentials in URLs in texts are removed."""
     assert redact_urls(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text", ["a" * 200_000, "a." * 100_000, "deadbeef" * 25_000, "a:" * 100_000]
+)
+def test_redact_urls_long_runs(text: str) -> None:
+    """Long runs of scheme characters are scanned in linear time.
+
+    They took minutes before (a scheme was tried at each character).
+    """
+    started = time.monotonic()
+    assert redact_urls(text) == text
+    assert time.monotonic() - started < 5
 
 
 class _Model(BaseModel):

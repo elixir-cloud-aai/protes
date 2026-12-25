@@ -711,8 +711,7 @@ def _redact_system_logs(logs: list[TesTaskLog]) -> None:
     """Redact the URLs in the system logs of a task.
 
     System logs may quote signed URLs (e.g., of outputs that couldn't be
-    uploaded; #604): their queries, and the user info of all URLs, are
-    removed (cf.
+    uploaded; #604): their queries and credentials are removed (cf.
     :py:func:`pro_tes.utils.misc.redact_urls`).
 
     Args:
@@ -731,7 +730,7 @@ def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) 
     is limited (cf. :py:func:`_store_within_limit`). HTTP(S) URLs of outputs
     are stored without query and user info, other URLs without user info
     (cf. :py:func:`pro_tes.utils.misc.stored_output_url`), and system logs
-    without queries of HTTP(S) URLs and user info of URLs (cf.
+    without queries of HTTP(S) URLs and credentials in URLs (cf.
     :py:func:`pro_tes.utils.misc.redact_urls`).
 
     Args:
