@@ -65,7 +65,12 @@ from pro_tes.utils.db import (
     USAGE_COLLECTION,
     DbDocumentConnector,
 )
-from pro_tes.utils.misc import has_credentials, strip_auth
+from pro_tes.utils.misc import (
+    error_text,
+    redact_urls,
+    stored_output_url,
+    strip_auth,
+)
 from pro_tes.utils.models import TaskModelConverter
 
 logger = logging.getLogger(__name__)
@@ -707,7 +712,11 @@ def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) 
 
     Standard output and error of executors and system logs are limited to
     `post_task.max_log_size` bytes together, as the size of documents in MongoDB
-    is limited (cf. :py:func:`_store_within_limit`).
+    is limited (cf. :py:func:`_store_within_limit`). HTTP(S) URLs of outputs
+    are stored without query and user info, other URLs without user info
+    (cf. :py:func:`pro_tes.utils.misc.stored_output_url`), and system logs
+    without queries and user info of HTTP(S) URLs (cf.
+    :py:func:`pro_tes.utils.misc.redact_urls`).
 
     Args:
         db_client: Database connector of the task.
@@ -719,6 +728,12 @@ def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) 
     """
     task_converted: TesTask = TaskModelConverter(task=response).convert_task()
     limit = get_custom_config(CustomConfig).controllers.post_task.max_log_size
+    # system logs may quote signed URLs (e.g., of outputs that couldn't be
+    # uploaded; #604): before they are cut, which may leave a URL without
+    # its scheme
+    for log in task_converted.logs or []:
+        if log.system_logs is not None:
+            log.system_logs = [redact_urls(text) for text in log.system_logs]
     _limit_logs(task_converted.logs or [], limit)
     document = db_client.get_document()
     document.task.state = task_converted.state
@@ -738,15 +753,12 @@ def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) 
         document.task.logs[index].end_time = logs.end_time
         document.task.logs[index].logs = logs.logs
         document.task.logs[index].system_logs = logs.system_logs
-        # backends may log output URLs with credentials, e.g., of tasks that
-        # earlier versions forwarded with them
+        # backends may log output URLs with credentials (e.g., of tasks that
+        # earlier versions forwarded with them), or signed ones, which carry
+        # their signature or token in the query (e.g., presigned URLs, also
+        # of the files of directory outputs; #604)
         for output in logs.outputs or []:
-            try:
-                found = has_credentials(output.url)
-            except ValueError:
-                continue
-            if found:
-                output.url = strip_auth(output.url)
+            output.url = stored_output_url(output.url)
         document.task.logs[index].outputs = logs.outputs
     _store_within_limit(db_client, worker_id, document.task)
 
@@ -1506,11 +1518,10 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0) -
         # time being), as the task may still run there
         failures = kwargs["failures"] + 1
         logger.warning(
-            "[%s] Poll %d of the task at its backend failed: %s: %s",
+            "[%s] Poll %d of the task at its backend failed: %s",
             worker_id,
             failures,
-            type(exc).__name__,
-            exc,
+            error_text(exc),
         )
         attempts = get_custom_config(
             CustomConfig

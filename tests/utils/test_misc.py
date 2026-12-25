@@ -1,8 +1,19 @@
 """Tests of the miscellaneous utilities."""
 
+from pydantic import BaseModel, ValidationError
 import pytest
+from tes.utils import UnmarshalError
 
-from pro_tes.utils.misc import has_credentials, strip_auth
+from pro_tes.utils.misc import (
+    REDACTED,
+    error_text,
+    has_credentials,
+    redact_urls,
+    stored_output_url,
+    strip_auth,
+)
+
+SIGNED = "https://bucket.s3.example.org/out?X-Amz-Signature=abc&X-Amz-Credential=k"
 
 
 @pytest.mark.parametrize(
@@ -44,3 +55,80 @@ def test_has_credentials_malformed() -> None:
     """Malformed URLs are reported."""
     with pytest.raises(ValueError):
         has_credentials("https://[invalid/x")
+
+
+@pytest.mark.parametrize(
+    "url, expected",
+    [
+        (SIGNED, "https://bucket.s3.example.org/out"),
+        (
+            "HTTPS://user:p@ss@host.example.org/dir/file.txt?sig=1#part",
+            "HTTPS://host.example.org/dir/file.txt#part",
+        ),
+        ("http://host.example.org?token=x", "http://host.example.org"),
+        ("https://host.example.org/out", "https://host.example.org/out"),
+        ("https://[bad/out?sig=1", "https://[bad/out"),
+        ("https://[bad/out", "https://[bad/out"),
+        # object keys may contain `?`
+        ("s3://bucket/key?with?marks", "s3://bucket/key?with?marks"),
+        ("s3://bucket/key?", "s3://bucket/key?"),
+        ("s3://user:pw@bucket/key?x", "s3://bucket/key?x"),
+        ("ftp://[bad/out?x", "ftp://[bad/out?x"),
+        ("/data/out", "/data/out"),
+    ],
+)
+def test_stored_output_url(url: str, expected: str) -> None:
+    """HTTP(S) URLs lose query and user info, others only user info."""
+    assert stored_output_url(url) == expected
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        (
+            f"upload to {SIGNED} failed",
+            f"upload to https://bucket.s3.example.org/out?{REDACTED} failed",
+        ),
+        (
+            "GET 'http://user:pw@host.example.org/p?q=1#f': 403",
+            f"GET 'http://host.example.org/p?{REDACTED}#f': 403",
+        ),
+        (
+            'see "HTTPS://host.example.org/a?b=c", and https://h.example.org/x?y',
+            f'see "HTTPS://host.example.org/a?{REDACTED}",'
+            f" and https://h.example.org/x?{REDACTED}",
+        ),
+        ("https://user:p@ss@host.example.org/x", "https://host.example.org/x"),
+        ("https://host.example.org/x?", "https://host.example.org/x?"),
+        ("s3://bucket/key?x and /data/out", "s3://bucket/key?x and /data/out"),
+        ("no URL here", "no URL here"),
+    ],
+)
+def test_redact_urls(text: str, expected: str) -> None:
+    """Queries and user info of HTTP(S) URLs in texts are removed."""
+    assert redact_urls(text) == expected
+
+
+class _Model(BaseModel):
+    count: int
+
+
+def test_error_text_validation_error() -> None:
+    """Validation errors are described without the values validated."""
+    with pytest.raises(ValidationError) as info:
+        _Model(count=SIGNED)  # type: ignore[arg-type]
+    text = error_text(info.value)
+    assert text.startswith("ValidationError: count: ")
+    assert "example.org" not in text
+
+
+def test_error_text_unmarshal_error() -> None:
+    """Errors of py-tes, which quote the objects read, are named only."""
+    error = UnmarshalError(f"{{'url': '{SIGNED}'}} could not be unmarshalled")
+    assert error_text(error) == "UnmarshalError"
+
+
+def test_error_text_other_errors() -> None:
+    """Other errors keep their message, with URL queries redacted."""
+    text = error_text(ValueError(f"bad {SIGNED}"))
+    assert text == f"ValueError: bad https://bucket.s3.example.org/out?{REDACTED}"
