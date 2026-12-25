@@ -1085,6 +1085,82 @@ def test_output_credentials_removed(
     assert urls == ["s3://bucket/out", "https://[bad/out"]
 
 
+def test_output_url_queries_removed(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+) -> None:
+    """Queries of HTTP(S) URLs in logs aren't stored (#604).
+
+    E.g., the signatures of presigned URLs of outputs, also of the files of
+    directory outputs, and of URLs that system logs quote; object keys of
+    other URLs may contain `?`.
+    """
+    signed = "https://bucket.s3.example.org/dir/{}?X-Amz-Signature=abc"
+    client_class.outputs = [
+        tes.OutputFileLog(url=signed.format("a.txt"), path="/dir/a.txt", size_bytes=1),
+        tes.OutputFileLog(url=signed.format("b.txt"), path="/dir/b.txt", size_bytes=1),
+        tes.OutputFileLog(url="s3://bucket/key?x", path="/key", size_bytes=1),
+        tes.OutputFileLog(url="https://[bad/out?sig=1", path="/bad", size_bytes=1),
+    ]
+    client_class.full_logs = {
+        "system_logs": [f"upload to {signed.format('a.txt')} failed", "s3://b/k?x"]
+    }
+    run()
+    log = stored_log(tasks)
+    assert [output["url"] for output in log["outputs"]] == [
+        "https://bucket.s3.example.org/dir/a.txt",
+        "https://bucket.s3.example.org/dir/b.txt",
+        "s3://bucket/key?x",
+        "https://[bad/out",
+    ]
+    assert log["system_logs"] == [
+        "upload to https://bucket.s3.example.org/dir/a.txt?<redacted> failed",
+        "s3://b/k?x",
+    ]
+    assert "Signature" not in str(tasks.find_one({}))
+
+
+def test_system_logs_redacted_before_cut(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Signed URLs are redacted before system logs are cut (#604).
+
+    A cut may leave a URL without its scheme, which isn't recognised then.
+    """
+    post_task = get_custom_config(CustomConfig).controllers.post_task
+    monkeypatch.setattr(post_task, "max_log_size", 60)
+    url = "https://bucket.s3.example.org/out?X-Amz-Signature=" + "s" * 40
+    client_class.full_logs = {"system_logs": [f"upload to {url} failed"]}
+    run()
+    (system_log,) = stored_log(tasks)["system_logs"]
+    assert system_log.startswith(track_task_progress.TRUNCATED)
+    assert system_log.endswith("out?<redacted> failed")
+    assert "Signature" not in system_log
+
+
+def test_poll_error_without_task_data(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Failed polls are logged without the task data that errors quote (#604)."""
+    signed = "https://bucket.s3.example.org/out?X-Amz-Signature=abc"
+
+    def unreadable(self: FakeClient, task_id: str, view: str = "BASIC") -> tes.Task:
+        raise tes.utils.UnmarshalError(f"{{'url': '{signed}'}} could not be read")
+
+    monkeypatch.setattr(client_class, "get_task", unreadable)
+    run()
+    assert "Poll 1 of the task at its backend failed: UnmarshalError" in caplog.text
+    assert "example.org" not in caplog.text
+    assert "Signature" not in caplog.text
+
+
 @pytest.mark.parametrize(
     "forwards",
     [

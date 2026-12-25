@@ -755,8 +755,16 @@ custom:
   limit of MongoDB (e.g., with very many short logs), proTES stores it without
   these logs, or if need be also without the executors' logs and the outputs, and
   logs an error. Their owners can read them in the view `FULL`, so
-  TES instances should keep secrets out of them. With `0`, proTES neither gets
-  nor stores them;
+  TES instances should keep secrets out of them. Before it stores them,
+  proTES removes the query and user info of HTTP(S) URLs (for example, the
+  signatures of presigned URLs) from the URLs of the outputs
+  (`logs[].outputs[].url`, also of the files of directory outputs) and from
+  the system logs (queries as `?<redacted>`); other URLs (for example,
+  `s3://` ones, whose object keys may contain `?`) lose only their user
+  info (in system logs, only user info with a password, as in
+  `docker://image@sha256:...` it names no user). Plugins see the logs of finished stages in the same way. The
+  standard output and error of executors are stored as the TES instance
+  serves them. With `0`, proTES neither gets nor stores them;
 - `post_task.max_create_time`: the number of seconds (default 3600, at
   most 31536000, i.e., a year) after which tasks that are still being
   created, i.e., in state `UNKNOWN` without identifier at a TES instance

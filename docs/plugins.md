@@ -242,7 +242,7 @@ one answers something other than `None`. The event
 | `backend` | URL of the TES instance that ran the stage. |
 | `stage`, `number` | Name and number of the stage (`first`, 0 for the first one). |
 | `task` | The task as its owner created it, without identifier, state, logs and creation time. |
-| `remote` | The finished remote task as the TES instance serves it (as JSON), logs included, without credentials in the URLs of inputs and outputs (as proTES stores it). |
+| `remote` | The finished remote task as the TES instance serves it (as JSON), logs included, without credentials in the URLs of inputs and outputs, and with the logs' output URLs and system logs without signed URLs (as proTES stores it, see `post_task.max_log_size` in [Tasks](configuration.md#tasks)). |
 | `full` | Whether `remote` is in the view `FULL`; `False` if the poll didn't get that view (for example, a poll delivered again, a failed request, `post_task.max_log_size: 0`), then without standard output and error. |
 | `plugins` | Identifiers of the plugins that ran when the task was created, sorted. |
 

@@ -65,7 +65,12 @@ from pro_tes.utils.db import (
     USAGE_COLLECTION,
     DbDocumentConnector,
 )
-from pro_tes.utils.misc import has_credentials, strip_auth
+from pro_tes.utils.misc import (
+    error_text,
+    redact_urls,
+    stored_output_url,
+    strip_auth,
+)
 from pro_tes.utils.models import TaskModelConverter
 
 logger = logging.getLogger(__name__)
@@ -702,12 +707,31 @@ def _limit_logs(logs: list[TesTaskLog], limit: int) -> None:
             log.system_logs = [_cut(text, size) for text in log.system_logs]
 
 
+def _redact_system_logs(logs: list[TesTaskLog]) -> None:
+    """Redact the URLs in the system logs of a task.
+
+    System logs may quote signed URLs (e.g., of outputs that couldn't be
+    uploaded; #604): their queries and credentials are removed (cf.
+    :py:func:`pro_tes.utils.misc.redact_urls`).
+
+    Args:
+        logs: Logs of a task; changed in place.
+    """
+    for log in logs:
+        if log.system_logs is not None:
+            log.system_logs = [redact_urls(text) for text in log.system_logs]
+
+
 def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) -> None:
     """Store the final state, logs and outputs of a finished task.
 
     Standard output and error of executors and system logs are limited to
     `post_task.max_log_size` bytes together, as the size of documents in MongoDB
-    is limited (cf. :py:func:`_store_within_limit`).
+    is limited (cf. :py:func:`_store_within_limit`). HTTP(S) URLs of outputs
+    are stored without query and user info, other URLs without user info
+    (cf. :py:func:`pro_tes.utils.misc.stored_output_url`), and system logs
+    without queries of HTTP(S) URLs and credentials in URLs (cf.
+    :py:func:`pro_tes.utils.misc.redact_urls`).
 
     Args:
         db_client: Database connector of the task.
@@ -719,6 +743,8 @@ def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) 
     """
     task_converted: TesTask = TaskModelConverter(task=response).convert_task()
     limit = get_custom_config(CustomConfig).controllers.post_task.max_log_size
+    # before the logs are cut, which may leave a URL without its scheme
+    _redact_system_logs(task_converted.logs or [])
     _limit_logs(task_converted.logs or [], limit)
     document = db_client.get_document()
     document.task.state = task_converted.state
@@ -738,15 +764,12 @@ def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) 
         document.task.logs[index].end_time = logs.end_time
         document.task.logs[index].logs = logs.logs
         document.task.logs[index].system_logs = logs.system_logs
-        # backends may log output URLs with credentials, e.g., of tasks that
-        # earlier versions forwarded with them
+        # backends may log output URLs with credentials (e.g., of tasks that
+        # earlier versions forwarded with them), or signed ones, which carry
+        # their signature or token in the query (e.g., presigned URLs, also
+        # of the files of directory outputs; #604)
         for output in logs.outputs or []:
-            try:
-                found = has_credentials(output.url)
-            except ValueError:
-                continue
-            if found:
-                output.url = strip_auth(output.url)
+            output.url = stored_output_url(output.url)
         document.task.logs[index].outputs = logs.outputs
     _store_within_limit(db_client, worker_id, document.task)
 
@@ -1012,11 +1035,10 @@ def _stuck_timed_out(
         cli.cancel_task(task_id=kwargs["remote_task_id"])
     except Exception as exc:
         logger.warning(
-            "[%s] Task not canceled at its backend %s: %s: %s",
+            "[%s] Task not canceled at its backend %s: %s",
             worker_id,
             backend,
-            type(exc).__name__,
-            exc,
+            error_text(exc),
         )
         canceled = False
     else:
@@ -1210,11 +1232,10 @@ def _retry_stuck_cancel(
         cli.cancel_task(task_id=kwargs["remote_task_id"])
     except Exception as exc:
         logger.warning(
-            "[%s] Task not canceled at its backend %s again: %s: %s",
+            "[%s] Task not canceled at its backend %s again: %s",
             kwargs["worker_id"],
             strip_auth(kwargs["remote_host"]),
-            type(exc).__name__,
-            exc,
+            error_text(exc),
         )
     else:
         logger.info(
@@ -1506,11 +1527,10 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0) -
         # time being), as the task may still run there
         failures = kwargs["failures"] + 1
         logger.warning(
-            "[%s] Poll %d of the task at its backend failed: %s: %s",
+            "[%s] Poll %d of the task at its backend failed: %s",
             worker_id,
             failures,
-            type(exc).__name__,
-            exc,
+            error_text(exc),
         )
         attempts = get_custom_config(
             CustomConfig
@@ -1908,20 +1928,18 @@ def task__track_task_progress(
         # the retry couldn't be published either: the broker delivers the
         # poll again
         logger.warning(
-            "[%s] Poll failed, returned to the broker: %s: %s",
+            "[%s] Poll failed, returned to the broker: %s",
             worker_id,
-            type(exc).__name__,
-            exc,
+            error_text(exc),
         )
         raise Reject(exc, requeue=True) from exc
     except PyMongoError as exc:
         countdown = interval(doublings=self.request.retries)
         logger.warning(
-            "[%s] Poll failed, retrying in %d seconds: %s: %s",
+            "[%s] Poll failed, retrying in %d seconds: %s",
             worker_id,
             countdown,
-            type(exc).__name__,
-            exc,
+            error_text(exc),
         )
         try:
             # retried until MongoDB is available (`max_retries=None`)

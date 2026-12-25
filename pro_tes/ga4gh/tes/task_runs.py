@@ -98,7 +98,7 @@ from pro_tes.utils.db import (
     TASK_PROJECTION,
     DbDocumentConnector,
 )
-from pro_tes.utils.misc import utc_now
+from pro_tes.utils.misc import error_text, utc_now
 from pro_tes.utils.models import TaskModelConverter
 
 logger = logging.getLogger(__name__)
@@ -436,9 +436,10 @@ class TaskRuns:
         try:
             validate_task(payload_original)
         except (TypeError, ValueError) as exc:
+            # also logged (cf. `server.CreateTask`): without the task's values
             raise BadRequest(
                 f"Task could not be validated. Original error message:"
-                f" '{type(exc).__name__}: {exc}'"
+                f" '{error_text(exc)}'"
             ) from exc
 
         # limits of the tasks per user (off by default), before the pipeline
@@ -664,11 +665,10 @@ class TaskRuns:
                 logger.error(
                     "Task '%s' may or may not have been accepted by TES"
                     " endpoint hosted at: %s; not sent to other TES"
-                    " endpoints. Original error message: '%s: %s'",
+                    " endpoints. Original error message: '%s'",
                     db_document.task.id,
                     tes_url,
-                    type(exc).__name__,
-                    exc,
+                    error_text(exc),
                 )
                 # the loop is left before the engine sets it
                 run.final_reason = "outcome_unknown"
@@ -690,11 +690,10 @@ class TaskRuns:
                 attempt.failed(forward_reason(exc))
                 logger.warning(
                     "Task '%s' could not be sent to TES endpoint hosted at:"
-                    " %s. Original error message: '%s: %s'",
+                    " %s. Original error message: '%s'",
                     db_document.task.id,
                     tes_url,
-                    type(exc).__name__,
-                    exc,
+                    error_text(exc),
                 )
                 continue
             return _Accepted(
@@ -783,11 +782,10 @@ class TaskRuns:
             # invalid (e.g., with an unknown state)
             logger.error(
                 "Task '%s' info could not be retrieved from TES endpoint"
-                " hosted at: %s. Original error message: '%s: %s'",
+                " hosted at: %s. Original error message: '%s'",
                 db_document.task.id,
                 tes_url,
-                type(exc).__name__,
-                exc,
+                error_text(exc),
             )
         task__track_task_progress.apply_async(
             None,
@@ -1427,7 +1425,8 @@ class TaskRuns:
         task = db_document.model_dump(mode="json", exclude_none=True)["task"]
         task.pop("state", None)
         db_document = db_connector.upsert_fields_in_root_object(root="task", **task)
-        logger.debug("Task '%s' inserted to database", db_document.task)
+        # the ID only: the task's URLs may be signed (#604)
+        logger.debug("Task '%s' inserted to database", db_document.task.id)
         return db_document
 
     def _page_size(self, page_size: int | None, view: str = DEFAULT_VIEW) -> int:

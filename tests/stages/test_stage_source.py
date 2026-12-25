@@ -1395,14 +1395,31 @@ def test_late_poll_of_earlier_stage_after_tracking_ended(
 
 
 def test_without_credentials() -> None:
-    """URLs of inputs and outputs lose their credentials; others are kept."""
+    """URLs of inputs and outputs lose their credentials; others are kept.
+
+    Logs lose signed URLs as well, as proTES stores them (#604).
+    """
     remote = {
         "inputs": [{"content": "x"}, {"url": "http://[bad"}],
         "outputs": [{"url": "https://u:p@data.example.org/o"}],
-        "logs": [{"outputs": [{"url": "s3://bucket/o"}]}, "not a log"],
+        "logs": [
+            {"outputs": [{"url": "s3://bucket/o?k"}]},
+            {
+                "outputs": [{"url": "https://data.example.org/o?sig=1"}, {}],
+                "system_logs": ["see https://data.example.org/o?sig=1", 1],
+            },
+            "not a log",
+        ],
     }
     assert source._without_credentials(remote) == {
         "inputs": [{"content": "x"}, {"url": "http://[bad"}],
         "outputs": [{"url": "https://data.example.org/o"}],
-        "logs": [{"outputs": [{"url": "s3://bucket/o"}]}, "not a log"],
+        "logs": [
+            {"outputs": [{"url": "s3://bucket/o?k"}]},
+            {
+                "outputs": [{"url": "https://data.example.org/o"}, {}],
+                "system_logs": ["see https://data.example.org/o?<redacted>", 1],
+            },
+            "not a log",
+        ],
     }
