@@ -259,6 +259,7 @@ def test_create_task_logs_no_urls(
     assert "could not be retrieved" in text
     assert "UnmarshalError" in text
     assert "example.org/out" not in text
+    assert "Signature" not in text
     assert "s3://bucket/in" not in text
 
 

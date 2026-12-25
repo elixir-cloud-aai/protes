@@ -436,9 +436,10 @@ class TaskRuns:
         try:
             validate_task(payload_original)
         except (TypeError, ValueError) as exc:
+            # also logged (cf. `server.CreateTask`): without the task's values
             raise BadRequest(
                 f"Task could not be validated. Original error message:"
-                f" '{type(exc).__name__}: {exc}'"
+                f" '{error_text(exc)}'"
             ) from exc
 
         # limits of the tasks per user (off by default), before the pipeline

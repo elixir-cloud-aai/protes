@@ -1158,6 +1158,7 @@ def test_poll_error_without_task_data(
     run()
     assert "Poll 1 of the task at its backend failed: UnmarshalError" in caplog.text
     assert "example.org" not in caplog.text
+    assert "Signature" not in caplog.text
 
 
 @pytest.mark.parametrize(

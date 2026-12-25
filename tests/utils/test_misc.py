@@ -145,7 +145,7 @@ def test_error_text_validation_error() -> None:
     with pytest.raises(ValidationError) as info:
         _Model(count=SIGNED)  # type: ignore[arg-type]
     text = error_text(info.value)
-    assert text.startswith("ValidationError: count: ")
+    assert text == "ValidationError: count: int_parsing"
     assert "example.org" not in text
 
 

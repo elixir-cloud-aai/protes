@@ -119,8 +119,8 @@ def redact_urls(text: str) -> str:
 def error_text(exc: Exception) -> str:
     """Describe an error without the data of tasks that its message may quote.
 
-    Validation errors are described without the values validated (messages
-    of validators are kept, redacted as by :py:func:`redact_urls`),
+    Validation errors are described by the locations and types of their
+    errors (messages of validators may quote the values validated),
     and errors of py-tes (which quote the objects that they couldn't read,
     e.g., the output logs of a task) are only named; other messages are kept
     without queries of HTTP(S) URLs and credentials in URLs (cf.
@@ -137,10 +137,9 @@ def error_text(exc: Exception) -> str:
         return name
     if isinstance(exc, ValidationError):
         errors = exc.errors(include_url=False, include_input=False)
-        # messages of custom validators may quote values
+        # by type, not message: messages of validators may quote values
         return f"{name}: " + "; ".join(
-            f"{'.'.join(str(part) for part in error['loc'])}:"
-            f" {redact_urls(error['msg'])}"
+            f"{'.'.join(str(part) for part in error['loc'])}: {error['type']}"
             for error in errors
         )
     return f"{name}: {redact_urls(str(exc))}"
