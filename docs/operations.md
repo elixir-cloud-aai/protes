@@ -20,7 +20,12 @@ The Docker Compose setup and the [Helm chart](deployment.md) run all of them.
 The app and the workers log to standard error (section `log` of the
 config): each request to the API, the plugins loaded and failed, the TES
 instances that a task is forwarded to, and errors of the TES instances. Read them with
-`docker compose logs` or `kubectl logs`.
+`docker compose logs` or `kubectl logs`. Messages name tasks by their
+identifiers (or worker identifiers), not with their inputs and outputs,
+whose URLs may be signed; errors that may quote a task (for example, of a task that a
+TES instance serves invalid) are logged without the values (validation
+errors) or by name only (errors of py-tes), and other errors without the
+queries and user info of HTTP(S) URLs.
 
 ## Task tracking
 
