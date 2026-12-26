@@ -22,6 +22,26 @@ config): each request to the API, the plugins loaded and failed, the TES
 instances that a task is forwarded to, and errors of the TES instances. Read them with
 `docker compose logs` or `kubectl logs`.
 
+The URLs of a task's inputs and outputs may be signed (for example,
+presigned URLs), so proTES' log messages about tasks leave out the tasks,
+or at least the signed parts of URLs, at every level:
+
+- messages name tasks by their identifiers (or worker identifiers), not
+  with their contents;
+- validation errors are logged by the locations and types of their
+  errors, without the values validated (also in the `400` responses to
+  invalid tasks);
+- errors of py-tes (which quote the objects that they couldn't read, for
+  example, a task that a TES instance serves invalid) are logged by name
+  only;
+- other errors are logged without the queries and user info of HTTP(S)
+  URLs, and without passwords in other URLs (`user:password@`).
+
+Not covered are the tracebacks of unexpected errors (`Traceback`), which
+quote the error as raised, and the debug logs of libraries: PyMongo, for
+example, logs its commands, tasks included, at `DEBUG`. Lower the level of
+the `pymongo` logger only for a short time, if at all.
+
 ## Task tracking
 
 The state of a task is the state last tracked from the TES instance that runs

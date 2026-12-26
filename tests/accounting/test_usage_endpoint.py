@@ -23,7 +23,7 @@ from pro_tes.accounting.report import GROUPINGS
 from pro_tes.accounting.transfer import input_transfer_estimate
 from pro_tes.app import init_app
 from pro_tes.config_models import CustomConfig
-from tests.accounting.test_report import NO_TRANSFER
+from tests.accounting.test_report import NO_MEASURED, NO_TRANSFER
 from tests.accounting.test_transfer import provenance
 from tests.conftest import (
     ADMIN,
@@ -62,6 +62,7 @@ ONE_TASK = {
     "g_co2e_tasks": 0,
     "g_co2e_live_tasks": 0,
     **NO_TRANSFER,
+    **NO_MEASURED,
 }
 
 
@@ -299,6 +300,9 @@ def test_get_usage_aggregate(
         **dict.fromkeys(
             [key for key in NO_TRANSFER if not key.startswith("transfer_")]
         ),
+        # withheld: no task has checked CPU time
+        **NO_MEASURED,
+        "measured_cpu_seconds": None,
     }
     own = [row["user_id"] for row in report["users"]]
     assert own == ([subject(ADMIN_USER)] if user == ADMIN_USER else [])

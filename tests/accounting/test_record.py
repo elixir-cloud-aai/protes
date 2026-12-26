@@ -93,6 +93,9 @@ def test_record_from_task_log() -> None:
             }
         ],
         "protes_version": version("pro-tes"),
+        # nothing reported
+        "measured": None,
+        "measured_cpu_seconds": None,
     }
 
 

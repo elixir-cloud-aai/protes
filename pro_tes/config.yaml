@@ -489,6 +489,14 @@ custom:
       pue: 1.56
       power_per_core: 12.0
       power_per_gb: 0.3725
+    # Measured usage that tasks report, next to the estimates (never instead
+    # of them): keys `usage.v1.*` in task log metadata, and the marker lines
+    # of the plugins listed here, read only from tasks that opted in (their
+    # pipeline ran the plugin, with its `image` and `volume` from
+    # `plugins.available`); `[]` reads no markers. Values reported by tasks
+    # are not verified (see `docs/configuration.md`, Measured usage)
+    measured:
+      marker_plugins: [tes.metrics.usage]
     reports:
       max_records: 10000
       infra: []

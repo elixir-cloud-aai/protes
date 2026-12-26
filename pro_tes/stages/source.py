@@ -61,7 +61,13 @@ from pro_tes.gateway import relayed_task
 from pro_tes.stages.event import FIRST, Finish, NextStage, StageFinished
 from pro_tes.stages.history import HISTORY_FIELD, history_entry
 from pro_tes.stages.hooks import ask, enabled
-from pro_tes.utils.misc import has_credentials, strip_auth
+from pro_tes.utils.misc import (
+    error_text,
+    has_credentials,
+    redact_urls,
+    stored_output_url,
+    strip_auth,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -206,9 +212,10 @@ def _strip_url(item: Any) -> None:
 def _without_credentials(remote: dict[str, Any]) -> dict[str, Any]:
     """Remove credentials from the URLs of a remote task, as proTES stores it.
 
-    Of its inputs and outputs, and of the outputs in its logs (cf.
+    Of its inputs and outputs, and of the outputs in its logs, whose HTTP(S)
+    URLs also lose their queries, as do those that its system logs quote (cf.
     :py:func:`pro_tes.tasks.track_task_progress._store_final`), so that
-    plugins never see credentials that backends report.
+    plugins never see credentials or signed URLs that backends report.
 
     Args:
         remote: Remote task (JSON); changed in place.
@@ -216,12 +223,21 @@ def _without_credentials(remote: dict[str, Any]) -> dict[str, Any]:
     Returns:
         The task.
     """
-    items = [*(remote.get("inputs") or []), *(remote.get("outputs") or [])]
-    for log in remote.get("logs") or []:
-        if isinstance(log, dict):
-            items.extend(log.get("outputs") or [])
-    for item in items:
+    for item in [*(remote.get("inputs") or []), *(remote.get("outputs") or [])]:
         _strip_url(item)
+    for log in remote.get("logs") or []:
+        if not isinstance(log, dict):
+            continue
+        for output in log.get("outputs") or []:
+            url = output.get("url") if isinstance(output, dict) else None
+            if isinstance(url, str):
+                output["url"] = stored_output_url(url)
+        system_logs = log.get("system_logs")
+        if isinstance(system_logs, list):
+            log["system_logs"] = [
+                redact_urls(text) if isinstance(text, str) else text
+                for text in system_logs
+            ]
     return remote
 
 
@@ -779,11 +795,10 @@ def _outbound(
         task = relayed_task(answer.task, prefix=prefix, version=version)
     except Exception as exc:
         logger.warning(
-            "[%s] Stage %r not started, the task can't be sent: %s: %s",
+            "[%s] Stage %r not started, the task can't be sent: %s",
             worker_id,
             answer.name,
-            type(exc).__name__,
-            exc,
+            error_text(exc),
         )
         return None
     identity = (document.get(STAGES_FIELD) or {}).get("identity") or {}
@@ -860,9 +875,7 @@ def _start(
             task=stage.task,
         )
     except Exception as exc:
-        logger.error(
-            "[%s] Stage %r not sent: %s: %s", worker_id, name, type(exc).__name__, exc
-        )
+        logger.error("[%s] Stage %r not sent: %s", worker_id, name, error_text(exc))
         return Failed(
             query={"worker_id": worker_id, SENDING_FIELD: sending},
             message=f"proTES couldn't send stage {name!r} of the task",
@@ -976,9 +989,8 @@ def _cancel(cli: Any, worker_id: str, remote_id: str) -> None:
         # task being canceled stays `CANCELING`, tracked until its stage
         # ends or `max_cancel_time` passes
         logger.warning(
-            "[%s] Stage %r not canceled: %s: %s",
+            "[%s] Stage %r not canceled: %s",
             worker_id,
             remote_id,
-            type(exc).__name__,
-            exc,
+            error_text(exc),
         )

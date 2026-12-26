@@ -242,7 +242,7 @@ one answers something other than `None`. The event
 | `backend` | URL of the TES instance that ran the stage. |
 | `stage`, `number` | Name and number of the stage (`first`, 0 for the first one). |
 | `task` | The task as its owner created it, without identifier, state, logs and creation time. |
-| `remote` | The finished remote task as the TES instance serves it (as JSON), logs included, without credentials in the URLs of inputs and outputs (as proTES stores it). |
+| `remote` | The finished remote task as the TES instance serves it (as JSON), logs included, without credentials in the URLs of inputs and outputs, and with the logs' output URLs and system logs without signed URLs (as proTES stores it, see `post_task.max_log_size` in [Tasks](configuration.md#tasks)). |
 | `full` | Whether `remote` is in the view `FULL`; `False` if the poll didn't get that view (for example, a poll delivered again, a failed request, `post_task.max_log_size: 0`), then without standard output and error. |
 | `plugins` | Identifiers of the plugins that ran when the task was created, sorted. |
 
@@ -290,7 +290,9 @@ What the owner sees:
   the first stage's); the provenance names the later stages (`stages`).
 - [Execution reports](api.md#execution-reports) count each stage as an
   attempt with the owner's tool (the image of the first executor of the
-  task as its owner created it): a task with two stages gives two reports.
+  task as its owner created it, or the first wrapped one, see [Measured
+  usage](configuration.md#measured-usage)): a task with two stages gives
+  two reports.
 - `on_task_finished` fires once, after the last stage; its event covers all
   stages (start of the first, end of the last, run times summed), with
   accounting on or off.
