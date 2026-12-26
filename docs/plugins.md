@@ -41,6 +41,9 @@ phases:
    (e.g., with NUL characters) are left out.
    The next TES instance is also tried if a TES instance certainly did not
    accept the task, but never if it may have (see [Tasks](api.md#tasks)).
+   Tasks of listed service clients go to the first TES instance only (see
+   [One TES instance per
+   request](configuration.md#one-tes-instance-per-request)).
 4. `response`: once a TES instance accepted the task, plugins may change the
    response to the client (its body and headers), in reverse order. Steps
    whose plugins fail or reject the response are skipped: the task runs at

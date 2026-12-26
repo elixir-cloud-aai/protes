@@ -6,6 +6,7 @@ from pathlib import Path
 from connexion import FlaskApp
 from foca import Foca, get_collection, get_config
 
+from pro_tes.ga4gh.tes.single_attempt import check_single_attempt
 from pro_tes.gateway import GATEWAY, add_plugin_listing
 from pro_tes.security import (
     check_backends,
@@ -87,6 +88,7 @@ def init_app() -> FlaskApp:
     with app.app.app_context():
         check_task_ownership()
         check_service_clients()
+        check_single_attempt()
         if get_config().security.auth.service_clients:
             app.app.before_request(check_service_audience)
         check_user_groups()

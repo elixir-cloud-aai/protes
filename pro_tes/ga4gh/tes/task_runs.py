@@ -73,6 +73,7 @@ from pro_tes.ga4gh.tes.ownership import (
     remove_task_owner,
     task_has_roles,
 )
+from pro_tes.ga4gh.tes.single_attempt import single_attempt_run
 from pro_tes.ga4gh.tes.states import States
 from pro_tes.ga4gh.tes.versions import incompatibilities
 from pro_tes.gateway import (
@@ -346,7 +347,10 @@ class TaskRuns:
         the `forward` phase of each attempt, until one accepts the task. It
         is relayed to the next one only if a backend certainly did not
         accept it, never if it may have (cf.
-        :py:class:`pro_tes.ga4gh.tes.backends.TesClient`). Backends that get
+        :py:class:`pro_tes.ga4gh.tes.backends.TesClient`). Tasks of the
+        service clients of `custom.controllers.post_task.single_attempt` are
+        relayed to one backend only, without failover (cf.
+        :py:mod:`pro_tes.ga4gh.tes.single_attempt`). Backends that get
         the identity of submitters get it in the tags of the task (cf.
         :py:mod:`pro_tes.identity`). Tasks that no backend accepts are not
         kept: they are deleted, with the owner's roles on them. Tasks that a
@@ -543,6 +547,15 @@ class TaskRuns:
         if not candidates:
             run.final_reason = "no_backend"
             raise NoBackendAvailable("No TES backend available", run=run)
+        # listed service clients: one backend per request, skipping those
+        # that refused the same task before (cf. `single_attempt`)
+        single = single_attempt_run(
+            config=self.custom_config.controllers.post_task.single_attempt,
+            principal=run.principal,
+            tags=db_document.task_original.tags,
+        )
+        if single is not None:
+            candidates = single.choose(run, candidates)
 
         # update task document; set by the server (TES), not by clients
         payload = deepcopy(payload)
@@ -599,10 +612,14 @@ class TaskRuns:
         except GatewayError:
             # no backend accepted the task (in time), or a plugin of the
             # `forward` phase rejected it
+            if single is not None:
+                single.record_refusals(run)
             self._discard_task(
                 db_document=db_document, owner=owner, collection=collection
             )
             raise
+        if single is not None:
+            single.clear()
         return accepted, db_document, db_connector
 
     def _forward(

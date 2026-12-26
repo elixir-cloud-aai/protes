@@ -811,7 +811,10 @@ custom:
   many small fields (e.g., thousands of inputs or tags); lower it with the
   memory limit;
 - `post_task.limits`: limits of the tasks per user, off by default (see [Task
-  limits](#task-limits)).
+  limits](#task-limits));
+- `post_task.single_attempt`: service clients whose tasks go to one TES
+  instance per request, without failover, off by default (see [One TES
+  instance per request](#one-tes-instance-per-request)).
 
 ### Task limits
 
@@ -854,6 +857,79 @@ the new one, so concurrent requests of the same user can each pass the check
 and exceed a limit by up to one task per concurrent request. Each check counts
 the tasks of the user up to the limit, using the index on owner and state of
 the tasks (`db` in `config.yaml`).
+
+### One TES instance per request
+
+proTES relays a new task to the TES instances of its route in turn, until
+one accepts it, so every TES instance that refuses the task gets it too,
+with every URL in it. Some clients put bearer URLs into their tasks (for
+example, capability URLs of a storage gateway that are valid only for the
+client's current attempt) and retry refused tasks themselves, with new URLs.
+For such [service clients](access-control.md#service-clients), each attempt
+at a TES instance has to be an attempt of the client. Operators list them,
+by the issuer and client ID of their service tokens; off by default (no
+clients):
+
+```yaml
+custom:
+  controllers:
+    post_task:
+      single_attempt:
+        clients:
+          - issuer: https://login.example.org/oidc/
+            client_id: my-engine
+        task_tag: my_engine_task_id
+```
+
+- `clients`: the service clients whose tasks go to the first TES instance
+  of the route only (after the `route` phase and the client's choice of TES
+  instances). If it refuses the task, the request fails with `503 Service
+  Unavailable`, as when no TES instance accepted a task, the task isn't
+  kept, and no other TES instance sees it: the task waits for the client's
+  next retry. Only the clients' service tokens
+  count: tasks of users, also with tokens that the identity provider issued
+  to a listed client, and of other clients keep the failover. A TES
+  instance whose answer leaves open whether it accepted the task (for
+  example, a timeout) fails the request with `502`, as for all tasks. Each
+  entry must be a service client of `security.auth.service_clients` with
+  the same issuer, else proTES refuses to start (an entry that matched no
+  token would turn the setting off without anyone noticing); the listed
+  clients are logged on startup;
+- `task_tag`: the tag of the clients' tasks that names the same task across
+  their retries (for example, the client's own task identifier; default:
+  none). On a retry of a task with the same client and the same value of
+  the tag, proTES leaves out the TES instances that did not accept the task
+  before (also those it could not send the task to, for example, as a
+  plugin of the `forward` phase failed or their credentials are missing),
+  so that a fixed order of the route (for example, by distance) doesn't send
+  every retry to the same refusing TES instance. A TES instance that accepts
+  the task clears its record; when the record would leave no TES instance,
+  it is cleared and the route is tried from the top again, so that every
+  retry tries at least one TES instance, and one that recovered, or the only
+  one a task is pinned to (`gateway.backends`), is tried again. Without the
+  setting, or for tasks without the tag or with an empty value (which
+  would put all such tasks into one record), no TES instance is left out. The
+  client must set the tag itself (a value that its workflows can't choose),
+  as the records of a client are shared by all its tasks with the same
+  value.
+
+The records are stored in MongoDB, in the collection `refused_backends` of
+the database of the tasks, so that all workers and replicas share them: one
+document per client, tag value and named user, keyed by a hash of issuer, client ID,
+tag name, tag value and the user that the client names for the task, if
+any (see [Acting for users](access-control.md#acting-for-users); so that
+no value of a task is stored, and users never share records), with the
+identifiers of the TES instances that did not accept the task (`refused`)
+and the time of the
+last refusal (`updated_at`). A TTL index deletes them an hour after the last
+refusal (`db` in `config.yaml`). They are an aid to routing only: if
+MongoDB can't read or write them, tasks of the listed clients still go to
+one TES instance per request, and an error is logged.
+
+The provenance of a task of a listed client (see [Task
+provenance](operations.md#task-provenance)) records the single TES instance
+as the route's `candidates_out`, and its single attempt; `candidates_in`
+holds the candidates before the `route` phase, as for all tasks.
 
 ## Retention of finished tasks
 

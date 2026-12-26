@@ -66,6 +66,17 @@ config:
       #     max_unfinished: 100
       #     max_stored: 10000
       #     exempt_roles: [admin]
+      #   # Example: tasks of a service client (of
+      #   # `security.auth.service_clients`) go to one TES instance per
+      #   # request, without failover; retries skip the TES instances that
+      #   # refused a task with the same value of the tag `task_tag`
+      #   # (default: off; see docs/configuration.md, One TES instance per
+      #   # request)
+      #   single_attempt:
+      #     clients:
+      #       - issuer: https://login.example.org/oidc/
+      #         client_id: my-engine
+      #     task_tag: my_engine_task_id
     # Example: delete finished tasks 90 days after they finished (default:
     # off; see docs/configuration.md, Retention of finished tasks)
     # retention:

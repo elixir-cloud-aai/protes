@@ -167,6 +167,15 @@ db:
                 failed_at: 1
               options:
                 expireAfterSeconds: 2592000
+        # TES instances that refused tasks of the service clients of
+        # `custom.controllers.post_task.single_attempt`, skipped on their
+        # retries; deleted an hour after the last refusal
+        refused_backends:
+          indexes:
+            - keys:
+                updated_at: 1
+              options:
+                expireAfterSeconds: 3600
         # Records of the resources that finished tasks used, if
         # `custom.accounting.enabled`; kept until operators delete them (see
         # `docs/operations.md`), also after the retention of their tasks
@@ -347,6 +356,16 @@ custom:
       # client stays the owner, and its routing choices need the named user's
       # grants too (see `docs/access-control.md`, Acting for users)
       on_behalf_of_header: null
+      # Service clients (`issuer` and `client_id` of
+      # `security.auth.service_clients`) whose tasks go to the first TES
+      # instance of the route only, without failover: a refusal is answered
+      # with `503`, for clients that send bearer URLs in tasks and retry
+      # refused tasks themselves; on a retry, the TES instances that refused
+      # a task with the same value of the tag `task_tag` are skipped (see
+      # `docs/configuration.md`, One TES instance per request). Off by default
+      single_attempt:
+        clients: []
+        task_tag: null
     # Tasks per page of `GET /tasks` if the request sets no `page_size`, and
     # at most (the TES specification requires fewer than 2048); at most
     # `max_page_size_full` of the view `FULL`, whose tasks may be large: a

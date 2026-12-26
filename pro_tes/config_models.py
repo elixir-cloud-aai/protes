@@ -141,6 +141,83 @@ class Polling(ConfigModel):
     max_initializing_time: Annotated[int, Field(ge=0, le=MAX_SECONDS)] = 3600
 
 
+class ServiceClientRef(ConfigModel):
+    """Service client, by the issuer and client ID of its service tokens.
+
+    Args:
+        issuer: Issuer of the client's service tokens, as in
+            `security.auth.service_clients`.
+        client_id: Client ID.
+
+    Attributes:
+        issuer: Issuer of the client's service tokens.
+        client_id: Client ID.
+    """
+
+    issuer: Annotated[str, Field(min_length=1)]
+    client_id: Annotated[str, Field(min_length=1)]
+
+
+class SingleAttempt(ConfigModel):
+    """Service clients whose tasks go to one TES instance per request.
+
+    Cf. :py:mod:`pro_tes.ga4gh.tes.single_attempt`. Off (no clients) by
+    default.
+
+    Args:
+        clients: Service clients whose tasks are relayed to the first
+            candidate of the `route` phase only; a refusal is answered with
+            `503`, without failover.
+        task_tag: Tag of the tasks of these clients that names the same task
+            across the client's retries (e.g., the client's own task
+            identifier); the TES instances that refused a task with the same
+            client and tag value are skipped on the next request. `None`
+            (default): no TES instance is skipped.
+
+    Attributes:
+        clients: Service clients whose tasks go to one TES instance per
+            request.
+        task_tag: Tag naming the same task across the client's retries, if
+            any.
+    """
+
+    clients: list[ServiceClientRef] = []
+    task_tag: Annotated[str, Field(min_length=1, max_length=256)] | None = None
+
+    @field_validator("task_tag")
+    @classmethod
+    def check_task_tag(cls, value: str | None) -> str | None:
+        """Check that the tag name has no null characters.
+
+        Args:
+            value: Name of the tag, if any.
+
+        Returns:
+            The name of the tag.
+
+        Raises:
+            ValueError: The name has null characters.
+        """
+        if value is not None and "\x00" in value:
+            raise ValueError("Tag names can't contain null characters")
+        return value
+
+    def listed(self, issuer: str | None, client_id: str | None) -> bool:
+        """Check whether a service client is listed.
+
+        Args:
+            issuer: Issuer of the client's token.
+            client_id: Client ID.
+
+        Returns:
+            Whether both match an entry exactly.
+        """
+        return any(
+            client.issuer == issuer and client.client_id == client_id
+            for client in self.clients
+        )
+
+
 class PostTask(ConfigModel):
     """Configuration for POST /task.
 
@@ -173,6 +250,9 @@ class PostTask(ConfigModel):
             :py:mod:`pro_tes.identity`); off (`None`) by default. The client
             stays the owner of the task; its routing choices need the named
             user's grants too (cf. :py:mod:`pro_tes.forwarded_choices`).
+        single_attempt: Service clients whose tasks go to one TES instance
+            per request (cf. :py:mod:`pro_tes.ga4gh.tes.single_attempt`);
+            off by default.
 
     Attributes:
         db: DB insert behavior.
@@ -191,6 +271,8 @@ class PostTask(ConfigModel):
         limits: Limits of the tasks per user.
         on_behalf_of_header: Header in which service clients allowed to act
             for users name the user that a task is for, if any.
+        single_attempt: Service clients whose tasks go to one TES instance
+            per request.
     """
 
     db: DB = DB()
@@ -202,6 +284,7 @@ class PostTask(ConfigModel):
     max_log_size: Annotated[int, Field(ge=0, le=8388608)] = 1048576
     limits: TaskLimits = TaskLimits()
     on_behalf_of_header: str | None = None
+    single_attempt: SingleAttempt = SingleAttempt()
 
     @field_validator("on_behalf_of_header")
     @classmethod
