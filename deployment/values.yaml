@@ -104,9 +104,13 @@ config:
     #     live:
     #       zones: [FI]
     # Example: seconds that each call of a plugin's hook `on_task_finished`
-    # may take (default: 5; see docs/plugins.md, Finished tasks)
+    # may take (default: 5), and the largest note (bytes as compact JSON)
+    # that a hook may leave in the usage record of a task for its owner
+    # (default: 2048; see docs/plugins.md, Finished tasks). Plugins with the
+    # hook that keep data need `pluginStore.existingSecret`
     # task_events:
     #   timeout: 2
+    #   max_note_size: 4096
     # Example: most stages of one task, the first one included, and seconds
     # that each call of a plugin's hook `on_stage_finished` may take
     # (defaults: 2 and 5; see docs/plugins.md, Finished stages)

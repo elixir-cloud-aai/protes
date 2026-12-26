@@ -435,6 +435,12 @@ totals of `GET /usage`. Times are date-times of RFC 3339, in UTC:
     "sized_inputs": 3, "unsized_inputs": 1,
     "input_bytes": 5000000000, "located_input_bytes": 4800000000,
     "local_input_bytes": 4100000000, "cross_site_input_bytes": 900000000
+  },
+  "plugin_notes": {
+    "generic.metrics.energy-label": {
+      "basis": "allocation-based estimate",
+      "requested_energy": {"grade": "C", "peers": 42, "value_kwh": 0.017}
+    }
   }
 }
 ```
@@ -516,6 +522,15 @@ the plugin `tes.metrics.usage`, whose executors 1 and 2 are the user's:
 Values reported by tasks are not verified (see [Measured
 usage](configuration.md#measured-usage)): advice for the owner, never for
 billing, quotas or comparisons between users.
+
+`plugin_notes` holds the notes that gateway plugins left on the finished
+task, by plugin ID (for example, an energy label): JSON objects of at most
+`custom.task_events.max_note_size` bytes each, whose content each plugin
+defines (see [Notes for the owner](plugins.md#notes-for-the-owner)); empty
+if no plugin left one, accounting was off when the task finished, or the
+record was made by an earlier version of proTES. Notes are served here, to
+the owner, only: never in `GET /usage`, in the anonymous totals of admins
+or in execution reports.
 
 ### Execution reports
 
