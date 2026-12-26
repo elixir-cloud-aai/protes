@@ -23,3 +23,4 @@ class TaskEvents(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     timeout: Annotated[float, Field(gt=0, le=60)] = 5.0
+    max_note_size: Annotated[int, Field(ge=2, le=65536)] = 2048

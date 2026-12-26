@@ -128,7 +128,7 @@ class JobCache(Plugin):
 
 The event (`pro_tes.events.TaskFinished`) is plain, read-only data with
 these fields, and nothing else of the task (no inputs, outputs, commands,
-logs or tags):
+logs or tags; only the tool that proTES derived from them):
 
 | Field | Content |
 | --- | --- |
@@ -142,6 +142,7 @@ logs or tags):
 | `resources` | Requested resources: `cpu_cores`, `ram_gb`, `disk_gb` (each `None` if not requested or invalid) and `preemptible`. |
 | `plugins` | Identifiers of the plugins that ran when the task was created, from its provenance (sorted; empty if unknown). |
 | `footprint` | The recorded estimate of energy and emissions (see [Energy and emissions](configuration.md#energy-and-emissions)), as in `GET /tasks/{id}/usage`; `None` without accounting or estimate. |
+| `tool` | The tool that the task ran, as in execution reports (see [Execution reports](configuration.md#execution-reports)): `name`, `repository`, `version`, `package_version` and `identifiers` (a bio.tools or RRID IRI from the task's tags listed in `custom.accounting.reports.tags` first, then the image repository); only for images in the trusted namespaces of `custom.accounting.reports.images` (for example, BioContainers), as names and tags of images in other namespaces may name users; `None` otherwise. |
 
 Only the owner of a task may see its details (see [Access
 control](access-control.md)): plugins must not serve what they learn from
@@ -156,8 +157,8 @@ bound its store calls too. A call that is abandoned may still run on in its
 thread, as Python can't stop threads: while it runs, that plugin is skipped
 for further events. Errors, timeouts and skips are logged (without the
 event) and never keep the task from finishing or other plugins from getting
-the event; return values are ignored. A call that fails, times out or is
-skipped is not retried: that plugin misses the event. Times in events are
+the event. A call that fails, times out or is skipped is not retried: that
+plugin misses the event. Times in events are
 in UTC, with time zone.
 
 Delivery is at least once otherwise: a poll that is run again (for example,
@@ -189,10 +190,61 @@ gateway without workers or database would have to get finished tasks
 elsewhere (for example, from the TES instances), so that plugins keep
 getting the same event with the same guarantees.
 
+### Notes for the owner
+
+A hook may answer with a note for the owner of the task (for example, an
+energy label): `None` (no note), or a JSON object (a `dict` of strings,
+numbers, booleans, `None`, lists and such objects) of at most
+`custom.task_events.max_note_size` bytes as compact JSON (UTF-8; 2048 by
+default, see [Plugins](configuration.md#plugins)). With
+accounting on (`custom.accounting.enabled`) and a stored usage record of
+the task, proTES keeps the note in the record, under the plugin's
+identifier, and serves it in `plugin_notes` of `GET /tasks/{id}/usage`,
+to the task's owner only, never in `GET /usage` (neither in the caller's
+totals nor in the anonymous totals of admins), in execution reports or in
+logs. Without accounting, or if the record failed, the note is dropped.
+
+- An event delivered again replaces the plugin's note with its new
+  answer; `None` removes it. Notes of other plugins stay.
+- Other answers (for example, a list, a string, values that aren't JSON
+  such as `NaN` or sets, or an object over the size) are logged with the
+  plugin's identifier, the task's identifier and the reason, never with
+  their content, and dropped; an earlier note of the plugin stays, as it
+  does if the call fails or times out.
+- Notes are data of the owner's task: they must not hold what the owner
+  may not know of other users' tasks (for example, single values of other
+  tasks), nor secrets.
+
+```python
+def on_task_finished(self, event, store: Store) -> dict | None:
+    if event.tool is None or event.footprint is None:
+        return None
+    return {"class": event.tool["identifiers"][0], "grade": "C"}
+```
+
+### Data of several users
+
+Every plugin with the hook gets the events of all users' tasks, with their
+owners. A plugin that defines `on_task_finished` and declares stored data
+(`data_stored`, listed for clients in `GET /ga4gh/tes/v1/plugins`) keeps data of
+several users, so proTES refuses to start (the app and the Celery worker)
+unless the store has a key secret (`plugins.defaults.store.key_secret`, or
+the environment variable `FOCA_PLUGINS_STORE_KEY_SECRET`; with the Helm
+chart, `pluginStore.existingSecret`), so that keys derived from owners
+(`store.key_for()`) are keyed hashes, not plain ones that anyone who can
+read the database or a backup can match against guessed users. Plugins
+whose store is turned off (`store.enabled: false` in their entry of
+`plugins.available`, or in `plugins.defaults.store`) need none.
+
+FOCA 0.24 can't tell whether a plugin keeps data of several users: proTES
+relies on `data_stored`, which FOCA lists for clients anyway. A plugin
+with the hook that keeps such data must declare it; one that declares none
+must keep nothing in its store.
+
 ## Finished stages
 
-`on_task_finished` comes after the final state of a task is stored, and its
-return value is ignored. A plugin that must see a finished task **before**
+`on_task_finished` comes after the final state of a task is stored; its
+answer becomes, at most, a note in the usage record. A plugin that must see a finished task **before**
 its owner does (for example, a job cache that adds a step to tasks and
 reads its line from the logs) defines the optional hook
 `on_stage_finished(event, store)`, also a hook of proTES, not of FOCA's

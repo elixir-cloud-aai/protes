@@ -18,6 +18,7 @@ from kombu.transport.native_delayed_delivery import (
 from pro_tes.accounting import live_intensities
 from pro_tes.accounting.footprint import close_live_intensities
 from pro_tes.config_models import CustomConfig
+from pro_tes.events.source import check_task_event_stores
 from pro_tes.gateway import GATEWAY
 from pro_tes.security import check_backends
 from pro_tes.utils.db import check_unique_task_ids
@@ -126,6 +127,28 @@ def check_worker_backends(**kwargs: Any) -> None:
         raise SystemExit("Celery worker without the custom configuration of proTES")
     try:
         check_backends(conf=custom.tes, public_url=celery.conf.foca.server.public_url)
+    except RuntimeError as exc:
+        raise SystemExit(str(exc)) from exc
+
+
+@worker_init.connect
+def check_worker_task_event_stores(**kwargs: Any) -> None:
+    """Check the stores of plugins learning from finished tasks at start.
+
+    As the app does (cf.
+    :py:func:`pro_tes.events.source.check_task_event_stores`), so that a
+    worker doesn't keep data of all users' tasks under plain hashes.
+
+    Args:
+        **kwargs: Arguments of the signal; ignored.
+
+    Raises:
+        SystemExit: A plugin that defines the hook `on_task_finished` keeps
+            data in a store without key secret (Celery logs other
+            exceptions of signal handlers, and starts anyway).
+    """
+    try:
+        check_task_event_stores()
     except RuntimeError as exc:
         raise SystemExit(str(exc)) from exc
 

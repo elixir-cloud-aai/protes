@@ -81,6 +81,22 @@ example, a GeoIP database that only the app mounted so far). Instances of
 0.10.0 refuse the new setting: add `custom.task_events` to a config that
 they share only once no instance of 0.10.0 runs anymore.
 
+**Notes of plugins in usage records (new field and setting):** the event
+of a finished task has the task's tool (`tool`), and a hook may answer
+with a note for the task's owner, a JSON object of at most
+`custom.task_events.max_note_size` bytes (2048 by default). With
+accounting on, proTES keeps it in the task's usage record (`plugin_notes`)
+and serves it in `GET /tasks/{id}/usage` to the owner only (see [Notes for
+the owner](plugins.md#notes-for-the-owner)); clients that check the fields
+of the record strictly get the new field `plugin_notes` (empty for
+earlier records). A plugin with the hook that declares stored data
+(`data_stored`) now needs the key secret of the plugin store: the app and
+the worker refuse to start without it (see [Data of several
+users](plugins.md#data-of-several-users)); set
+`FOCA_PLUGINS_STORE_KEY_SECRET` (with the Helm chart,
+`pluginStore.existingSecret`) before enabling such a plugin. Instances of
+0.10.0 ignore the notes in records, and serve records without them.
+
 **Estimates of energy and emissions (new settings, opt-in):** with
 `custom.accounting.footprint.enabled`, usage records of finishing tasks
 hold an allocation-based estimate of their energy and emissions, from the

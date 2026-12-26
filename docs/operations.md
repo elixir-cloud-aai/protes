@@ -436,10 +436,11 @@ the form of owners; `null` otherwise); each caller gets the totals of
 their own tasks at [`GET /usage`](api.md#usage), admins also anonymous
 totals over all tasks, and owners the record of a task at [`GET
 /tasks/{id}/usage`](api.md#usage-of-a-task), with its estimate of energy
-and emissions, if [estimated](configuration.md#energy-and-emissions). The
-records hold the
-subject identifiers of the owner and the named user, which are personal
-data: they are kept until you delete them, also after their tasks are
+and emissions, if [estimated](configuration.md#energy-and-emissions), and
+the notes that plugins left on it (`plugin_notes`, see [Notes for the
+owner](plugins.md#notes-for-the-owner)), for the owner only. The records
+hold the subject identifiers of the owner and the named user, which are
+personal data, and the notes, which are data of the owner's task: they are kept until you delete them, also after their tasks are
 deleted (by the [retention of finished
 tasks](configuration.md#retention-of-finished-tasks) or by hand), so delete
 them once they are no longer needed for accounting, e.g., with `mongosh`:

@@ -32,14 +32,23 @@ from typing import Any
 from foca import get_collection, get_custom_config
 from foca.plugins.runtime import get_host, plugin_classes
 from pymongo.collection import Collection
-from pymongo.errors import ConnectionFailure
+from pymongo.errors import ConnectionFailure, PyMongoError
 
 from pro_tes.accounting import usage_record
+from pro_tes.accounting.notes import store_notes
+from pro_tes.accounting.reports import shared_tool
+from pro_tes.accounting.tool import TAG_KEYS
 from pro_tes.config_models import CustomConfig
-from pro_tes.events.delivery import any_hook, deliver
+from pro_tes.events.delivery import (
+    any_hook,
+    check_store_key_secret,
+    deliver,
+    note_json,
+)
 from pro_tes.events.event import TaskFinished
 from pro_tes.stages.history import with_earlier_stages
 from pro_tes.utils.db import TASK_DB, USAGE_COLLECTION
+from pro_tes.utils.misc import error_text
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +70,9 @@ PROJECTION = {
     "task.id": True,
     "task.resources": True,
     "provenance.plugins": True,
+    # for the tool of the task, if the record is computed (accounting off)
+    "task.executors.image": True,
+    **{f"task.tags.{key}": True for key in TAG_KEYS},
 }
 """Fields of stored tasks that events are built from."""
 
@@ -112,6 +124,10 @@ def task_finished(
         resources=record,
         plugins=_plugins(document),
         footprint=estimate if isinstance(estimate, dict) else None,
+        # as in execution reports: image names of other namespaces may name users
+        tool=shared_tool(
+            record.get("tool"), get_custom_config(CustomConfig).accounting.reports
+        ),
     )
 
 
@@ -155,6 +171,53 @@ def _record(
     return record, False
 
 
+def _store_notes(
+    worker_id: str, task_id: str, answers: dict[str, Any], max_size: int
+) -> None:
+    """Keep the notes that plugins answered with in the task's usage record.
+
+    An answer `None` removes the plugin's earlier note (e.g., of an event
+    delivered before); invalid answers are logged without content and
+    dropped, keeping an earlier note (cf. :py:func:`note_json`). Errors of
+    MongoDB other than `ConnectionFailure` are logged only.
+
+    Args:
+        worker_id: Worker identifier of the task.
+        task_id: Identifier of the task.
+        answers: Answers of the plugins whose hooks returned in time, by
+            plugin identifier.
+        max_size: Maximum size of a note, in bytes as compact JSON.
+
+    Raises:
+        pymongo.errors.ConnectionFailure: MongoDB can't be reached.
+    """
+    notes: dict[str, str | None] = {}
+    for plugin_id, answer in answers.items():
+        note = note_json(plugin_id, task_id, answer, max_size)
+        if note is not None or answer is None:
+            notes[plugin_id] = note
+    try:
+        store_notes(get_collection(TASK_DB, USAGE_COLLECTION), task_id, notes)
+    except ConnectionFailure:
+        raise
+    except PyMongoError as exc:
+        logger.warning("[%s] Notes of plugins not kept: %s", worker_id, error_text(exc))
+
+
+def check_task_event_stores() -> None:
+    """Check that plugins learning from finished tasks have keyed stores.
+
+    Called when the app and the Celery worker start, without loading the
+    plugins (cf. :py:func:`pro_tes.events.check_store_key_secret`).
+
+    Raises:
+        RuntimeError: A plugin that defines the hook `on_task_finished` and
+            declares stored data keeps its entries in a store, and the store
+            has no key secret.
+    """
+    check_store_key_secret(*plugin_classes())
+
+
 def pending(collection: Collection[dict[str, Any]], worker_id: str) -> bool:
     """Check whether the plugins may not have been told that a task finished.
 
@@ -193,7 +256,9 @@ def notify_finished(
     so that they never affect the tracking; the task is marked as notified
     once all plugins were called, also if calls failed, which aren't
     retried. If MongoDB can't be reached (`ConnectionFailure`), the error is
-    raised, so that the poll is retried, and calls the plugins again.
+    raised, so that the poll is retried, and calls the plugins again. If
+    the task has a stored usage record (accounting on), the notes that the
+    plugins answered with are kept in it (cf. :py:func:`_store_notes`).
 
     Args:
         collection: Database collection of the tasks.
@@ -217,12 +282,15 @@ def notify_finished(
             return
         record, recorded = _record(collection, worker_id, document, response, backend)
         event = task_finished(document, record, footprint=recorded)
-        timeout = get_custom_config(CustomConfig).task_events.timeout
+        conf = get_custom_config(CustomConfig).task_events
         collection.update_one({"worker_id": worker_id}, {"$inc": {ATTEMPTS_FIELD: 1}})
-        delivered = deliver(host, event, timeout)
+        answers: dict[str, Any] = {}
+        delivered = deliver(host, event, conf.timeout, answers=answers)
         logger.debug(
             "[%s] %d plugins told that the task finished", worker_id, delivered
         )
+        if recorded:
+            _store_notes(worker_id, event.task_id, answers, conf.max_note_size)
         collection.update_one(
             {"worker_id": worker_id}, {"$set": {NOTIFIED_FIELD: time.time()}}
         )

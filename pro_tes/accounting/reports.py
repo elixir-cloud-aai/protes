@@ -242,6 +242,44 @@ def _reported_identifier(identifier: Any, config: ExecutionReports) -> bool:
     return identifier_tag(identifier) in config.tags
 
 
+def shared_tool(tool: Any, config: ExecutionReports) -> dict[str, Any] | None:
+    """Get the part of a recorded tool that may be shared beyond its owner.
+
+    As in execution reports: only tools of images in trusted namespaces
+    (`images`), with the identifier of the image and those of the tags
+    listed in `tags` only.
+
+    Args:
+        tool: The tool, as recorded (cf.
+            :py:func:`pro_tes.accounting.tool.task_tool`).
+        config: Settings of the reports.
+
+    Returns:
+        The tool (`name`, `repository`, `version`, `package_version`
+        and the shared `identifiers`); `None` if it isn't a recorded tool,
+        its image isn't in a trusted namespace, or no identifier is shared
+        (records of proTES always have that of the image).
+    """
+    if not isinstance(tool, dict) or not trusted_image(
+        tool.get("repository"), config.images
+    ):
+        return None
+    identifiers = [
+        identifier
+        for identifier in tool.get("identifiers") or []
+        if _reported_identifier(identifier, config)
+    ]
+    if not identifiers:
+        return None
+    return {
+        "name": tool.get("name"),
+        "repository": tool["repository"],
+        "version": tool.get("version"),
+        "package_version": tool.get("package_version"),
+        "identifiers": identifiers,
+    }
+
+
 def _reports(record: dict[str, Any], config: ExecutionReports) -> list[dict[str, Any]]:
     """Get the reports of a record, one per attempt.
 
@@ -252,18 +290,10 @@ def _reports(record: dict[str, Any], config: ExecutionReports) -> list[dict[str,
     Returns:
         The reports, in the order of the attempts.
     """
-    tool = record["tool"]
-    if not trusted_image(tool.get("repository"), config.images):
+    tool = shared_tool(record["tool"], config)
+    if tool is None:
         return []
-    identifiers = [
-        identifier
-        for identifier in tool["identifiers"]
-        if _reported_identifier(identifier, config)
-    ]
-    # the report format requires an identifier (records of proTES always
-    # have that of the image)
-    if not identifiers:
-        return []
+    identifiers = tool["identifiers"]
     common: dict[str, Any] = {
         "report_format_version": REPORT_FORMAT_VERSION,
         "tool_identifier": identifiers,
