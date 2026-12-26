@@ -309,14 +309,30 @@ names only the task's identifier, no longer the whole task, and warnings
 and errors describe errors differently (for example, `UnmarshalError`
 without its message): adapt alerts that match their texts.
 
+**One TES instance per request for listed service clients (new setting
+and collection, opt-in):** `custom.controllers.post_task.single_attempt`
+lists service clients whose tasks go to the first TES instance of their
+route only, answered with `503` if it refuses, and names the tag that
+identifies a task across the client's retries, so that retries skip the
+TES instances that refused it (see [One TES instance per
+request](configuration.md#one-tes-instance-per-request)). Without
+clients (the default), nothing changes. proTES now creates the collection
+`refused_backends`, with a TTL index, in the database of the tasks, also
+when the setting is off; it stays empty then. During a rolling update,
+instances of 0.10.0 still fail over for the listed clients: list clients
+only once all instances run 0.11.0, and check that a task of a listed
+client whose first TES instance refuses it comes back with `503`.
+
 **Rolling back to 0.10.0:** stop all instances of 0.11.0 first when tasks
 with stages or a plugin with `on_stage_finished` or `on_task_finished` are
 in use: workers of 0.10.0 finish a task with its current stage, without
 asking the plugins, and call no hook. Before the instances of 0.10.0
 start:
 
-- remove `custom.task_events`, `custom.task_stages` and
-  `custom.accounting.footprint` from the config (0.10.0 refuses them),
+- remove `custom.task_events`, `custom.task_stages`,
+  `custom.accounting.footprint` and
+  `custom.controllers.post_task.single_attempt` from the config (0.10.0
+  refuses them),
   and FOCA 0.24's settings `plugins.defaults.http.resolve_threads` and
   `resolve_failure_ttl` (FOCA 0.23 refuses them);
 - remove plugins that its image doesn't have (`tes.data.placement`,

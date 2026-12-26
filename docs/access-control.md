@@ -250,6 +250,10 @@ credentials (see [Credentials of TES
 instances](#credentials-of-tes-instances)); the client's token is not
 passed on. Limits of the tasks per user count the tasks of each client as
 those of `client:<client ID>`, and accounting records them under that owner.
+For clients that put bearer URLs into their tasks and retry refused tasks
+themselves, operators can have each task go to one TES instance per request,
+without failover (see [One TES instance per
+request](configuration.md#one-tes-instance-per-request)).
 
 **Audience.** Some identity providers put only the client's own ID into the
 audience (`aud`) of its client-credentials tokens, so that ID must be an
