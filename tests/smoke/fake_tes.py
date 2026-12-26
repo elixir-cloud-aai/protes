@@ -82,7 +82,7 @@ GROUPS = {
     "admin": ["smoke-admins"],
     "eve": ["other-group"],
 }
-KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+KEY = rsa.generate_private_key(public_exponent=65537, key_size=3072)
 # TES version of this instance
 TES_10 = os.environ.get("FAKE_TES_VERSION") == "1.0"
 # API key that this instance requires instead of access tokens, if any
