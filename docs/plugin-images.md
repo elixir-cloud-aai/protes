@@ -114,7 +114,9 @@ UV_DEFAULT_INDEX=<index>` for pip itself. pip checks the hashes of
 
 Before the build, also check where the wheels come from (see [Download and
 verify the
-plugins](https://foca-plugins.readthedocs.io/en/latest/gateway-images/#3-download-and-verify-the-plugins)).
+plugins](https://foca-plugins.readthedocs.io/en/latest/gateway-images/#3-download-and-verify-the-plugins);
+for the attestations on PyPI, see [Verifying
+distributions](https://foca-plugins.readthedocs.io/en/latest/installing/#verifying-distributions)).
 
 ## Building
 
@@ -145,6 +147,10 @@ it for known vulnerabilities and
 [sign](https://foca-plugins.readthedocs.io/en/latest/gateway-images/#6-sign-and-tag)
 it, follow the guide from its step [Build and
 push](https://foca-plugins.readthedocs.io/en/latest/gateway-images/#4-build-and-push).
+Its commands name the base image `BASE_IMAGE`, not `PROTES_IMAGE` (`export
+BASE_IMAGE="$PROTES_IMAGE"`), and need the tools and the variables `IMAGE`
+and `VERSION` of its section [Before you
+start](https://foca-plugins.readthedocs.io/en/latest/gateway-images/#before-you-start).
 
 ## Deploying
 
@@ -212,6 +218,6 @@ pip itself too), checks that a wrong hash fails the build, runs proTES with
 it enabled, and checks that new tasks get its tag.
 
 The guide [Gateway images](https://foca-plugins.readthedocs.io/en/latest/gateway-images/)
-of foca-plugins calls `resolve.sh` and `download.sh` and sets the build
-argument `PROTES_IMAGE`: changes of the scripts' arguments or of the build
-argument need a change of the guide, too.
+of foca-plugins uses the files of `examples/plugin-image/`: changes of the
+scripts' arguments, of the build argument `PROTES_IMAGE`, or of the names
+and layout of the files need a change of the guide, too.
