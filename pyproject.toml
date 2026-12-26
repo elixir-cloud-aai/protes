@@ -186,21 +186,6 @@ docs = [
     "pymdown-extensions>=12.3,<14",
 ]
 
-# TEMPORARY (#632): foca-plugins 0.6.0 and foca-plugin-tes-data-placement
-# 0.2.0 from foca-plugins' `dev` at the release commit, until they are on PyPI
-# (elixir-cloud-aai/foca-plugins#161); remove this section and `[tool.uv]`
-# below, and run `uv lock` then. The release checks refuse Git sources
-# (`scripts/check_release_pins.py`)
-[tool.uv.sources]
-foca-plugins = { git = "https://github.com/elixir-cloud-aai/foca-plugins", rev = "fe7f47ea48b1748c4b1409631e6b362a12845b3e", subdirectory = "meta" }
-foca-plugin-tes-data-placement = { git = "https://github.com/elixir-cloud-aai/foca-plugins", rev = "fe7f47ea48b1748c4b1409631e6b362a12845b3e", subdirectory = "plugins/tes/data/placement" }
-
-# TEMPORARY (#632), with the Git sources above: foca-plugins' workspace takes
-# FOCA from its `dev` branch, which the base image doesn't have; remove it
-# with them
-[tool.uv]
-override-dependencies = ["foca==0.24.0"]
-
 [dependency-groups]
 # The build requirements of the app (the same as `build-system.requires`,
 # checked by the tests), locked in `uv.lock` with their hashes, so that CI's
