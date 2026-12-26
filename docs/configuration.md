@@ -907,7 +907,8 @@ custom:
   it is cleared and the route is tried from the top again, so that every
   retry tries at least one TES instance, and one that recovered, or the only
   one a task is pinned to (`gateway.backends`), is tried again. Without the
-  setting, or for tasks without the tag, no TES instance is left out. The
+  setting, or for tasks without the tag or with an empty value (which
+  would put all such tasks into one record), no TES instance is left out. The
   client must set the tag itself (a value that its workflows can't choose),
   as the records of a client are shared by all its tasks with the same
   value.
