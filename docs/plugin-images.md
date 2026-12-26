@@ -117,6 +117,7 @@ verify the
 plugins](https://foca-plugins.readthedocs.io/en/latest/gateway-images/#3-download-and-verify-the-plugins);
 for the attestations on PyPI, see [Verifying
 distributions](https://foca-plugins.readthedocs.io/en/latest/installing/#verifying-distributions)).
+Check plugins and dependencies of other projects as these document.
 
 ## Building
 
