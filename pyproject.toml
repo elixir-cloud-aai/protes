@@ -129,13 +129,13 @@ dependencies = [
     # and `tes.routing.carbon` (installed, not enabled). The release train
     # pins each plugin to an exact version, which `uv.lock` records with
     # hashes; Dependabot bumps the train
-    "foca-plugins[generic-routing,tes-routing]==0.5.0",
+    "foca-plugins[generic-routing,tes-routing]==0.6.0",
     # The data placement plugin of the train (`tes.data.placement`; installed,
     # not enabled), pinned directly as the train pins it in its extras
     # `tes-data` and `tes`, which would also install the Crypt4GH plugin
     # (`tes.data.crypt4gh`, not in the image). Bumps of the train don't move
     # it: move it with them (checked by the tests)
-    "foca-plugin-tes-data-placement==0.1.0",
+    "foca-plugin-tes-data-placement==0.2.0",
     "gunicorn>=26.2.0,<28",
     # Used directly (`keyMatch2`, as the access control model matches paths,
     # cf. `check_provenance_rules`); FOCA bounds the minor

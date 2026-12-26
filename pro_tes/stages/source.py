@@ -44,6 +44,7 @@ from foca.plugins import OutboundRequest
 from foca.plugins.runtime import get_host
 from foca_plugins.tes.data.placement import (
     InvalidUrl,
+    LocationIndexConfig,
     LocationIndexPlugin,
     StorageMap,
 )
@@ -620,12 +621,14 @@ def _go_on(
     outbound = _outbound(answer, document, host.conf.tags.prefix, worker_id)
     if outbound is None:
         return Done(response)
-    placement = _logical_plugin(outbound, host, _plugins(document))
-    if placement is not None:
+    refusal = _placement_refusal(outbound, host, _plugins(document))
+    if refusal is not None:
+        placement, reason = refusal
         logger.error(
-            "[%s] Stage %r not started: URLs in the logical work dir of plugin %r",
+            "[%s] Stage %r not started: %s, of plugin %r",
             worker_id,
             answer.name,
+            reason,
             placement,
         )
         return Failed(
@@ -637,9 +640,9 @@ def _go_on(
                 SENDING_FIELD: {"$exists": False},
             },
             message=(
-                f"proTES refused stage {answer.name!r} of the task: its input or"
-                " output URLs are in the logical work dir of the data placement"
-                f" plugin {placement!r}, which doesn't run for later stages"
+                f"proTES refused stage {answer.name!r} of the task: it has"
+                f" {reason}, which the data placement plugin {placement!r}"
+                " acts on, but the plugin doesn't run for later stages"
             ),
         )
     return _start(
@@ -655,7 +658,7 @@ def _go_on(
 def _refused(
     answer: NextStage, document: dict[str, Any], kwargs: dict[str, Any]
 ) -> bool:
-    """Check whether a next stage is refused for URLs in a logical work dir.
+    """Check whether a next stage is refused for URLs of a data placement plugin.
 
     Args:
         answer: The plugin's answer.
@@ -663,37 +666,59 @@ def _refused(
         kwargs: Arguments of the poll.
 
     Returns:
-        Whether the next stage can be relayed, and has URLs in the logical
-        work dir of a data placement plugin that ran for the task (cf.
-        :py:func:`_logical_plugin`).
+        Whether the next stage can be relayed, and has URLs that a data
+        placement plugin that ran for the task would act on (cf.
+        :py:func:`_placement_refusal`).
     """
     host = get_host()
     outbound = _outbound(answer, document, host.conf.tags.prefix, kwargs["worker_id"])
     return (
         outbound is not None
-        and _logical_plugin(outbound, host, _plugins(document)) is not None
+        and _placement_refusal(outbound, host, _plugins(document)) is not None
     )
 
 
-def _logical_plugin(task: tes.Task, host: Any, ran: list[str]) -> str | None:
-    """Find a data placement plugin whose logical work dir a task uses.
+# Why a next stage is refused (cf. `_placement_refusal`); no URLs, which may
+# hold credentials or names of the owner's data
+_LOGICAL_URLS = "input or output URLs in the logical work dir"
+_NODE_URLS = (
+    "input or output URLs at a Node's storage, which would not be mapped into"
+    " the owner's directory"
+)
+_MISSPELLED_URLS = (
+    "input or output URLs that are unsafe at a Node's storage, or spelled"
+    " otherwise than the storage prefixes"
+)
+
+
+def _placement_refusal(
+    task: tes.Task, host: Any, ran: list[str]
+) -> tuple[str, str] | None:
+    """Find a data placement plugin that would act on the URLs of a task.
 
     The pipeline doesn't run for later stages, so such a plugin (cf.
     `foca_plugins.tes.data.placement`) would neither resolve their logical
-    URLs nor index their outputs (#617): the logical URLs would reach the
-    backend as they are.
+    URLs, nor map URLs at a Node's storage into the owner's directory, nor
+    refuse other spellings of storage URLs, nor index their outputs (#617):
+    the URLs would reach the backend as they are, and could read or write
+    other owners' directories. Until the plugin runs for later stages, a
+    next stage is refused if it has a URL that the plugin's `forward` step
+    would rewrite or refuse (a stopgap, #632): in the logical work dir; at a
+    Node's storage, unless the plugin's `shared_work_dir` is on (then the
+    plugin doesn't rewrite them either); unsafe at a Node or another
+    spelling of a storage URL (cf. `StorageMap.check_spelling()`); or more
+    URLs than the plugin's `max_task_urls`.
 
     Args:
         task: The task of the next stage, as it is relayed.
         host: Plugin host of the worker.
         ran: Identifiers of the plugins that ran when the task was created
-            (only those resolved its first stage).
+            (only those acted on its first stage).
 
     Returns:
         The identifier of a loaded location index plugin that ran for the
-        task, with an input or output URL of the task at or below its
-        logical prefix (also if the URL's path is unsafe there); `None` if
-        there is none.
+        task and would act on a URL of the task, and why (no URL); `None`
+        if there is none.
     """
     # A stopgap that reads the placement plugin's settings on purpose: to be
     # removed once the forward phase runs for later stages (#617)
@@ -705,14 +730,45 @@ def _logical_plugin(task: tes.Task, host: Any, ran: list[str]) -> str | None:
     for plugin_id, loaded in host.plugins.items():
         if plugin_id not in ran or not isinstance(loaded.instance, LocationIndexPlugin):
             continue
-        storage = StorageMap.from_config(loaded.instance.config)
-        for url in urls:
-            try:
-                logical = storage.relative(url) is not None
-            except InvalidUrl:
-                logical = True
-            if logical:
-                return str(plugin_id)
+        reason = _acted_on(urls, loaded.instance.config)
+        if reason is not None:
+            return str(plugin_id), reason
+    return None
+
+
+def _acted_on(urls: list[str], config: LocationIndexConfig) -> str | None:
+    """Check whether a data placement plugin would act on URLs.
+
+    Args:
+        urls: Input and output URLs of a task.
+        config: Settings of the plugin.
+
+    Returns:
+        Why the plugin would rewrite or refuse the URLs (cf.
+        :py:func:`_placement_refusal`), or `None` if it would pass them as
+        they are.
+    """
+    if len(urls) > config.max_task_urls:
+        return f"more than {config.max_task_urls} input and output URLs"
+    storage = StorageMap.from_config(config)
+    for url in urls:
+        try:
+            logical = storage.relative(url) is not None
+        except InvalidUrl:
+            logical = True
+        if logical:
+            return _LOGICAL_URLS
+        # an unsafe path below the logical prefix counts as logical, as the
+        # stage would name the work dir either way; other rejections of the
+        # plugin (unsafe at a Node, other spellings) share one reason
+        try:
+            located = storage.locate(url)
+            if located is None:
+                storage.check_spelling(url)
+        except InvalidUrl:
+            return _MISSPELLED_URLS
+        if located is not None and not config.shared_work_dir:
+            return _NODE_URLS
     return None
 
 

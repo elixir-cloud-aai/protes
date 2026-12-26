@@ -332,17 +332,19 @@ Rules of the stages:
 - A next stage that can't be relayed (for example, a task that the TES
   version of the instance can't express) is logged, and the task finishes
   as its last stage did.
-- A next stage with an input or output URL in the logical work dir of the
-  [data placement plugin](#data-placement-opt-in) (at or below its
-  `prefix`), if that plugin ran for the task, isn't sent, and the task
-  ends as `SYSTEM_ERROR`, with a system log saying why: the plugin runs in
-  the pipeline, which doesn't run for later stages, so it would neither
-  resolve such URLs nor index the stage's outputs (until it does, see
-  [#617](https://github.com/elixir-cloud-aai/proTES/issues/617)). As when
-  proTES ends a task itself, its earlier stages then get no usage record
-  and no `on_task_finished`. Stage plugins that combine with it resolve
-  the URLs themselves (URLs of a Node's storage are sent), and the outputs
-  of later stages aren't indexed.
+- A next stage with an input or output URL that the [data placement
+  plugin](#data-placement-opt-in) would rewrite or reject, if that plugin
+  ran for the task, isn't sent, and the task ends as `SYSTEM_ERROR`, with
+  a system log saying why: the plugin runs in the pipeline, which doesn't
+  run for later stages, so it would neither resolve such URLs, nor map
+  them into the owner's directory, nor index the stage's outputs (until it
+  does, see [#617](https://github.com/elixir-cloud-aai/proTES/issues/617)).
+  These are URLs in the logical work dir (at or below its `prefix`); URLs
+  at a Node's storage (at or below a Node's `prefix`), unless its
+  `shared_work_dir` is `true`; other spellings of such URLs, and paths
+  there that the plugin rejects; and more URLs than its `max_task_urls`.
+  As when proTES ends a task itself, its earlier stages then get no usage
+  record and no `on_task_finished`. Other URLs are sent as they are.
 
 The next stage is not checked against task limits or access rules, as the
 pipeline isn't run again: plugins are trusted with it as with the changes
@@ -463,7 +465,7 @@ plugins:
         - plugin: generic.routing.random
 ```
 
-From version 0.3.0 (foca-plugins 0.5.0, in the image), the plugin's
+From version 0.3.0 (in the image), the plugin's
 setting `measure_input_bytes` (off by default) lets it also measure the
 sizes of the inputs of the tasks it routes; with [accounting of resource
 usage](configuration.md#accounting-of-resource-usage), proTES then records
@@ -502,11 +504,17 @@ records at which Node's storage each output of a task was written (when a
 TES instance accepted the task), and rewrites the logical input URLs of
 later tasks of the same user to the Node that holds the object. Only the
 copy of the task sent to the TES instance is rewritten; the task that
-proTES stores and returns keeps its logical URLs. It rejects tasks that
-would forward a logical URL unresolved: `422` for outputs in the logical
-work dir (outputs must go to a Node's storage), and for logical inputs of
-unknown location if no `default_node` is set. See the [plugin's
-README](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugin-tes-data-placement-v0.1.0/plugins/tes/data/placement)
+proTES stores and returns keeps its logical URLs. Each user's objects are
+kept in a **directory of their own** at each Node (see "Owner directories"
+below). It rejects tasks that would forward a logical URL unresolved:
+`422` for outputs in the logical work dir (outputs must go to a Node's
+storage), and for logical inputs of unknown location if no
+`default_node` is set. It also rejects tasks without an owner that use the
+work dir or a Node's storage (`403`), other spellings of URLs at the host
+of a prefix (`400`, for example `http://` for an `https://` prefix, or
+another number of slashes), and tasks with more than `max_task_urls`
+input and output URLs (`422`). See the [plugin's
+README](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugin-tes-data-placement-v0.2.0/plugins/tes/data/placement)
 for all its settings, what it stores and its limits (for example, routing
 doesn't use the index yet, and the plugin passes no storage credentials).
 
@@ -529,6 +537,11 @@ plugins:
         # the window of the users' write budgets (the default, 1 day): at
         # most the store's `max_ttl` for the plugin
         budget_window: 86400
+        # most input and output URLs per task (the default)
+        max_task_urls: 1000
+        # all users share one layout at each Node, as with the plugin's
+        # 0.1.0: single-tenant deployments only
+        # shared_work_dir: true
       # room for the index entries of about 14 users with full write
       # budgets (about 4.6 MB each at the defaults; FOCA's default: 16 MiB)
       store:
@@ -556,12 +569,19 @@ Its main settings (all in the README):
   kept; set the store's `max_ttl` for the plugin to at least the retention
   of the work dir, and size its namespace for it (see "Plugin store"
   below: a longer `ttl` multiplies what each user keeps).
-- `max_urls`, `max_lookups`, `max_writes_per_owner` and `budget_window`:
-  limits per task, and the write budget of each user (by default 1000
-  index entries per day).
+- `max_task_urls` (by default 1000), `max_urls`, `max_lookups`,
+  `max_writes_per_owner` and `budget_window`: limits per task (all input
+  and output URLs; logical inputs and outputs at Nodes; index reads), and
+  the write budget of each user (by default 1000 index entries per day).
 - `index_unattributed_clients` (by default `false`): whether service
-  clients that name no user they act for get an index (shared by all users
-  behind such a client).
+  clients that name no user they act for get an index and a directory
+  (shared by all users behind such a client); without, their tasks that
+  use the work dir or a Node's storage are rejected (`403`).
+- `shared_work_dir` (by default `false`): whether all users share one
+  layout below each Node's prefix, as with the plugin's 0.1.0. **Only for
+  single-tenant deployments:** the tasks of any user can then read,
+  overwrite or delete the objects of others, as far as the backends'
+  storage credentials allow. The plugin logs a warning when it is on.
 
 Keep the step's `on_failure` at `fail` (the default): with `skip`, a failed
 step would forward logical URLs unchanged.
@@ -591,25 +611,46 @@ of its own below the logical prefix (see "Limits" in the README).
 
 **Stages:** the plugin doesn't combine with plugins that start [further
 stages](#finished-stages) of tasks yet: the pipeline doesn't run for later
-stages, so the plugin would neither resolve their logical URLs nor index
-their outputs
-([#617](https://github.com/elixir-cloud-aai/proTES/issues/617)). proTES
-refuses a next stage with an input or output URL in the logical work dir
-of a task that the plugin ran for (the task ends as `SYSTEM_ERROR`); this
-includes a stage that resubmits the task as its owner created it
-(`event.task`, which keeps its logical URLs). A stage plugin that must combine with it sends URLs of a Node's
-storage only, and the outputs of later stages aren't indexed.
+stages, so the plugin would neither resolve their logical URLs, nor map
+URLs at a Node's storage into the owner's directory, nor index their
+outputs ([#617](https://github.com/elixir-cloud-aai/proTES/issues/617)).
+For a task that the plugin ran for, proTES refuses a next stage with an
+input or output URL that the plugin would rewrite or reject (the task
+ends as `SYSTEM_ERROR`): in the logical work dir, at a Node's storage
+(unless `shared_work_dir` is `true`), other spellings of such URLs, or
+more URLs than `max_task_urls`; this includes a stage that resubmits the
+task as its owner created it (`event.task`, which keeps its logical
+URLs). Refusing, rather than mapping such URLs into the owner's directory
+outside the pipeline, keeps the mapping in one place, the plugin, until
+it runs for later stages. A stage plugin that must combine with it sends
+URLs elsewhere only (or, with `shared_work_dir: true`, URLs of a Node's
+storage), and the outputs of later stages aren't indexed.
 
-!!! warning "The physical work dir is shared by all users"
+**Owner directories:** each user (the owner: issuer, subject type,
+subject, and the user a service client acts for) gets a directory below
+each Node's prefix, named by the first 32 hexadecimal digits of a SHA-256
+hash of the owner (see "Owner directories" in the README for how to
+compute it). Every URL of a task in the logical work dir or at a Node's
+storage is mapped into the caller's directory, so a task can't name the
+objects of another user: `s3://node-a-work/run/1/out.txt` is sent as
+`s3://node-a-work/<owner>/run/1/out.txt`. Clients name the logical URL or
+the plain URL at a Node, never the form with the directory (that would be
+mapped again). Tools that read or write a Node's storage outside proTES
+(for example inputs staged at the `default_node`, an engine that reads
+its work dir directly, or clients that fetch outputs) must use
+`<Node prefix><owner>/...`. A user acting through a service client and
+the same user calling directly are different owners.
 
-    The plugin maps a logical path to the same physical path at a Node for
-    every user (the Node's prefix plus the path below the logical prefix);
-    only the index is kept per user. The index is no access control: tasks
-    of any user can read and overwrite the objects of others below the
-    logical prefix, as far as the backends' storage credentials allow.
-    Separate users by the storage itself (for example, by credentials per
-    user or per run), or enable the plugin only where its users may share
-    the work dir.
+!!! warning "Owner directories need the storage's help, too"
+
+    The directories keep the tasks of one user from naming the objects of
+    another in their input and output URLs, as far as the plugin
+    recognises them as URLs of a Node's storage. A backend that holds
+    storage credentials for a Node's whole prefix can still reach every
+    directory through an address of the storage that the settings don't
+    name (for example another host name of the same storage), or through
+    the tasks' own commands. Scope the backends' storage credentials per
+    user or per task where users must not reach each other's objects.
 
 **Plugin store:** the index is kept in FOCA's plugin store (see [Plugin
 store](operations.md#plugin-store)), which proTES keeps in its database,

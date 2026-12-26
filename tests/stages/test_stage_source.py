@@ -2,14 +2,17 @@
 
 from collections.abc import Iterator
 from datetime import timedelta
+import itertools
 import time
 from types import SimpleNamespace
 from typing import Any
 
 from foca import get_collection, get_custom_config
-from foca.plugins import PluginHost
+from foca.plugins import PluginHost, Principal
 from foca.plugins.config import PluginsConfig
+from foca.plugins.errors import PipelineRejected
 from foca.plugins.loader import LoadedPlugin
+from foca.plugins.testing import PluginHarness, make_backend, make_inbound
 from foca_plugins.tes.data.placement import Placement, PlacementConfig
 from pymongo.collection import Collection
 import pytest
@@ -19,8 +22,11 @@ import tes
 from pro_tes.accounting import Accounting
 from pro_tes.config_models import CustomConfig
 from pro_tes.events import source as event_source
+from pro_tes.exceptions import BadRequest
+from pro_tes.gateway import relayed_task
 from pro_tes.stages import FIRST, StageFinished, history, hooks, source
 from pro_tes.tasks import track_task_progress as tracking
+from pro_tes.utils.misc import strip_auth
 from tests.conftest import DB
 from tests.events.test_delivery import GOT, Recorder, WithoutHook, make_host
 from tests.stages.test_stage_event import ANSWERS, CALLS, Stager
@@ -381,13 +387,41 @@ PLACEMENT = {
 }
 
 
+# Settings of the data placement plugin that keep the layout of its 0.1.0
+SHARED = {"shared_work_dir": True}
+# URLs of a Node's storage, as the plugin matches them (also with another case
+# of scheme and host, or with credentials that proTES removes)
+AT_NODE = [
+    {"inputs": [{"url": "s3://node-a-work/run1/a.bam", "path": "/in/a.bam"}]},
+    {"inputs": [{"url": "S3://NODE-A-WORK/run1/a.bam", "path": "/in/a.bam"}]},
+    {"inputs": [{"url": "s3://key:secret@node-b-work/run1/a.bam", "path": "/in"}]},
+    {"outputs": [{"url": "s3://node-a-work/run1/b.bam", "path": "/out/b.bam"}]},
+]
+# URLs that the plugin refuses in any mode: unsafe paths at a Node's storage,
+# and other spellings of URLs at a storage host (that clients may read as
+# URLs below a prefix)
+MISSPELLED = [
+    {"inputs": [{"url": "s3://node-a-work/run1/../../x", "path": "/in/x"}]},
+    {"inputs": [{"url": "s3:/node-a-work/run1/a.bam", "path": "/in/a.bam"}]},
+    {"inputs": [{"url": "s3:///work/run1/a.bam", "path": "/in/a.bam"}]},
+    {"outputs": [{"url": "s3://node-a-work./run1/b.bam", "path": "/out/b.bam"}]},
+]
+
+
 # Provenance of a task for which the stager and the placement plugin ran
 PLACEMENT_RAN = {"sha256:1": "a.stager", "sha256:2": "tes.data.placement"}
 
 
 @pytest.fixture
-def placement_host(monkeypatch: pytest.MonkeyPatch) -> Iterator[PluginHost]:
-    """Plugin host of the worker with a stager and the data placement plugin."""
+def placement_host(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[PluginHost]:
+    """Plugin host of the worker with a stager and the data placement plugin.
+
+    The plugin has the settings `PLACEMENT`, updated by those of an indirect
+    parameter, if any (e.g., `SHARED`).
+    """
+    settings = {**PLACEMENT, **getattr(request, "param", {})}
     conf = PluginsConfig.model_validate(
         {
             "available": {"a.stager": {}, "tes.data.placement": {}},
@@ -396,7 +430,7 @@ def placement_host(monkeypatch: pytest.MonkeyPatch) -> Iterator[PluginHost]:
     )
     plugins: dict[str, tuple[type[Any], Any]] = {
         "a.stager": (Stager, Stager.Config()),
-        "tes.data.placement": (Placement, PlacementConfig.model_validate(PLACEMENT)),
+        "tes.data.placement": (Placement, PlacementConfig.model_validate(settings)),
     }
     loaded = {
         plugin_id: LoadedPlugin(
@@ -484,26 +518,190 @@ def test_next_stage_without_placement_sent(
     assert stored(tasks)["task"]["state"] == "COMPLETE"
 
 
-def test_next_stage_with_physical_urls_sent(
+def sent_urls(forwarded: SimpleNamespace) -> list[str]:
+    """Get the input and output URLs of the only stage sent.
+
+    Args:
+        forwarded: Requests that sent stages (cf. `forwarded`).
+
+    Returns:
+        The URLs, inputs first, as sent.
+    """
+    ((_, task),) = forwarded.requests
+    items = [*(task.inputs or []), *(task.outputs or [])]
+    return [item.url for item in items if item.url is not None]
+
+
+def refused(tasks: Collection[dict[str, Any]], reason: str) -> None:
+    """Check that the next stage was refused, and the task ended.
+
+    Args:
+        tasks: Database collection of the tasks.
+        reason: Part of the message, which names why.
+    """
+    document = stored(tasks)
+    assert document["task"]["state"] == "SYSTEM_ERROR"
+    assert document["tracking"]["poll"] == "ended"
+    message = document["task"]["logs"][-1]["system_logs"][-1]
+    assert "refused stage 'normal'" in message
+    assert reason in message
+    assert "secret" not in message
+
+
+@pytest.mark.parametrize("files", AT_NODE)
+def test_next_stage_with_node_urls_refused(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    placement_host: PluginHost,
+    forwarded: SimpleNamespace,
+    caplog: pytest.LogCaptureFixture,
+    files: dict[str, Any],
+) -> None:
+    """A next stage with URLs of a Node's storage isn't sent (#632).
+
+    The plugin maps such URLs into the owner's directory at the Node, but
+    it doesn't run for later stages: they would reach the backend unmapped,
+    and could read or write other owners' directories.
+    """
+    staged(tasks, plugins=PLACEMENT_RAN)
+    ANSWERS["a.stager"] = {
+        "next_stage": {"name": "normal", "task": {**NEXT_TASK, **files}}
+    }
+    track(scheduled)
+    assert not forwarded.requests
+    refused(tasks, source._NODE_URLS)
+    assert "secret" not in caplog.text
+
+
+@pytest.mark.parametrize("placement_host", [{}, SHARED], indirect=True)
+@pytest.mark.parametrize("files", MISSPELLED)
+def test_next_stage_with_misspelled_urls_refused(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    placement_host: PluginHost,
+    forwarded: SimpleNamespace,
+    files: dict[str, Any],
+) -> None:
+    """A next stage with URLs that the plugin refuses isn't sent (#632).
+
+    Unsafe paths at a Node's storage, and other spellings of URLs at a
+    storage host, which the plugin refuses in any mode (400).
+    """
+    staged(tasks, plugins=PLACEMENT_RAN)
+    ANSWERS["a.stager"] = {
+        "next_stage": {"name": "normal", "task": {**NEXT_TASK, **files}}
+    }
+    track(scheduled)
+    assert not forwarded.requests
+    refused(tasks, source._MISSPELLED_URLS)
+
+
+@pytest.mark.parametrize("placement_host", [{"max_task_urls": 2}], indirect=True)
+def test_next_stage_with_too_many_urls_refused(
     tasks: Collection[dict[str, Any]],
     scheduled: list[dict[str, Any]],
     placement_host: PluginHost,
     forwarded: SimpleNamespace,
 ) -> None:
-    """A next stage with URLs of a Node's storage only is sent."""
+    """A next stage with more URLs than the plugin's `max_task_urls` isn't sent."""
     staged(tasks, plugins=PLACEMENT_RAN)
     files = {
         "inputs": [
-            {"url": "s3://node-a-work/run1/a.bam", "path": "/in/a.bam"},
-            {"content": "inline", "path": "/in/inline.txt"},
-        ],
-        "outputs": [{"url": "s3://node-a-work/run1/b.bam", "path": "/out/b.bam"}],
+            {"url": f"https://data.example.org/{i}", "path": f"/in/{i}"}
+            for i in range(3)
+        ]
     }
     ANSWERS["a.stager"] = {
         "next_stage": {"name": "normal", "task": {**NEXT_TASK, **files}}
     }
     track(scheduled)
-    assert len(forwarded.requests) == 1
+    assert not forwarded.requests
+    refused(tasks, "more than 2 input and output URLs")
+
+
+@pytest.mark.parametrize("placement_host", [SHARED], indirect=True)
+@pytest.mark.parametrize("files", AT_NODE)
+def test_next_stage_with_node_urls_sent_if_shared(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    placement_host: PluginHost,
+    forwarded: SimpleNamespace,
+    files: dict[str, Any],
+) -> None:
+    """With `shared_work_dir`, a next stage with URLs of a Node's storage is sent.
+
+    The plugin doesn't map them either: all owners share one layout.
+    """
+    staged(tasks, plugins=PLACEMENT_RAN)
+    ANSWERS["a.stager"] = {
+        "next_stage": {
+            "name": "normal",
+            "task": {
+                **NEXT_TASK,
+                **files,
+                "inputs": [
+                    *files.get("inputs", []),
+                    {"content": "inline", "path": "/in/inline.txt"},
+                ],
+            },
+        }
+    }
+    track(scheduled)
+    # as sent: credentials removed (cf. `strip_auth`), other URLs unchanged
+    urls = [
+        item["url"] for item in [*files.get("inputs", []), *files.get("outputs", [])]
+    ]
+    expected = [strip_auth(url) if "@" in url else url for url in urls]
+    assert sent_urls(forwarded) == expected
+    assert stored(tasks)["task"]["state"] == "COMPLETE"
+
+
+@pytest.mark.parametrize("placement_host", [SHARED], indirect=True)
+def test_next_stage_with_logical_urls_refused_if_shared(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    placement_host: PluginHost,
+    forwarded: SimpleNamespace,
+) -> None:
+    """With `shared_work_dir`, a next stage with logical URLs is still refused."""
+    staged(tasks, plugins=PLACEMENT_RAN)
+    files = {"inputs": [{"url": "s3://work/run1/a.bam", "path": "/in/a.bam"}]}
+    ANSWERS["a.stager"] = {
+        "next_stage": {"name": "normal", "task": {**NEXT_TASK, **files}}
+    }
+    track(scheduled)
+    assert not forwarded.requests
+    refused(tasks, source._LOGICAL_URLS)
+
+
+def test_next_stage_with_other_urls_sent(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    placement_host: PluginHost,
+    forwarded: SimpleNamespace,
+) -> None:
+    """A next stage with URLs neither in the work dir nor at a Node is sent.
+
+    Also URLs at a storage host whose path is outside the prefixes.
+    """
+    staged(tasks, plugins=PLACEMENT_RAN)
+    files = {
+        "inputs": [
+            {"url": "https://data.example.org/run1/a.bam", "path": "/in/a.bam"},
+            {"url": "s3://node-a-work-2/run1/a.bam", "path": "/in/b.bam"},
+            {"content": "inline", "path": "/in/inline.txt"},
+        ],
+        "outputs": [{"url": "s3://results/run1/b.bam", "path": "/out/b.bam"}],
+    }
+    ANSWERS["a.stager"] = {
+        "next_stage": {"name": "normal", "task": {**NEXT_TASK, **files}}
+    }
+    track(scheduled)
+    assert sent_urls(forwarded) == [
+        "https://data.example.org/run1/a.bam",
+        "s3://node-a-work-2/run1/a.bam",
+        "s3://results/run1/b.bam",
+    ]
     assert stored(tasks)["task"]["state"] == "COMPLETE"
 
 
@@ -1423,3 +1621,72 @@ def test_without_credentials() -> None:
             "not a log",
         ],
     }
+
+
+# Spellings of the hosts and paths of storage URLs (cf. the plugin's
+# `StorageMap.check_spelling()`), against settings with a Node at an `s3`
+# prefix and one at an `https` prefix
+DIFF_PLACEMENT = {
+    "prefix": "s3://work/",
+    "nodes": {
+        "fi": {"prefix": "s3://fi-work/"},
+        "cz": {"prefix": "https://cz.example.org/work/"},
+    },
+    "default_node": "cz",
+}
+DIFF_HOSTS = [
+    *("s3://fi-work", "S3://FI-WORK", "s3://fi-work.", "s3:/fi-work"),
+    *("s3:fi-work", "s3:///fi-work", "s3://u:p@fi-work", "s3://fi-work:9000"),
+    *("https://cz.example.org", "https://cz.example.org:443"),
+    *("http://cz.example.org", "https://cz.example.org.", "HTTPS://CZ.EXAMPLE.ORG"),
+    *("https:\\\\cz.example.org", "https://cz%2eexample.org"),
+    *("https://cz.example.org:8443", "ftp://cz.example.org"),
+    *("s3://work", "s3://WORK", "s3://work.", "s3:/work", "gs://fi-work"),
+]
+DIFF_PATHS = [
+    *("/x", "/work/x", "/work", "/work/", "//work/x", "/./work/x"),
+    *("/work/../x", "/workx/x", "/work%2fx", "/WORK/x", "/", ""),
+    *("/a/../work/x", "/work/x?sig=1", "/work;p/x", "/%77ork/x", "/../fi-work/x"),
+]
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_guard_matches_plugin(shared: bool) -> None:
+    """The guard refuses exactly the URLs that the plugin rewrites or rejects.
+
+    Each URL, as proTES relays it, goes through the plugin's `forward` step
+    and the guard of later stages (`_acted_on`), so that a plugin release
+    that acts on other URLs fails this test.
+    """
+    settings = {**DIFF_PLACEMENT, "shared_work_dir": shared}
+    config = PlacementConfig.model_validate(settings)
+    harness = PluginHarness(Placement, config=settings, plugin_id="tes.data.placement")
+    owner = Principal(subject="alice", issuer="https://issuer.example.org")
+    differences = []
+    checked = 0
+    for host, path, kind in itertools.product(
+        DIFF_HOSTS, DIFF_PATHS, ("inputs", "outputs")
+    ):
+        task: dict[str, Any] = {
+            "executors": [{"image": "alpine", "command": ["true"]}],
+            kind: [{"url": f"{host}{path}", "path": "/p"}],
+        }
+        try:
+            relayed = relayed_task(task, prefix="gateway.")
+        except (BadRequest, ValueError):
+            # not relayed at all (e.g., credentials that can't be removed)
+            continue
+        url = [*(relayed.inputs or []), *(relayed.outputs or [])][0].url
+        task[kind] = [{"url": url, "path": "/p"}]
+        try:
+            outbound = harness.run_forward(
+                make_backend("b", labels={"node": "fi"}), make_inbound(task), owner
+            )
+            acts = outbound is None or outbound.payload[kind][0]["url"] != url
+        except PipelineRejected:
+            acts = True
+        checked += 1
+        if acts != (source._acted_on([url], config) is not None):
+            differences.append((kind, url, acts))
+    assert differences == []
+    assert checked > len(DIFF_HOSTS) * len(DIFF_PATHS)

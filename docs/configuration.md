@@ -1332,7 +1332,7 @@ between sites (`input_transfer_estimate`), if the [distance routing
 plugin](plugins.md#routing-by-distance-to-the-data-opt-in) measured the
 sizes of its inputs when it routed the task: the plugin's setting
 `measure_input_bytes` (from `foca-plugin-tes-routing-distance` 0.3.0, in
-the image with foca-plugins 0.5.0) must be on, in the pipeline that routed
+the image) must be on, in the pipeline that routed
 the task (the default pipeline or a preset):
 
 ```yaml
