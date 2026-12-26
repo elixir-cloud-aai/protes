@@ -885,7 +885,8 @@ custom:
   of the route only (after the `route` phase and the client's choice of TES
   instances). If it refuses the task, the request fails with `503 Service
   Unavailable`, as when no TES instance accepted a task, the task isn't
-  kept, and no other TES instance sees it. Only the clients' service tokens
+  kept, and no other TES instance sees it: the task waits for the client's
+  next retry. Only the clients' service tokens
   count: tasks of users, also with tokens that the identity provider issued
   to a listed client, and of other clients keep the failover. A TES
   instance whose answer leaves open whether it accepted the task (for
@@ -897,7 +898,9 @@ custom:
 - `task_tag`: the tag of the clients' tasks that names the same task across
   their retries (for example, the client's own task identifier; default:
   none). On a retry of a task with the same client and the same value of
-  the tag, proTES leaves out the TES instances that refused the task before,
+  the tag, proTES leaves out the TES instances that did not accept the task
+  before (also those it could not send the task to, for example, as a
+  plugin of the `forward` phase failed or their credentials are missing),
   so that a fixed order of the route (for example, by distance) doesn't send
   every retry to the same refusing TES instance. A TES instance that accepts
   the task clears its record; when the record would leave no TES instance,
@@ -912,8 +915,11 @@ custom:
 The records are stored in MongoDB, in the collection `refused_backends` of
 the database of the tasks, so that all workers and replicas share them: one
 document per client and tag value, keyed by a hash of issuer, client ID,
-tag name and tag value (so that no value of a task is stored), with the
-identifiers of the refusing TES instances (`refused`) and the time of the
+tag name, tag value and the user that the client names for the task, if
+any (see [Acting for users](access-control.md#acting-for-users); so that
+no value of a task is stored, and users never share records), with the
+identifiers of the TES instances that did not accept the task (`refused`)
+and the time of the
 last refusal (`updated_at`). A TTL index deletes them an hour after the last
 refusal (`db` in `config.yaml`). They are an aid to routing only: if
 MongoDB can't read or write them, tasks of the listed clients still go to
@@ -923,9 +929,6 @@ The provenance of a task of a listed client (see [Task
 provenance](operations.md#task-provenance)) records the single TES instance
 as the route's `candidates_out`, and its single attempt; `candidates_in`
 holds the candidates before the `route` phase, as for all tasks.
-A refusal no longer fails over within the request, so a task of a listed
-client waits for the client's next retry when its first TES instance
-refuses it.
 
 ## Retention of finished tasks
 

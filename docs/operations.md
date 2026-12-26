@@ -10,7 +10,10 @@ A deployment of proTES consists of:
 - RabbitMQ, the broker between the app and the workers;
 - MongoDB, which stores the tasks (database `taskStore`, collection
   `tasks`), their provenance (see [Task provenance](#task-provenance)) and
-  the entries of the plugin store (see [Plugin store](#plugin-store));
+  the entries of the plugin store (see [Plugin store](#plugin-store)) and
+  the TES instances that refused tasks of single-attempt clients (collection
+  `refused_backends`, see [One TES instance per
+  request](configuration.md#one-tes-instance-per-request));
 - optionally Flower, a web UI to monitor the Celery workers.
 
 The Docker Compose setup and the [Helm chart](deployment.md) run all of them.

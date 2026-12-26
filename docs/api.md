@@ -98,7 +98,12 @@ For `POST /tasks`, proTES:
    task is not sent to other TES instances, its state is set to
    `SYSTEM_ERROR`, and the request fails with `502 Bad Gateway`: the task
    may run at that TES instance, but proTES can neither track nor cancel
-   it. Once a TES instance accepted the task, proTES stores the task with
+   it. Tasks of the service clients listed in
+   `custom.controllers.post_task.single_attempt.clients` go to the first
+   TES instance only: if it doesn't accept the task, the request fails with
+   `503 Service Unavailable`, and retries of the task skip it (see [One TES
+   instance per request](configuration.md#one-tes-instance-per-request)).
+   Once a TES instance accepted the task, proTES stores the task with
    its TES instance and the remote identifier, and then with the state that
    the TES instance reports for it (it stays `UNKNOWN` if the state can't
    be got);

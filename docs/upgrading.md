@@ -339,6 +339,9 @@ start:
   `generic.routing.carbon`, `tes.routing.carbon`) and settings of
   `tes.routing.distance` 0.3.0 (`measure_input_bytes`) from
   `plugins.available` and the pipelines;
+- with `single_attempt` removed, tasks of the listed clients fail over
+  again, so every TES instance that refuses one gets its URLs: pause these
+  clients, or limit their route to one TES instance, before rolling back;
 - with the Helm chart, roll back to the chart of 0.10.0 as well, and
   remove values that it doesn't know (for example, `protes.extraVolumes`, see
   above).
