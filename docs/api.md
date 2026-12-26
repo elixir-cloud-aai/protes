@@ -527,8 +527,8 @@ billing, quotas or comparisons between users.
 task, by plugin ID (for example, an energy label): JSON objects of at most
 `custom.task_events.max_note_size` bytes each, whose content each plugin
 defines (see [Notes for the owner](plugins.md#notes-for-the-owner)); empty
-if no plugin left one, accounting was off when the task finished, or the
-record was made by an earlier version of proTES. Notes are served here, to
+if no plugin left one, or if the record was made by an earlier version of
+proTES. Notes are served here, to
 the owner, only: never in `GET /usage`, in the anonymous totals of admins
 or in execution reports.
 

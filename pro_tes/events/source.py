@@ -36,6 +36,7 @@ from pymongo.errors import ConnectionFailure, PyMongoError
 
 from pro_tes.accounting import usage_record
 from pro_tes.accounting.notes import store_notes
+from pro_tes.accounting.reports import shared_tool
 from pro_tes.accounting.tool import TAG_KEYS
 from pro_tes.config_models import CustomConfig
 from pro_tes.events.delivery import (
@@ -123,7 +124,10 @@ def task_finished(
         resources=record,
         plugins=_plugins(document),
         footprint=estimate if isinstance(estimate, dict) else None,
-        tool=tool if isinstance(tool := record.get("tool"), dict) else None,
+        # as in execution reports: image names of other namespaces may name users
+        tool=shared_tool(
+            record.get("tool"), get_custom_config(CustomConfig).accounting.reports
+        ),
     )
 
 

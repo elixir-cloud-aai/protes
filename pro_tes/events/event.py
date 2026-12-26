@@ -82,8 +82,9 @@ class TaskFinished:
             the task, as recorded by the gateway; `None` if none is.
         tool: The tool that the task ran, as in execution reports (`name`,
             `repository`, `version`, `package_version` and `identifiers`,
-            e.g., a bio.tools or RRID IRI first, then the image repository);
-            `None` if unknown.
+            e.g., a bio.tools or RRID IRI first, then the image repository):
+            only of images in trusted namespaces, whose names can't name
+            users; `None` if unknown or of another namespace.
     """
 
     task_id: str

@@ -214,10 +214,11 @@ def note_json(plugin_id: str, task_id: str, answer: Any, max_size: int) -> str |
             note = json.dumps(
                 answer, separators=(",", ":"), ensure_ascii=False, allow_nan=False
             )
+            # e.g., `UnicodeEncodeError` (a `ValueError`) for lone surrogates
+            size = len(note.encode())
         except (TypeError, ValueError, RecursionError) as exc:
             reason = f"not JSON ({type(exc).__name__})"
         else:
-            size = len(note.encode())
             if size <= max_size:
                 return note
             reason = f"{size} bytes, more than {max_size}"

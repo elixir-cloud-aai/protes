@@ -205,11 +205,12 @@ def test_note_json_size(caplog: pytest.LogCaptureFixture) -> None:
         {"a": {MARKER}},
         {"a": float("nan")},
         {"a": object()},
+        {"a": "\ud800"},
     ],
 )
 def test_note_json_invalid(answer: Any, caplog: pytest.LogCaptureFixture) -> None:
     """Answers other than JSON objects are logged, without content, and dropped."""
-    with caplog.at_level(logging.DEBUG):
+    with caplog.at_level(logging.DEBUG, logger="pro_tes"):
         assert note_json("plugin.x", "TASK9", answer, 2048) is None
     assert "Note of plugin 'plugin.x' on finished task 'TASK9' dropped" in caplog.text
     assert MARKER not in caplog.text
@@ -290,7 +291,7 @@ def test_notes_kept(
     Failing plugins give none; nothing of the notes is logged.
     """
     finished_task(tasks, client_class)
-    with caplog.at_level(logging.DEBUG):
+    with caplog.at_level(logging.DEBUG, logger="pro_tes"):
         run()
     assert notes() == {"generic.metrics.label": Noting.ANSWER, "other": Other.ANSWER}
     assert MARKER not in caplog.text
@@ -361,11 +362,15 @@ def test_notes_not_kept_without_accounting(
     client_class: type[FakeClient],
     noting: PluginHost,
     got: list[tuple[str, TaskFinished, Store]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Without accounting, there is no record, and notes aren't kept."""
+    store: list[Any] = []
+    monkeypatch.setattr(source, "store_notes", lambda *args: store.append(args))
     finished_task(tasks, client_class)
     run()
     assert len(events(got)) == 1
+    assert not store
     assert usage().count_documents({}) == 0
 
 
@@ -381,7 +386,7 @@ def test_notes_not_kept_without_record(
     monkeypatch.setattr(
         "pro_tes.tasks.track_task_progress.record_usage", lambda **kwargs: None
     )
-    store = []
+    store: list[Any] = []
     monkeypatch.setattr(source, "store_notes", lambda *args: store.append(args))
     run()
     assert not store
@@ -462,6 +467,60 @@ def test_event_tool_of_record(
     assert event.tool is not None
     assert event.tool["identifiers"][0] == "https://bio.tools/bwa"
     assert event.tool["version"] == "0.7.17"
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_event_tool_untrusted_image(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    app: Any,
+    noting: PluginHost,
+    got: list[tuple[str, TaskFinished, Store]],
+    recorded: bool,
+) -> None:
+    """Tools of images outside the trusted namespaces aren't in events.
+
+    As in execution reports: their names and tags may name users.
+    """
+    get_custom_config(CustomConfig).accounting = Accounting(enabled=recorded)
+    finished_task(tasks, client_class)
+    tasks.update_one(
+        {"worker_id": ARGS["worker_id"]},
+        {
+            "$set": {
+                "task.executors": [{"image": "ghcr.io/alice/cohort-x:run-1"}],
+                "task.tags": {"biotools_id": "bwa"},
+            }
+        },
+    )
+    run()
+    (event,) = events(got)
+    assert event.tool is None
+
+
+def test_event_tool_identifiers_of_listed_tags(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    accounting: Accounting,
+    noting: PluginHost,
+    got: list[tuple[str, TaskFinished, Store]],
+) -> None:
+    """Events have the identifiers of the tags listed for reports only."""
+    accounting.reports.tags = []
+    finished_task(tasks, client_class)
+    tasks.update_one(
+        {"worker_id": ARGS["worker_id"]},
+        {
+            "$set": {
+                "task.executors": [{"image": "quay.io/biocontainers/bwa:0.7.17--h1"}],
+                "task.tags": {"biotools_id": "bwa"},
+            }
+        },
+    )
+    run()
+    (event,) = events(got)
+    assert event.tool is not None
+    assert event.tool["identifiers"] == ("docker://quay.io/biocontainers/bwa",)
 
 
 def test_event_without_tool(

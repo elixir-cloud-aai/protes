@@ -142,7 +142,7 @@ logs or tags; only the tool that proTES derived from them):
 | `resources` | Requested resources: `cpu_cores`, `ram_gb`, `disk_gb` (each `None` if not requested or invalid) and `preemptible`. |
 | `plugins` | Identifiers of the plugins that ran when the task was created, from its provenance (sorted; empty if unknown). |
 | `footprint` | The recorded estimate of energy and emissions (see [Energy and emissions](configuration.md#energy-and-emissions)), as in `GET /tasks/{id}/usage`; `None` without accounting or estimate. |
-| `tool` | The tool that the task ran, as in the usage record and in execution reports (see [Execution reports](configuration.md#execution-reports)): `name`, `repository`, `version`, `package_version` and `identifiers` (a bio.tools or RRID IRI from the task's tags first, then the image repository); `None` if unknown. |
+| `tool` | The tool that the task ran, as in execution reports (see [Execution reports](configuration.md#execution-reports)): `name`, `repository`, `version`, `package_version` and `identifiers` (a bio.tools or RRID IRI from the task's tags listed in `custom.accounting.reports.tags` first, then the image repository); only for images in the trusted namespaces of `custom.accounting.reports.images` (for example, BioContainers), as names and tags of images in other namespaces may name users; `None` otherwise. |
 
 Only the owner of a task may see its details (see [Access
 control](access-control.md)): plugins must not serve what they learn from

@@ -340,3 +340,10 @@ def test_worker_task_event_stores_default() -> None:
         celery_worker.check_worker_task_event_stores()
     finally:
         runtime.reset()
+
+
+def test_task_event_stores_on_worker_init() -> None:
+    """The worker checks the stores of plugins with the hook when it starts."""
+    # not typed in Celery's stubs
+    receivers = worker_init._live_receivers(celery_worker.celery)  # type: ignore[attr-defined]
+    assert celery_worker.check_worker_task_event_stores in receivers
