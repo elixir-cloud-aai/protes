@@ -233,7 +233,7 @@ that they share only once no instance of 0.10.0 runs anymore.
 records of finishing tasks hold `input_transfer_estimate`, an estimate of
 the input data that the task moved between sites, if the distance routing
 plugin measured the sizes of its inputs (`measure_input_bytes` of
-`tes.routing.distance` 0.3.0, in the image with foca-plugins 0.5.0; see
+`tes.routing.distance` 0.3.0, in the image; see
 [Estimated input data
 transfers](configuration.md#estimated-input-data-transfers)); `null`
 otherwise, and absent in earlier records. The owner of a task gets it with

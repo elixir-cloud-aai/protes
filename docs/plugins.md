@@ -462,7 +462,7 @@ plugins:
         - plugin: generic.routing.random
 ```
 
-From version 0.3.0 (foca-plugins 0.5.0, in the image), the plugin's
+From version 0.3.0 (in the image), the plugin's
 setting `measure_input_bytes` (off by default) lets it also measure the
 sizes of the inputs of the tasks it routes; with [accounting of resource
 usage](configuration.md#accounting-of-resource-usage), proTES then records
