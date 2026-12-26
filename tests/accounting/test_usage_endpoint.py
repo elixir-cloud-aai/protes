@@ -6,6 +6,7 @@ tasks, withheld below a minimum number of tasks (#569).
 """
 
 from datetime import UTC, datetime, timedelta
+import json
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,9 @@ import tes
 import yaml
 
 from pro_tes.accounting import Accounting, usage_record
+from pro_tes.accounting.notes import store_notes
 from pro_tes.accounting.report import GROUPINGS
+from pro_tes.accounting.tool import task_tool
 from pro_tes.accounting.transfer import input_transfer_estimate
 from pro_tes.app import init_app
 from pro_tes.config_models import CustomConfig
@@ -573,3 +576,55 @@ def test_get_usage_aggregate_input_transfer(
         assert {key: aggregate[key] for key in ONE_ESTIMATE} == {
             key: value * 3 for key, value in ONE_ESTIMATE.items()
         }
+
+
+# Marker in notes of plugins, which only owners get (#639)
+NOTE_MARKER = "plugin-note-4711"
+
+
+@pytest.mark.parametrize("user", [ADMIN, ADMIN_USER, USER])
+def test_get_usage_without_notes(
+    app: FlaskApp,
+    client: FlaskClient,
+    records: None,
+    mongo_client: MongoClient[dict[str, Any]],
+    user: str,
+) -> None:
+    """Notes of plugins enter neither the totals nor the anonymous ones."""
+    set_minimum(app, 1)
+    with app.app.app_context():
+        store_notes(
+            mongo_client[DB]["usage"],
+            "T1",
+            {"generic.metrics.label": json.dumps({"grade": NOTE_MARKER})},
+        )
+    response = client.get(PATH, headers=make_headers(user))
+    assert response.status_code == 200
+    assert NOTE_MARKER not in response.get_data(as_text=True)
+    assert "plugin_notes" not in response.get_data(as_text=True)
+
+
+@pytest.mark.parametrize("user", [ADMIN, ADMIN_USER])
+def test_get_usage_reports_without_notes(
+    app: FlaskApp,
+    client: FlaskClient,
+    records: None,
+    mongo_client: MongoClient[dict[str, Any]],
+    user: str,
+) -> None:
+    """Notes of plugins don't enter execution reports."""
+    with app.app.app_context():
+        store_notes(
+            mongo_client[DB]["usage"],
+            "T1",
+            {"generic.metrics.label": json.dumps({"grade": NOTE_MARKER})},
+        )
+    # execution reports cover tasks with a tool only
+    mongo_client[DB]["usage"].update_many(
+        {}, {"$set": {"tool": task_tool({"executors": [{"image": "ubuntu:24.04"}]})}}
+    )
+    response = client.get(f"{PATH}/reports", headers=make_headers(user))
+    assert response.status_code == 200
+    assert response.get_json()
+    assert NOTE_MARKER not in response.get_data(as_text=True)
+    assert "plugin_notes" not in response.get_data(as_text=True)

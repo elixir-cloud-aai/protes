@@ -310,3 +310,17 @@ def test_task_indexes(app: FlaskApp, mongo_client: MongoClient[dict[str, Any]]) 
     assert not indexes[(("task.id", 1),)].get("sparse")
     assert not indexes[(("worker_id", 1),)].get("unique")
     assert (("task.state", 1), ("tracking.polled_at", 1)) in indexes
+
+
+def test_task_event_stores_checked(
+    monkeypatch: pytest.MonkeyPatch, app_env: None
+) -> None:
+    """The app doesn't start if a plugin keeps data of all users unkeyed (#639)."""
+
+    def unkeyed() -> None:
+        """Fail as the check does."""
+        raise RuntimeError("set the key secret of the plugin store")
+
+    monkeypatch.setattr("pro_tes.app.check_task_event_stores", unkeyed)
+    with pytest.raises(RuntimeError, match="key secret"):
+        init_app()

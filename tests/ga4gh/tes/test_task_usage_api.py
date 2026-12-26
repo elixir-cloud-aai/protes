@@ -14,6 +14,7 @@ import pytest
 import tes
 
 from pro_tes.accounting import FootprintParameters, usage_record
+from pro_tes.accounting.notes import store_notes
 from pro_tes.accounting.report import TASK_FIELDS
 from tests.accounting.test_measured import PLUGIN, document, marker, tesk_logs
 from tests.conftest import (
@@ -72,7 +73,7 @@ def test_get_task_usage(
     response = client.get(usage_path(recorded))
     assert response.status_code == 200
     usage = response.get_json()
-    assert set(usage) == set(TASK_FIELDS)
+    assert set(usage) == {*TASK_FIELDS, "plugin_notes"}
     assert usage["task_id"] == recorded
     assert usage["user_id"] == stored(mongo_client, recorded)["user_id"]
     assert usage["start_time"] == "2026-11-13T10:00:00Z"
@@ -179,3 +180,34 @@ def test_get_task_usage_measured_forbidden(
 def test_get_task_usage_no_token(anonymous_client: FlaskClient, recorded: str) -> None:
     """Requests without an access token get `401`."""
     assert anonymous_client.get(usage_path(recorded)).status_code == 401
+
+
+def test_get_task_usage_notes(
+    client: FlaskClient, recorded: str, mongo_client: MongoClient[dict[str, Any]]
+) -> None:
+    """Owners get the notes of plugins, by plugin identifier (#639)."""
+    assert client.get(usage_path(recorded)).get_json()["plugin_notes"] == {}
+    store_notes(
+        mongo_client[DB]["usage"],
+        recorded,
+        {"generic.metrics.label": '{"grade":"C","peers":42}', "other": '{"a":[1]}'},
+    )
+    usage = client.get(usage_path(recorded)).get_json()
+    assert usage["plugin_notes"] == {
+        "generic.metrics.label": {"grade": "C", "peers": 42},
+        "other": {"a": [1]},
+    }
+
+
+@pytest.mark.parametrize("user", [OTHER_USER, OUTSIDER, ADMIN, ADMIN_USER])
+def test_get_task_usage_notes_forbidden(
+    client: FlaskClient,
+    recorded: str,
+    mongo_client: MongoClient[dict[str, Any]],
+    user: str,
+) -> None:
+    """Nobody but the owner gets the notes, admins included."""
+    store_notes(mongo_client[DB]["usage"], recorded, {"p": '{"grade":"C"}'})
+    response = client.get(usage_path(recorded), headers=make_headers(user))
+    assert response.status_code == 403
+    assert "grade" not in response.get_data(as_text=True)

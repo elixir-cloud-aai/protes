@@ -11,11 +11,16 @@ reading proTES' database:
 - :py:mod:`pro_tes.events.event`: the event (:py:class:`TaskFinished`),
   plain, read-only data with exactly the owner, the user acted for, the task
   identifier, the TES instance, the final state, start, end and run time, the
-  requested resources, the plugins that ran and the recorded estimate of
-  energy and emissions; nothing of inputs, outputs, commands or logs;
+  requested resources, the plugins that ran, the recorded estimate of
+  energy and emissions and the tool of the task; nothing of inputs,
+  outputs, commands or logs;
 - :py:mod:`pro_tes.events.delivery`: calls of the hooks, each in a
   thread of its own with the plugin's store and a timeout
   (`custom.task_events.timeout`); errors and timeouts are logged only;
+  answers are notes for the owner, JSON objects of at most
+  `custom.task_events.max_note_size` bytes (cf.
+  :py:mod:`pro_tes.accounting.notes`), and plugins with the hook that
+  keep data need a keyed store (:py:func:`check_store_key_secret`);
 - :py:mod:`pro_tes.events.source`: proTES' source of the events, its task
   tracking; delivery is at least once.
 
@@ -27,7 +32,13 @@ callbacks or polls of the backends).
 """
 
 from pro_tes.events.config import TaskEvents
-from pro_tes.events.delivery import HOOK, consumers, deliver
+from pro_tes.events.delivery import (
+    HOOK,
+    check_store_key_secret,
+    consumers,
+    deliver,
+    note_json,
+)
 from pro_tes.events.event import RESOURCE_FIELDS, TaskFinished
 
 __all__ = [
@@ -35,6 +46,8 @@ __all__ = [
     "RESOURCE_FIELDS",
     "TaskEvents",
     "TaskFinished",
+    "check_store_key_secret",
     "consumers",
     "deliver",
+    "note_json",
 ]
