@@ -613,7 +613,7 @@ class TaskRuns:
             # no backend accepted the task (in time), or a plugin of the
             # `forward` phase rejected it
             if single is not None:
-                single.refused(run)
+                single.record_refusals(run)
             self._discard_task(
                 db_document=db_document, owner=owner, collection=collection
             )

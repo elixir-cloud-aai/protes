@@ -12,7 +12,7 @@ from typing import Any
 
 from connexion import FlaskApp
 from flask.testing import FlaskClient
-from foca.plugins import Backend
+from foca.plugins import Backend, Principal
 from pydantic import ValidationError
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
@@ -21,8 +21,8 @@ import yaml
 
 from pro_tes.app import init_app
 from pro_tes.config_models import SingleAttempt
-from pro_tes.exceptions import BackendOutcomeUnknown
-from pro_tes.ga4gh.tes import single_attempt
+from pro_tes.exceptions import BackendNotConfigured, BackendOutcomeUnknown
+from pro_tes.ga4gh.tes import single_attempt, task_runs
 from pro_tes.ga4gh.tes.single_attempt import (
     SKIP_COLLECTION,
     SKIP_TTL,
@@ -197,6 +197,33 @@ def test_all_refused_starts_over(
     assert record(mongo_client) is None
 
 
+def test_not_sent_recorded(
+    service_client: FlaskClient,
+    backend: type[FakeBackend],
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TES instances that the task could not be sent to are skipped, too.
+
+    E.g., one that is no longer configured: recorded as not accepted.
+    """
+    client_for = task_runs.client_for
+
+    def not_configured(backend: Backend, **kwargs: Any) -> Any:
+        if backend.id == BACKENDS[0]:
+            raise BackendNotConfigured("gone")
+        return client_for(backend, **kwargs)
+
+    monkeypatch.setattr(task_runs, "client_for", not_configured)
+    assert post(service_client).status_code == 503
+    assert relayed(backend) == []
+    document = record(mongo_client)
+    assert document is not None
+    assert document["refused"] == [BACKENDS[0]]
+    assert post(service_client).status_code == 200
+    assert [url for url, _ in relayed(backend)] == [BACKENDS[1]]
+
+
 def test_accepted_first(
     service_client: FlaskClient,
     backend: type[FakeBackend],
@@ -337,16 +364,18 @@ def test_invalid_record(mongo_client: MongoClient[dict[str, Any]]) -> None:
     collection.insert_many(
         [{"_id": "a", "refused": "x"}, {"_id": "b", "refused": [1, BACKENDS[1]]}]
     )
-    assert SingleAttemptRun(collection=collection, key="a")._refused() == set()
-    assert SingleAttemptRun(collection=collection, key="b")._refused() == {BACKENDS[1]}
-    assert SingleAttemptRun(collection=collection, key="c")._refused() == set()
+    assert SingleAttemptRun(collection=collection, key="a")._read_refused() == set()
+    assert SingleAttemptRun(collection=collection, key="b")._read_refused() == {
+        BACKENDS[1]
+    }
+    assert SingleAttemptRun(collection=collection, key="c")._read_refused() == set()
 
 
 def test_no_key_no_record(mongo_client: MongoClient[dict[str, Any]]) -> None:
     """Without key, nothing is read or written."""
     collection = FailingCollection()
     handling = SingleAttemptRun(collection=collection, key=None)  # type: ignore[arg-type]
-    assert handling._refused() == set()
+    assert handling._read_refused() == set()
     handling.clear()
 
 
@@ -359,8 +388,10 @@ def test_skip_key() -> None:
         skip_key("j", "c", "t", "v"),
         skip_key("i", "c", "u", "v"),
         skip_key("i,c", "", "t", "v"),
+        skip_key("i", "c", "t", "v", "user-1"),
+        skip_key("i", "c", "t", "v", "user-2"),
     }
-    assert len(keys) == 6
+    assert len(keys) == 8
     assert all(len(key) == 64 for key in keys)
 
 
@@ -459,3 +490,53 @@ def test_logged(
     (line,) = (line for line in lines if "one TES instance per request" in line)
     assert f"{CLIENT} (issuer {ISSUER})" in line
     assert (f"tag '{TAG}'" if tag else "no `task_tag`") in line
+
+
+def test_same_client_id_other_issuer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Listed clients match service clients by client ID and issuer together.
+
+    Client IDs are unique per issuer only.
+    """
+    other = "https://other.example.org/"
+    auth = SimpleNamespace(
+        service_clients=[
+            SimpleNamespace(client_id=CLIENT, issuer=ISSUER),
+            SimpleNamespace(client_id=CLIENT, issuer=other),
+        ]
+    )
+    monkeypatch.setattr(
+        single_attempt,
+        "get_config",
+        lambda: SimpleNamespace(security=SimpleNamespace(auth=auth)),
+    )
+    for issuer in (ISSUER, other):
+        setting = SingleAttempt.model_validate(
+            {"clients": [{"issuer": issuer, "client_id": CLIENT}]}
+        )
+        monkeypatch.setattr(
+            single_attempt,
+            "get_custom_config",
+            lambda model, setting=setting: SimpleNamespace(
+                controllers=SimpleNamespace(
+                    post_task=SimpleNamespace(single_attempt=setting)
+                )
+            ),
+        )
+        single_attempt.check_single_attempt()
+
+
+def test_records_per_user(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tasks that a client names different users for never share records."""
+    monkeypatch.setattr(single_attempt, "get_collection", lambda *args: None)
+    config = SingleAttempt.model_validate(
+        {"clients": [{"issuer": ISSUER, "client_id": CLIENT}], "task_tag": TAG}
+    )
+    keys = set()
+    for user in (None, "user-1", "user-2"):
+        principal = Principal(
+            subject=CLIENT, subject_type="client", issuer=ISSUER, acting_for=user
+        )
+        handling = single_attempt.single_attempt_run(config, principal, {TAG: "task-1"})
+        assert handling is not None
+        keys.add(handling.key)
+    assert len(keys) == 3

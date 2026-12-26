@@ -25,8 +25,10 @@ again, so that a TES instance that recovers, or the only candidate of a task
 pinned to it, is tried again. Records are stored in MongoDB, so that all
 workers and replicas share them, and expire an hour after the last refusal
 (TTL index of :py:data:`SKIP_COLLECTION`, `db` in `config.yaml`). Their key is
-a hash of issuer, client ID, tag name and value: a client can't reach the
-records of another, and they hold no values of the task.
+a hash of issuer, client ID, tag name and value, and of the user that the
+client names for the task, if any: a client can't reach the records of
+another, nor tasks of one user those of another, and the records hold no
+values of the task.
 
 The records are an aid to routing, not a security control: if they can't be
 read or written, the request is still relayed to one TES instance only, with
@@ -44,7 +46,6 @@ from typing import Any
 from foca import get_collection, get_config, get_custom_config
 from foca.plugins import Backend, Principal
 from foca.plugins.engine import PipelineRun
-from foca.security.auth import get_client_issuer
 from pymongo.collection import Collection
 from pymongo.errors import PyMongoError
 
@@ -75,15 +76,13 @@ def check_single_attempt() -> None:
     config = get_custom_config(CustomConfig).controllers.post_task.single_attempt
     if not config.clients:
         return
-    auth = get_config().security.auth
-    issuers = {
-        client.client_id: get_client_issuer(client, auth)
-        for client in auth.service_clients
+    # with explicit issuers, which `check_service_clients` requires
+    service = {
+        (client.client_id, client.issuer)
+        for client in get_config().security.auth.service_clients
     }
     for client in config.clients:
-        if client.client_id not in issuers or (
-            str(issuers[client.client_id]) != client.issuer
-        ):
+        if (client.client_id, client.issuer) not in service:
             raise RuntimeError(
                 f"Client {client.client_id} of"
                 " `custom.controllers.post_task.single_attempt.clients` is no"
@@ -104,7 +103,9 @@ def check_single_attempt() -> None:
     )
 
 
-def skip_key(issuer: str, client_id: str, tag: str, value: str) -> str:
+def skip_key(
+    issuer: str, client_id: str, tag: str, value: str, acting_for: str | None = None
+) -> str:
     """Get the key of the record of the TES instances that refused a task.
 
     Args:
@@ -112,11 +113,13 @@ def skip_key(issuer: str, client_id: str, tag: str, value: str) -> str:
         client_id: Client ID.
         tag: Name of the tag that names the task.
         value: Value of the tag.
+        acting_for: User that the client names for the task, if any, so
+            that tasks of different users never share records.
 
     Returns:
-        SHA-256 of the four values, hex-encoded.
+        SHA-256 of the values, hex-encoded.
     """
-    data = json.dumps([issuer, client_id, tag, value], ensure_ascii=True)
+    data = json.dumps([issuer, client_id, tag, value, acting_for], ensure_ascii=True)
     return hashlib.sha256(data.encode("ascii")).hexdigest()
 
 
@@ -146,24 +149,27 @@ class SingleAttemptRun:
         Returns:
             The candidate to relay the task to, alone.
         """
-        refused = self._refused()
+        refused = self._read_refused()
         left = [backend for backend in candidates if backend.id not in refused]
         if not left:
-            # every candidate refused once: start from the top again
-            if refused:
-                logger.info(
-                    "All TES instances refused a task of a single-attempt"
-                    " client: its record is cleared, and routing starts from"
-                    " the top again"
-                )
+            # every candidate refused once (candidates aren't empty): start
+            # from the top again
+            logger.info(
+                "All TES instances refused a task of a single-attempt client:"
+                " its record is cleared, and routing starts from the top again"
+            )
             self.clear()
             left = list(candidates)
         chosen = left[:1]
         run.candidates_out = [backend.id for backend in chosen]
         return chosen
 
-    def refused(self, run: PipelineRun) -> None:
+    def record_refusals(self, run: PipelineRun) -> None:
         """Record the TES instances that did not accept the task.
+
+        Also those that proTES could not send it to (e.g., as a plugin of
+        the `forward` phase failed, or their credentials are missing): every
+        attempt that FOCA records as `not_accepted`.
 
         Errors are logged, not raised: the request fails anyway.
 
@@ -207,7 +213,7 @@ class SingleAttemptRun:
                 type(exc).__name__,
             )
 
-    def _refused(self) -> set[str]:
+    def _read_refused(self) -> set[str]:
         """Get the TES instances that refused the task within the last hour.
 
         Returns:
@@ -239,7 +245,8 @@ def single_attempt_run(
 
     Args:
         config: The setting (`custom.controllers.post_task.single_attempt`).
-        principal: Caller of the request.
+        principal: Caller of the request, with the user that a service
+            client names (`acting_for`), if any.
         tags: Tags of the task, as the client sent it.
 
     Returns:
@@ -254,7 +261,7 @@ def single_attempt_run(
     issuer, client_id = str(principal.issuer), str(principal.subject)
     value = (tags or {}).get(config.task_tag) if config.task_tag else None
     key = (
-        skip_key(issuer, client_id, str(config.task_tag), value)
+        skip_key(issuer, client_id, str(config.task_tag), value, principal.acting_for)
         if isinstance(value, str) and value
         else None
     )
