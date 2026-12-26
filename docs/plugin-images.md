@@ -17,6 +17,11 @@ the recipe of this page: it installs exactly the distribution files that you
 pinned, reviewed and verified, and nothing else. Then enable the plugins in
 the config (see [Plugins](plugins.md)): installed is not enabled.
 
+This page is the reference for the files of the recipe. For images that you
+deploy, follow the guide [Gateway images](https://foca-plugins.readthedocs.io/en/latest/gateway-images/)
+of foca-plugins: it uses these files, and also describes how to verify,
+scan, sign and upgrade your image.
+
 !!! note "Plugins of foca-plugins"
 
     The plugins of ELIXIR On-Cloud, e.g., `tes.routing.distance`, are
@@ -105,19 +110,14 @@ a version pinned in the script, without a hash check of its own, from uv's
 temporary environment, not from the image. Options of `docker run` follow
 the directory, e.g., `--env PIP_INDEX_URL=<index>` for the wheels and `--env
 UV_DEFAULT_INDEX=<index>` for pip itself. pip checks the hashes of
-`plugins.txt`, and the image build checks them again. Before the build, also check where
-the wheels come from: the plugins of foca-plugins are published with [PEP
-740](https://peps.python.org/pep-0740/) attestations and GitHub artifact
-attestations of their build provenance (see [Verifying
+`plugins.txt`, and the image build checks them again.
+
+Before the build, also check where the wheels come from (see [Download and
+verify the
+plugins](https://foca-plugins.readthedocs.io/en/latest/gateway-images/#3-download-and-verify-the-plugins);
+for the attestations on PyPI, see [Verifying
 distributions](https://foca-plugins.readthedocs.io/en/latest/installing/#verifying-distributions)).
-For example, check the GitHub artifact attestation of each of their wheels,
-with the repository that publishes the plugin:
-
-```bash
-gh attestation verify wheels/<wheel> --repo <owner>/<repository>
-```
-
-Check other plugins and dependencies as their projects document.
+Check plugins and dependencies of other projects as these document.
 
 ## Building
 
@@ -142,11 +142,16 @@ runs as user 1000, as that of proTES. Only `plugins.txt` and `wheels/` are
 sent to the build (`Dockerfile.dockerignore`), so that other files of the
 directory, e.g., `.env` files, never reach it.
 
-Scan the image for known vulnerabilities (e.g., with
-[Trivy](https://trivy.dev/): `trivy image <image>`), push it to your
-registry and sign it (e.g., with [cosign](https://docs.sigstore.dev/cosign/):
-`cosign sign <image>@<digest>`), as the workflows of proTES do for its
-images.
+This builds the image locally. To push it by digest,
+[scan](https://foca-plugins.readthedocs.io/en/latest/gateway-images/#5-scan)
+it for known vulnerabilities and
+[sign](https://foca-plugins.readthedocs.io/en/latest/gateway-images/#6-sign-and-tag)
+it, follow the guide from its step [Build and
+push](https://foca-plugins.readthedocs.io/en/latest/gateway-images/#4-build-and-push).
+Its commands name the base image `BASE_IMAGE`, not `PROTES_IMAGE` (`export
+BASE_IMAGE="$PROTES_IMAGE"`), and need the tools and the variables `IMAGE`
+and `VERSION` of its section [Before you
+start](https://foca-plugins.readthedocs.io/en/latest/gateway-images/#before-you-start).
 
 ## Deploying
 
@@ -178,11 +183,11 @@ The app refuses to start if an enabled plugin isn't installed, doesn't match
 its pins (`distribution`, `version`), or doesn't support the TES API: a
 wrong image fails at once, not with the first task.
 
-Rebuild the image for every release of proTES that you deploy, and resolve
-`plugins.in` against the new image again (see [Pinning
-plugins](#pinning-plugins)), as its packages change. Plugins declare the
-FOCA versions that they support (for example, `foca>=0.24.0,<0.25`), so
-resolving them against an image with another FOCA version fails.
+Rebuild the image for every release of proTES that you deploy (see
+[Upgrading](https://foca-plugins.readthedocs.io/en/latest/gateway-images/#upgrading)).
+Plugins declare the FOCA versions that they support (for example,
+`foca>=0.24.0,<0.25`), so resolving them against an image with another FOCA
+version fails (see [Pinning plugins](#pinning-plugins)).
 
 ## Local builds
 
@@ -212,3 +217,8 @@ pinned by hash with `resolve.sh` and downloaded with `download.sh` (the
 plugin from a local directory, its dependencies from the package index, and
 pip itself too), checks that a wrong hash fails the build, runs proTES with
 it enabled, and checks that new tasks get its tag.
+
+The guide [Gateway images](https://foca-plugins.readthedocs.io/en/latest/gateway-images/)
+of foca-plugins uses the files of `examples/plugin-image/`: changes of the
+scripts' arguments, of the build argument `PROTES_IMAGE`, or of the names
+and layout of the files need a change of the guide, too.
