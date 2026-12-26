@@ -30,6 +30,8 @@ former. Tasks with the tag `fake.hold` run until they are canceled, or stay
 `QUEUED` or `INITIALIZING` until then if its value is that state (a stalled
 backend). Tasks with the tag `fake.cancel` set to `refuse` can't be canceled
 (`400`), as at a backend that refuses to cancel tasks that don't run yet.
+Tasks with the tag `fake.refuse` set to the TES version that the fake serves
+(`1.0` or `1.1`) are refused with `503`, as by a backend under load.
 Otherwise, it serves tasks with a field that the TES specification doesn't have
 (`author`, as TESP does): TES instances may add such fields.
 
@@ -139,6 +141,25 @@ def fields_of_tes_11(task: dict[str, Any]) -> list[str]:
     # required in TES 1.0
     files = (task.get("inputs") or []) + (task.get("outputs") or [])
     return found + ["no type" for item in files if "type" not in item]
+
+
+def creation_error(task: dict[str, Any]) -> tuple[HTTPStatus, object] | None:
+    """Get the error response to a new task, if this fake rejects it.
+
+    Args:
+        task: The task.
+
+    Returns:
+        Status and body: `503` for tasks whose tag `fake.refuse` is the TES
+        version served, `400` for fields of TES 1.1 when serving TES 1.0;
+        `None` if the task is accepted.
+    """
+    if (task.get("tags") or {}).get("fake.refuse") == ("1.0" if TES_10 else "1.1"):
+        return HTTPStatus.SERVICE_UNAVAILABLE, {"msg": "refused"}
+    unknown = fields_of_tes_11(task) if TES_10 else []
+    if unknown:
+        return HTTPStatus.BAD_REQUEST, {"msg": f"unknown: {unknown}"}
+    return None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -344,9 +365,9 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 self._send(HTTPStatus.BAD_REQUEST, {"msg": "invalid JSON"})
                 return
-            unknown = fields_of_tes_11(task) if TES_10 else []
-            if unknown:
-                self._send(HTTPStatus.BAD_REQUEST, {"msg": f"unknown: {unknown}"})
+            error = creation_error(task)
+            if error is not None:
+                self._send(*error)
                 return
             hold = (task.get("tags") or {}).get("fake.hold")
             initial = "COMPLETE" if hold is None else HELD.get(hold, "RUNNING")

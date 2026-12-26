@@ -4,7 +4,9 @@
 # unless they need TES 1.1; the fake backend of TES 1.1 is also the identity
 # provider (`fake_tes.py`). A service client creates tasks with its own
 # tokens, which are for its own audience (its client ID), as some identity
-# providers issue client-credentials tokens
+# providers issue client-credentials tokens; its tasks go to one backend per
+# request, and retries skip the backends that refused a task with the same
+# value of the tag `smoke_task_id`
 security:
   auth:
     issuers:
@@ -71,6 +73,11 @@ custom:
         max_initializing_time: 5
         max_queued_time: 5
         max_cancel_time: 10
+      single_attempt:
+        clients:
+          - issuer: http://fake-tes:8080/oidc/
+            client_id: smoke-engine
+        task_tag: smoke_task_id
 plugins:
   # Explicit pipeline, FOCA's ordered failover (needs no network access)
   pipeline:

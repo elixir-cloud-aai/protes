@@ -236,9 +236,26 @@ check GET '/tasks?view=MINIMAL' 200 \
 check GET "/tasks/${id}" 403 '.status == 403'
 check POST "/tasks/${client_task}:cancel" 200 '. == {}'
 await_state "${client_task}" CANCELED
+# The service client gets one backend per request (`single_attempt` in
+# `config.yaml`): the first backend refuses the task, so proTES answers `503`
+# without trying the others; the retry of the same task (the same tag value,
+# new per run) skips that backend and goes to the next one
+retried="{\"tags\": {\"fake.refuse\": \"1.0\", \"smoke_task_id\": \"retry-$(date +%s%N)\"},
+  \"executors\": [{\"image\": \"alpine\", \"command\": [\"true\"]}]}"
+check POST /tasks 503 '.status == 503' "${retried}"
+check POST /tasks 200 '.id | length > 0' "${retried}"
+retried_task="$(jq -r .id "${body}")"
+check GET "/tasks/${retried_task}?view=FULL" 200 \
+  '.tags["gateway.backend"] == "http://fake-tes:8080" and .tags["gateway.attempts"] == "1"'
 auth="$(token alice)"
 check GET '/tasks?view=MINIMAL' 200 "all(.tasks[]; .id != \"${client_task}\")"
 check GET "/tasks/${client_task}" 403 '.status == 403'
+# Users keep the failover: the same refusal sends their task to the next
+# backend in the same request
+check POST /tasks 200 '.id | length > 0' "${retried}"
+failed_over="$(jq -r .id "${body}")"
+check GET "/tasks/${failed_over}?view=FULL" 200 \
+  '.tags["gateway.backend"] == "http://fake-tes:8080" and .tags["gateway.attempts"] == "2"'
 auth="$(token 'alice&client_id=smoke-engine&aud=smoke-engine')"
 check GET /tasks 401 '.status == 401'
 # ... by proTES, not by the identity provider: the same user's token of the
