@@ -247,7 +247,9 @@ def shared_tool(tool: Any, config: ExecutionReports) -> dict[str, Any] | None:
 
     As in execution reports: only tools of images in trusted namespaces
     (`images`), with the identifier of the image and those of the tags
-    listed in `tags` only.
+    listed in `tags` only. Callers share it only for completed tasks, as
+    reports do: a task can name an image that doesn't exist in a trusted
+    namespace, with any text in its name and tag, and then fails.
 
     Args:
         tool: The tool, as recorded (cf.
@@ -256,12 +258,15 @@ def shared_tool(tool: Any, config: ExecutionReports) -> dict[str, Any] | None:
 
     Returns:
         The tool (`name`, `repository`, `version`, `package_version`
-        and the shared `identifiers`); `None` if it isn't a recorded tool,
+        and the shared `identifiers`); `None` if it isn't a recorded tool
+        (e.g., without name),
         its image isn't in a trusted namespace, or no identifier is shared
         (records of proTES always have that of the image).
     """
-    if not isinstance(tool, dict) or not trusted_image(
-        tool.get("repository"), config.images
+    if (
+        not isinstance(tool, dict)
+        or not isinstance(tool.get("name"), str)
+        or not trusted_image(tool.get("repository"), config.images)
     ):
         return None
     identifiers = [

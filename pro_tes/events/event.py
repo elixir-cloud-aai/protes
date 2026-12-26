@@ -83,8 +83,8 @@ class TaskFinished:
         tool: The tool that the task ran, as in execution reports (`name`,
             `repository`, `version`, `package_version` and `identifiers`,
             e.g., a bio.tools or RRID IRI first, then the image repository):
-            only of images in trusted namespaces, whose names can't name
-            users; `None` if unknown or of another namespace.
+            only of completed tasks of images in trusted namespaces, whose
+            names can't name users; `None` otherwise.
     """
 
     task_id: str

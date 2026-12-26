@@ -19,9 +19,11 @@ from pymongo.collection import Collection
 from pymongo.errors import OperationFailure, ServerSelectionTimeoutError
 import pytest
 
-from pro_tes.accounting import Accounting
+from pro_tes.accounting import Accounting, ExecutionReports
 from pro_tes.accounting.notes import NOTES_FIELD, served_notes, store_notes
 from pro_tes.accounting.report import task_usage
+from pro_tes.accounting.reports import shared_tool
+from pro_tes.accounting.tool import task_tool
 from pro_tes.config_models import CustomConfig
 from pro_tes.events import (
     TaskEvents,
@@ -102,6 +104,25 @@ def noting(monkeypatch: pytest.MonkeyPatch) -> Iterator[PluginHost]:
     use_host(monkeypatch, plugin_host)
     yield plugin_host
     plugin_host.close()
+
+
+def protes_logs(caplog: pytest.LogCaptureFixture) -> str:
+    """Get the messages that proTES logged in a test.
+
+    Not those of libraries (e.g., pymongo's command logs, which may hold
+    documents, at level DEBUG).
+
+    Args:
+        caplog: Log capture fixture of the test.
+
+    Returns:
+        The messages, one per line.
+    """
+    return "\n".join(
+        record.getMessage()
+        for record in caplog.records
+        if record.name.startswith("pro_tes")
+    )
 
 
 def events(got: list[tuple[str, TaskFinished, Store]]) -> list[TaskFinished]:
@@ -213,7 +234,7 @@ def test_note_json_invalid(answer: Any, caplog: pytest.LogCaptureFixture) -> Non
     with caplog.at_level(logging.DEBUG, logger="pro_tes"):
         assert note_json("plugin.x", "TASK9", answer, 2048) is None
     assert "Note of plugin 'plugin.x' on finished task 'TASK9' dropped" in caplog.text
-    assert MARKER not in caplog.text
+    assert MARKER not in protes_logs(caplog)
 
 
 def test_note_json_recursive(caplog: pytest.LogCaptureFixture) -> None:
@@ -271,7 +292,7 @@ def test_served_notes_invalid(caplog: pytest.LogCaptureFixture) -> None:
     }
     assert served_notes(record) == {"a": {"n": 2}}
     assert "Invalid note of plugin 'b'" in caplog.text
-    assert MARKER not in caplog.text
+    assert MARKER not in protes_logs(caplog)
     assert served_notes({}) == {}
     assert served_notes({NOTES_FIELD: "x"}) == {}
 
@@ -294,7 +315,7 @@ def test_notes_kept(
     with caplog.at_level(logging.DEBUG, logger="pro_tes"):
         run()
     assert notes() == {"generic.metrics.label": Noting.ANSWER, "other": Other.ANSWER}
-    assert MARKER not in caplog.text
+    assert MARKER not in protes_logs(caplog)
 
 
 def test_notes_replaced_on_redelivery(
@@ -354,7 +375,7 @@ def test_notes_size_from_config(
     # `{"other":true}` has 14 bytes
     assert notes() == {"other": {"other": True}}
     assert "Note of plugin 'generic.metrics.label'" in caplog.text
-    assert MARKER not in caplog.text
+    assert MARKER not in protes_logs(caplog)
 
 
 def test_notes_not_kept_without_accounting(
@@ -521,6 +542,43 @@ def test_event_tool_identifiers_of_listed_tags(
     (event,) = events(got)
     assert event.tool is not None
     assert event.tool["identifiers"] == ("docker://quay.io/biocontainers/bwa",)
+
+
+@pytest.mark.parametrize("state", ["EXECUTOR_ERROR", "SYSTEM_ERROR"])
+def test_event_tool_completed_only(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    accounting: Accounting,
+    noting: PluginHost,
+    got: list[tuple[str, TaskFinished, Store]],
+    state: str,
+) -> None:
+    """Tasks that didn't complete give events without tool.
+
+    Their image may not exist, with any text in its name, also in a trusted
+    namespace.
+    """
+    finished_task(tasks, client_class)
+    tasks.update_one(
+        {"worker_id": ARGS["worker_id"]},
+        {"$set": {"task.executors": [{"image": "ubuntu:alice-smith"}]}},
+    )
+    client_class.states = [state]
+    run()
+    (event,) = events(got)
+    assert event.state == state
+    assert event.tool is None
+
+
+def test_shared_tool_without_name() -> None:
+    """Recorded tools without name or identifiers are not shared."""
+    tool = task_tool({"executors": [{"image": "ubuntu:24.04"}]})
+    assert tool is not None
+    config = ExecutionReports()
+    assert shared_tool(tool, config) is not None
+    assert shared_tool({**tool, "name": None}, config) is None
+    assert shared_tool({**tool, "identifiers": None}, config) is None
+    assert shared_tool("ubuntu", config) is None
 
 
 def test_event_without_tool(

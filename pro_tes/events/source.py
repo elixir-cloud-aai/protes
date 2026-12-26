@@ -124,10 +124,13 @@ def task_finished(
         resources=record,
         plugins=_plugins(document),
         footprint=estimate if isinstance(estimate, dict) else None,
-        # as in execution reports: image names of other namespaces may name users
+        # as in execution reports: image names of other namespaces, or of
+        # images that don't exist (tasks that didn't complete), may name users
         tool=shared_tool(
             record.get("tool"), get_custom_config(CustomConfig).accounting.reports
-        ),
+        )
+        if record["state"] == "COMPLETE"
+        else None,
     )
 
 
