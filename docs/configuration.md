@@ -914,7 +914,7 @@ custom:
 
 The records are stored in MongoDB, in the collection `refused_backends` of
 the database of the tasks, so that all workers and replicas share them: one
-document per client and tag value, keyed by a hash of issuer, client ID,
+document per client, tag value and named user, keyed by a hash of issuer, client ID,
 tag name, tag value and the user that the client names for the task, if
 any (see [Acting for users](access-control.md#acting-for-users); so that
 no value of a task is stored, and users never share records), with the
