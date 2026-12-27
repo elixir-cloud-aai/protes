@@ -107,7 +107,8 @@ celery.conf.update(
     # Not exclusive to the worker's connection (the default since Celery 5.7):
     # after a network failure, RabbitMQ can keep the old connection for a
     # while, and with it the lock of an exclusive queue, and Celery then exits
-    # (`RESOURCE_LOCKED`) instead of reconnecting
+    # (`RESOURCE_LOCKED`) instead of reconnecting. RabbitMQ 4.3 must permit
+    # such queues (`transient_nonexcl_queues`), as the bundled one does
     control_queue_exclusive=False,
 )
 

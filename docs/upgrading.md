@@ -72,6 +72,12 @@ and their settings stay as they are. Celery 5.7 requires exactly
 images whose plugins need a later version fail to resolve (see [Plugin
 images](plugin-images.md)).
 
+**Recipe for plugin images with uv 0.14:** `examples/plugin-image/` uses uv
+0.14.0 (was 0.13), which refuses wheels with several entries for the same
+path, and downloads that are larger than the size that the package index
+names. If a plugin is affected, rebuild its wheel, or correct the sizes
+that your index names.
+
 **Plugins learn when tasks finish (new hook and setting):** the Celery
 worker calls the optional hook `on_task_finished(event, store)` of loaded
 plugins once it stored the final state of a task that finished at its TES
