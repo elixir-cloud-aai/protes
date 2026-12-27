@@ -104,6 +104,11 @@ celery.conf.update(
         ),
     ),
     broker_native_delayed_delivery_queue_type=DELAY_QUEUE_TYPE,
+    # Not exclusive to the worker's connection (the default since Celery 5.7):
+    # after a network failure, RabbitMQ can keep the old connection for a
+    # while, and with it the lock of an exclusive queue, and Celery then exits
+    # (`RESOURCE_LOCKED`) instead of reconnecting
+    control_queue_exclusive=False,
 )
 
 
