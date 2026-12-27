@@ -243,7 +243,8 @@ task is tracked by one chain of polls (the stored task holds the identifier
 of its current poll and when it ran, `tracking`). When a worker starts, and
 then every `polling.max_wait` seconds, it resumes the tracking of stored
 unfinished tasks that were forwarded to a TES instance but haven't been
-polled for three times `polling.max_wait` seconds (or ever), e.g., because
+polled for three times `polling.max_wait` seconds (or ever; for new tasks,
+the time counts from when their TES instance was stored), e.g., because
 RabbitMQ lost its data. Upgrades and restarts of the workers therefore don't
 stop the tracking of tasks; they only delay their next polls. Tasks being
 canceled (`CANCELING`) are resumed too (for those canceled by versions before

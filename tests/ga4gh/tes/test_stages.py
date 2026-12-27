@@ -169,38 +169,47 @@ def test_only_stage_finished_at_once(
     assert len(relayed(backend)) == 1
 
 
-def test_tracking_resumed_while_created(
+def test_tracking_not_resumed_while_created(
     client: FlaskClient,
     backend: type[FakeBackend],
     polls: list[dict[str, Any]],
     mongo_client: MongoClient[dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A task has stages as soon as its tracking may be resumed.
+    """The tracking of a task isn't resumed while the task is still created.
 
-    That is, once its identifier at its TES instance is stored: a poll that
-    finds no stages finishes the task with its first one.
+    Its creation would write over what the resumed polls stored (the logs and
+    the stages in the provenance). The task has its stages from the same write
+    on, for a creation that is cut off and resumed later.
     """
     serve(monkeypatch, backend, "COMPLETE")
     monkeypatch.setattr(Stager, "answer", NEXT)
     upsert = DbDocumentConnector.upsert_fields_in_root_object
     resumed: list[int] = []
+    staged: list[int] = []
 
     def upsert_and_resume(self: DbDocumentConnector, root: str, **kwargs: Any) -> Any:
-        """Resume the tracking right after the TES instance is stored."""
+        """Try to resume the tracking right after the TES instance is stored."""
         document = upsert(self, root, **kwargs)
-        if root == "tes_endpoint" and not resumed:
+        if root == "tes_endpoint":
+            staged.append(
+                mongo_client[DB]["tasks"].count_documents({"stages.number": 0})
+            )
             resumed.append(tracking.task__resume_tracking.run())
-            tracking.task__track_task_progress.run(**polls.pop(0))
+            while polls:
+                tracking.task__track_task_progress.run(**polls.pop(0))
         return document
 
     monkeypatch.setattr(
         DbDocumentConnector, "upsert_fields_in_root_object", upsert_and_resume
     )
     task_id = client.post(f"{BASE_PATH}/tasks", json=TASK).get_json()["id"]
-    assert resumed == [1]
-    assert mongo_client[DB]["tasks"].count_documents({"stages.number": 1}) == 1
+    assert staged == [1]
     states = list(itertools.islice(run_polls(client, polls, task_id), 5))
-    assert states[-1] == "COMPLETE"
+    document = stored(mongo_client, task_id)
+    assert document["task"]["logs"][0]["logs"][0]["stdout"] == "remote-2"
+    assert [stage["name"] for stage in document["provenance"]["stages"]] == ["normal"]
+    assert resumed == [0]
+    assert states == ["RUNNING", "COMPLETE"]
     assert Stager.events == [("first", "COMPLETE"), ("normal", "COMPLETE")]
     assert len(relayed(backend)) == 2

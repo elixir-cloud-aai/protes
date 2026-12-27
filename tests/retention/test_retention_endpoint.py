@@ -42,6 +42,7 @@ def age(mongo_client: MongoClient[dict[str, Any]], task_id: str) -> None:
     document["task"]["state"] = "COMPLETE"
     for log in document["task"]["logs"]:
         log["end_time"] = OLD
+    document["tracking"]["polled_at"] = datetime.fromisoformat(OLD).timestamp()
     tasks.insert_one(document)
 
 

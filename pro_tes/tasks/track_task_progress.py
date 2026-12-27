@@ -75,7 +75,8 @@ from pro_tes.utils.models import TaskModelConverter
 
 logger = logging.getLogger(__name__)
 # Fields of stored tasks with the identifier of the poll tracking them, and
-# the time (seconds since the epoch) at which it claimed the tracking
+# the time (seconds since the epoch) at which it claimed the tracking (at first,
+# the time at which the task's TES instance was stored)
 POLL_FIELD = "tracking.poll"
 POLLED_AT_FIELD = "tracking.polled_at"
 # Field of stored tasks with the token of the run of the poll that claimed
@@ -1957,11 +1958,13 @@ def task__resume_tracking() -> int:
     That is, of tasks with an unfinished state and a remote identifier
     (`tes_endpoint.task_id`; tasks stored by earlier versions may not have
     one) that no poll claimed in the last `STALE_FACTOR` times
-    `polling.max_wait` seconds, or ever. Each gets a new poll, which takes
-    over from the stored one, so that a chain that still tracks the task
-    ends. Run when a worker starts, and then periodically (cf.
-    :py:func:`resume_tracking_on_start`); idempotent. Tasks whose creation
-    was cut off are set to `SYSTEM_ERROR` first (cf. :py:func:`_fail_cut_off`),
+    `polling.max_wait` seconds, or ever; new tasks count as polled when their
+    TES instance is stored, so that tasks still being created are left alone.
+    Each gets a new poll, which takes over from the stored one, so that a chain
+    that still tracks the task ends. Run when a worker starts, and then
+    periodically (cf. :py:func:`resume_tracking_on_start`); idempotent. Tasks
+    whose creation was cut off are set to `SYSTEM_ERROR` first (cf.
+    :py:func:`_fail_cut_off`),
     as are unfinished tasks whose tracking ended (cf. :py:func:`_fail_ended`).
 
     Returns:

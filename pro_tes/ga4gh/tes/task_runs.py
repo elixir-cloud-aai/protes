@@ -87,6 +87,7 @@ from pro_tes.limits import check_task_limits
 from pro_tes.stages.source import CANCEL_REQUESTED_FIELD, STAGES_FIELD, start_fields
 from pro_tes.tasks.track_task_progress import (
     CANCELED_AT_FIELD,
+    POLLED_AT_FIELD,
     task__track_task_progress,
 )
 from pro_tes.utils.db import (
@@ -760,16 +761,18 @@ class TaskRuns:
         )
         # the task is stored with its backend first, so that it is
         # cancelable even if the rest fails (e.g., the instance stops); in the
-        # same write as its stages, as a poll that finds none (e.g., of a
-        # tracking resumed meanwhile, cf. `task__resume_tracking`) finishes the
-        # task with its first stage (cf. :py:mod:`pro_tes.stages`)
+        # same write as its stages, as a poll that finds none finishes the task
+        # with its first stage (cf. :py:mod:`pro_tes.stages`), and as the time
+        # from which its tracking counts as stale: until then, it isn't resumed
+        # (cf. `task__resume_tracking`), as the writes below would replace what
+        # the resumed polls stored (e.g., logs)
         stage_fields = start_fields(sent)
         db_document = self._update_doc_in_db(
             db_connector=db_connector,
             tes_url=tes_url,
             remote_task_id=remote_task_id,
             tes_version=tes_version,
-            fields=stage_fields,
+            fields={**stage_fields, POLLED_AT_FIELD: time.time()},
         )
         response.client_payload = {"id": db_document.task.id}
         failed: Exception | None = None
@@ -1417,7 +1420,7 @@ class TaskRuns:
             remote_task_id: Task identifier at the remote TES instance.
             tes_version: TES version that the task was relayed in.
             fields: Other fields to store in the same write as the TES
-                instance (cf. :py:func:`pro_tes.stages.source.start_fields`).
+                instance (e.g., its stages).
 
         Returns:
             The updated database document.
