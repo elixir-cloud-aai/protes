@@ -19,8 +19,9 @@ reading proTES' database:
   (`custom.task_events.timeout`); errors and timeouts are logged only;
   answers are notes for the owner, JSON objects of at most
   `custom.task_events.max_note_size` bytes (cf.
-  :py:mod:`pro_tes.accounting.notes`), and plugins with the hook that
-  keep data need a keyed store (:py:func:`check_store_key_secret`);
+  :py:mod:`pro_tes.accounting.notes`), and plugins with this hook or
+  the one of finished stages that keep data need a keyed store
+  (:py:func:`check_store_key_secret`);
 - :py:mod:`pro_tes.events.source`: proTES' source of the events, its task
   tracking; delivery is at least once.
 

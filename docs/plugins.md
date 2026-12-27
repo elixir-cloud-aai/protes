@@ -225,7 +225,9 @@ def on_task_finished(self, event, store: Store) -> dict | None:
 ### Data of several users
 
 Every plugin with the hook gets the events of all users' tasks, with their
-owners. A plugin that defines `on_task_finished` and declares stored data
+owners, and so does one with the hook `on_stage_finished` (see [Finished
+stages](#finished-stages)) for the tasks that it ran for. A plugin that
+defines `on_task_finished` or `on_stage_finished` and declares stored data
 (`data_stored`, listed for clients in `GET /ga4gh/tes/v1/plugins`) keeps data of
 several users, so proTES refuses to start (the app and the Celery worker)
 unless the store has a key secret (`plugins.defaults.store.key_secret`, or
@@ -238,7 +240,7 @@ whose store is turned off (`store.enabled: false` in their entry of
 
 FOCA 0.24 can't tell whether a plugin keeps data of several users: proTES
 relies on `data_stored`, which FOCA lists for clients anyway. A plugin
-with the hook that keeps such data must declare it; one that declares none
+with either hook that keeps such data must declare it; one that declares none
 must keep nothing in its store.
 
 ## Finished stages

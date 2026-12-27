@@ -216,9 +216,9 @@ def check_task_event_stores() -> None:
     plugins (cf. :py:func:`pro_tes.events.check_store_key_secret`).
 
     Raises:
-        RuntimeError: A plugin that defines the hook `on_task_finished` and
-            declares stored data keeps its entries in a store, and the store
-            has no key secret.
+        RuntimeError: A plugin that defines the hook `on_task_finished` or
+            `on_stage_finished` and declares stored data keeps its entries in
+            a store, and the store has no key secret.
     """
     check_store_key_secret(*plugin_classes())
 

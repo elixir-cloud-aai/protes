@@ -648,7 +648,8 @@ custom:
     max_note_size: 4096
 ```
 
-A plugin with the hook that declares stored data (`data_stored`) keeps
+A plugin with this hook or `on_stage_finished` (below) that declares stored
+data (`data_stored`) keeps
 data of all users' tasks: proTES then refuses to start without the key
 secret of the plugin store (`plugins.defaults.store.key_secret` or
 `FOCA_PLUGINS_STORE_KEY_SECRET`), unless that plugin's store is turned off
