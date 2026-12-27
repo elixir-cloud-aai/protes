@@ -9,17 +9,21 @@ from tes.utils import UnmarshalError
 
 # Replaces the queries of HTTP(S) URLs in texts (cf. `redact_urls`)
 REDACTED = "<redacted>"
-# URLs in texts: scheme, user info (up to the last `@` of the authority, as
-# in `strip_auth`), host and path, and query; quotes and angle brackets end a
-# URL, as texts quote them. Without a word boundary before the scheme, as
-# texts may escape what precedes it (e.g., `\nhttps://` in JSON, matched as
-# scheme `nhttps`), but only at the start of a run of scheme characters, so
-# that long runs (e.g., of hex digits) are scanned in linear time
-_URL = re.compile(
-    r"(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*://)([^\s/?#\"'<>]*@)?"
-    r"([^\s?#\"'<>]*)(\?[^\s#\"'<>]+)?",
+# User info of URLs in texts: up to the last `@` of the authority, as in
+# `strip_auth`. The scheme isn't matched, so that it doesn't matter what
+# precedes it (e.g., a color code, or `\nhttps://` in JSON)
+_USER_INFO = re.compile(r"(?P<http>https?)?://(?P<user>[^\s/?#\"<>]*@)", re.IGNORECASE)
+# HTTP(S) URLs in texts, wherever they occur, up to the query, and the query.
+# Whitespace, double quotes and angle brackets end a URL; single quotes
+# don't, as URLs may contain them, but one at the end of a query, with the
+# punctuation after it, is taken for the end of a quoted URL. The query is
+# optional, so that long runs of URLs without one are scanned in linear time
+_HTTP_URL = re.compile(
+    r"(https?://[^\s?#\"<>]*)(\?[^\s#\"<>]+)?",
     re.IGNORECASE,
 )
+# Punctuation that may follow a URL in single quotes, and the closing quote
+_AFTER_URL = "',;:.)]}"
 
 
 def has_credentials(url: str) -> bool:
@@ -89,7 +93,8 @@ def redact_urls(text: str) -> str:
     """Remove the queries of HTTP(S) URLs and the user info of URLs in a text.
 
     Queries of HTTP(S) URLs (e.g., the signatures of presigned URLs) are
-    replaced by `?<redacted>`; those of other URLs (e.g., `s3://` ones, whose
+    replaced by `?<redacted>`, wherever the URLs occur (e.g., in or directly
+    after other text or URLs); those of other URLs (e.g., `s3://` ones, whose
     object keys may contain `?`) are kept. HTTP(S) URLs lose their user
     info, other URLs only user info with a password (`user:password@`), as,
     e.g., `docker://image@sha256:...` names no user.
@@ -101,19 +106,20 @@ def redact_urls(text: str) -> str:
         The text without queries of HTTP(S) URLs and user info of URLs.
     """
 
-    def redacted(match: re.Match[str]) -> str:
-        scheme, user_info, rest = match[1], match[2] or "", match[3]
-        query = match[4] or ""
-        # also, e.g., `nhttps://` after an escaped line break
-        if scheme.lower().endswith(("http://", "https://")):
-            user_info = ""
-            if query:
-                query = f"?{REDACTED}"
-        elif ":" in user_info:
-            user_info = ""
-        return f"{scheme}{user_info}{rest}{query}"
+    def without_user(match: re.Match[str]) -> str:
+        if match["http"] or ":" in match["user"]:
+            return f"{match['http'] or ''}://"
+        return match[0]
 
-    return _URL.sub(redacted, text)
+    def without_query(match: re.Match[str]) -> str:
+        if not match[2]:
+            return match[0]
+        # of the punctuation at the end, what a closing quote starts
+        end = match[2][len(match[2].rstrip(_AFTER_URL)) :]
+        _, quote, after = end.partition("'")
+        return f"{match[1]}?{REDACTED}{quote}{after}"
+
+    return _HTTP_URL.sub(without_query, _USER_INFO.sub(without_user, text))
 
 
 def error_text(exc: Exception) -> str:

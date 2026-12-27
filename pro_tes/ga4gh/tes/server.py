@@ -36,6 +36,7 @@ from pro_tes.exceptions import (
 from pro_tes.ga4gh.tes.ownership import get_owner
 from pro_tes.ga4gh.tes.task_runs import TaskRuns
 from pro_tes.utils.db import TASK_DB, USAGE_COLLECTION
+from pro_tes.utils.misc import redact_urls
 
 # Date-times of RFC 3339 (section 5.6), whose time zone may be left out
 RFC3339_DATE_TIME = re.compile(
@@ -99,7 +100,13 @@ def CreateTask(*args: Any, **kwargs: Any) -> tuple[Any, int, dict[str, str]] | R
             **kwargs,
         )
     except GatewayError as exc:
-        logger.warning("Task not created: %s (%s): %s", exc.title, exc.code, exc.detail)
+        # the details of rejections are those of plugins, which may quote URLs
+        logger.warning(
+            "Task not created: %s (%s): %s",
+            exc.title,
+            exc.code,
+            redact_urls(str(exc.detail)),
+        )
         return problem(exc)
     return body, 200, headers
 

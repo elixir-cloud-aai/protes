@@ -116,6 +116,46 @@ def test_stored_output_url(url: str, expected: str) -> None:
         ("docker://ubuntu@sha256:abc", "docker://ubuntu@sha256:abc"),
         ("https://token@h.example.org/p", "https://h.example.org/p"),
         ("no URL here", "no URL here"),
+        # directly after a color code, a digit, `-`, `.` or `+` (#652)
+        (
+            "\x1b[31mhttps://h.example.org/o?sig=1",
+            f"\x1b[31mhttps://h.example.org/o?{REDACTED}",
+        ),
+        ("1https://h.example.org/o?sig=1", f"1https://h.example.org/o?{REDACTED}"),
+        ("-https://h.example.org/o?sig=1", f"-https://h.example.org/o?{REDACTED}"),
+        (".http://h.example.org/o?sig=1", f".http://h.example.org/o?{REDACTED}"),
+        ("+http://t@h.example.org/o?sig=1", f"+http://h.example.org/o?{REDACTED}"),
+        ("\x1b[31mftp://u:pw@h.example.org/p", "\x1b[31mftp://h.example.org/p"),
+        # single quotes in the path, the query and the password (#652)
+        ("https://h.example.org/o'b?sig=1", f"https://h.example.org/o'b?{REDACTED}"),
+        (
+            "https://h.example.org/o?name=o'b&sig=1 x",
+            f"https://h.example.org/o?{REDACTED} x",
+        ),
+        ("https://u:p'w@h.example.org/o", "https://h.example.org/o"),
+        ("ftp://u:p'w@h.example.org/o", "ftp://h.example.org/o"),
+        # around URLs, they are kept with the punctuation after them
+        (
+            "{'url': 'https://h.example.org/o?sig=1', 'n': 1}",
+            f"{{'url': 'https://h.example.org/o?{REDACTED}', 'n': 1}}",
+        ),
+        (
+            "GET 'https://h.example.org/o?sig=1': 403",
+            f"GET 'https://h.example.org/o?{REDACTED}': 403",
+        ),
+        # in or directly after other URLs (#652)
+        (
+            "s3://b/k?u=https://h.example.org/o?sig=1",
+            f"s3://b/k?u=https://h.example.org/o?{REDACTED}",
+        ),
+        (
+            "docker://ubuntu,https://t@h.example.org/o?sig=1",
+            f"docker://ubuntu,https://h.example.org/o?{REDACTED}",
+        ),
+        (
+            "https://h.example.org/a,https://t@h.example.org/b?sig=1",
+            f"https://h.example.org/a,https://h.example.org/b?{REDACTED}",
+        ),
     ],
 )
 def test_redact_urls(text: str, expected: str) -> None:
@@ -124,15 +164,32 @@ def test_redact_urls(text: str, expected: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["a" * 200_000, "a." * 100_000, "deadbeef" * 25_000, "a:" * 100_000]
+    "text",
+    [
+        "a" * 200_000,
+        "a." * 100_000,
+        "deadbeef" * 25_000,
+        "a:" * 100_000,
+        "https://" * 25_000,
+        "https://" + "a:" * 100_000,
+        "://" + "a:" * 100_000,
+    ],
 )
 def test_redact_urls_long_runs(text: str) -> None:
-    """Long runs of scheme characters are scanned in linear time.
+    """Long runs of characters or schemes are scanned in linear time.
 
     They took minutes before (a scheme was tried at each character).
     """
     started = time.monotonic()
     assert redact_urls(text) == text
+    assert time.monotonic() - started < 5
+
+
+def test_redact_urls_long_query() -> None:
+    """Queries with many single quotes are redacted in linear time (#652)."""
+    started = time.monotonic()
+    text = redact_urls("https://h.example.org/o?" + "'" * 200_000 + "x")
+    assert text == f"https://h.example.org/o?{REDACTED}"
     assert time.monotonic() - started < 5
 
 

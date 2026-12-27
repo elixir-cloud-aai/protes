@@ -26,6 +26,7 @@ from pro_tes.utils.db import (
     drop_legacy_task_index,
     remove_stored_credentials,
 )
+from pro_tes.utils.logs import redact_foca_logs
 
 logger = logging.getLogger(__name__)
 
@@ -33,16 +34,18 @@ logger = logging.getLogger(__name__)
 def init_app() -> FlaskApp:
     """Initialize FOCA application.
 
-    Checks that only owners can access tasks, checks the service clients that
-    may create and own tasks with their own tokens, if any, and the audiences of
-    their tokens before each request (cf.
+    Redacts signed URLs in the errors of plugins that FOCA logs (cf.
+    :py:func:`pro_tes.utils.logs.redact_foca_logs`). Checks that only owners
+    can access tasks, checks the service clients that may create and own tasks
+    with their own tokens, if any, and the audiences of their tokens before
+    each request (cf.
     :py:func:`pro_tes.service_clients.check_service_audience`), logs the groups
     of the role `user`, warns if the permissions API is on (cf.
     :py:func:`pro_tes.security.check_permissions_api`) and about rules that give
     others than owners the provenance of tasks (cf.
     :py:func:`pro_tes.security.check_provenance_rules`), checks the credentials
-    of the TES backends and that plugins learning from the finished tasks of all
-    users have a keyed store (cf.
+    of the TES backends and that plugins learning from the finished tasks (or
+    stages) of all users have a keyed store (cf.
     :py:func:`pro_tes.events.source.check_task_event_stores`), removes
     credentials of callers from tasks stored by earlier versions, and drops the
     index of earlier versions on the tasks. FOCA validates the config, e.g.,
@@ -62,7 +65,8 @@ def init_app() -> FlaskApp:
             clients are configured that proTES doesn't support (e.g., acting
             for users), credentials of TES backends are missing, the
             plugin store has no key secret although a plugin that learns
-            from finished tasks keeps data in it, or stored tasks share identifiers (cf.
+            from finished tasks or stages keeps data in it, or stored tasks
+            share identifiers (cf.
             :py:func:`pro_tes.utils.db.check_unique_task_ids`).
         pydantic.ValidationError: The config is invalid, e.g., access control
             is enabled without trusted token issuers, or issuers are trusted
@@ -74,6 +78,7 @@ def init_app() -> FlaskApp:
             plugins can't be loaded, or the config has keys of earlier
             versions (e.g., `custom.middlewares`; with a hint).
     """
+    redact_foca_logs()
     foca = Foca(
         config_file=Path(__file__).resolve().parent / "config.yaml",
         custom_config_model="pro_tes.config_models.CustomConfig",
