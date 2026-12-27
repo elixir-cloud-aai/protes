@@ -940,9 +940,10 @@ MongoDB can't read or write them, tasks of the listed clients still go to
 one TES instance per request, and an error is logged.
 
 The provenance of a task of a listed client (see [Task
-provenance](operations.md#task-provenance)) records the single TES instance
-as the route's `candidates_out`, and its single attempt; `candidates_in`
-holds the candidates before the `route` phase, as for all tasks.
+provenance](operations.md#task-provenance)) records the whole route
+(`candidates_in` and `candidates_out`, the TES instances before and after
+the `route` phase), as for all tasks, and the single attempt: the TES
+instance in `attempts` is the only one that saw the task in that request.
 
 ## Retention of finished tasks
 
@@ -1385,6 +1386,9 @@ unknown (`null`) if:
 - the TES instance that ran it is no TES instance that the plugin listed
   (only the first 16 candidates are) or has no location;
 - a later call of the `route` phase ordered the TES instances again;
+- the route in the provenance has fewer TES instances than the plugin listed
+  (tasks of [listed service clients](#one-tes-instance-per-request) created by
+  development images before 0.11.0);
 - the client chose TES instances (`gateway.backends`), which may change the
   order after routing.
 

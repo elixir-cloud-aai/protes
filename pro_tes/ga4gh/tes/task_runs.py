@@ -555,7 +555,7 @@ class TaskRuns:
             tags=db_document.task_original.tags,
         )
         if single is not None:
-            candidates = single.choose(run, candidates)
+            candidates = single.choose(candidates)
 
         # update task document; set by the server (TES), not by clients
         payload = deepcopy(payload)
