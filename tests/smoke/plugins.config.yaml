@@ -1,6 +1,10 @@
 # Config overlay of the plugin smoke test (`plugins.yaml`), after
 # `config.yaml`: enables the test plugin `smoke.tag` (`plugin/`), pinned to
-# its distribution and version, before FOCA's ordered failover
+# its distribution and version, before FOCA's ordered failover, and the usage
+# records, which keep the plugin's notes
+custom:
+  accounting:
+    enabled: true
 plugins:
   available:
     smoke.tag:
