@@ -335,6 +335,9 @@ finishes the task, logged.
 
 What the owner sees:
 
+- No final state before the plugins were asked about the last stage. A
+  first stage that finishes at once, before proTES first reads its state
+  back, leaves the task `UNKNOWN` until the first poll.
 - While a later stage is queued or initializing, the task stays `RUNNING`;
   it is never `QUEUED` again.
 - The task's identifier stays the same; its logs are those of the last

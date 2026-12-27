@@ -759,20 +759,18 @@ class TaskRuns:
             remote_task_id,
         )
         # the task is stored with its backend first, so that it is
-        # cancelable even if the rest fails (e.g., the instance stops)
+        # cancelable even if the rest fails (e.g., the instance stops); in the
+        # same write as its stages, as a poll that finds none (e.g., of a
+        # tracking resumed meanwhile, cf. `task__resume_tracking`) finishes the
+        # task with its first stage (cf. :py:mod:`pro_tes.stages`)
+        stage_fields = start_fields(sent)
         db_document = self._update_doc_in_db(
             db_connector=db_connector,
             tes_url=tes_url,
             remote_task_id=remote_task_id,
             tes_version=tes_version,
+            fields=stage_fields,
         )
-        # before the tracking starts, which asks the plugins once the first
-        # stage finished (cf. :py:mod:`pro_tes.stages`)
-        stage_fields = start_fields(sent)
-        if stage_fields:
-            db_connector.collection.update_one(
-                {"worker_id": db_document.worker_id}, {"$set": stage_fields}
-            )
         response.client_payload = {"id": db_document.task.id}
         failed: Exception | None = None
         try:
@@ -789,9 +787,14 @@ class TaskRuns:
             task_model_converter = TaskModelConverter(task=remote_task)
             task_converted: TesTask = task_model_converter.convert_task()
             state = TesState(task_converted.state)
-            # unless a request to cancel the task changed it meanwhile
-            if db_connector.update_task_state(
-                state=state.value, if_state=TesState.UNKNOWN.value
+            # a final state of a task with stages is left to the first poll,
+            # which asks the plugins what follows before the owner sees it
+            # (cf. :py:mod:`pro_tes.stages`); no state is stored if a request
+            # to cancel the task changed it meanwhile
+            if not (stage_fields and state.value in States.FINISHED) and (
+                db_connector.update_task_state(
+                    state=state.value, if_state=TesState.UNKNOWN.value
+                )
             ):
                 db_document.task.state = state
         except Exception as exc:
@@ -1404,6 +1407,7 @@ class TaskRuns:
         tes_url: str,
         remote_task_id: str,
         tes_version: str,
+        fields: dict[str, Any] | None = None,
     ) -> DbDocument:
         """Store the TES instance of a task, and the end time of its logs.
 
@@ -1412,6 +1416,8 @@ class TaskRuns:
             tes_url: The TES URL where the task is forwarded.
             remote_task_id: Task identifier at the remote TES instance.
             tes_version: TES version that the task was relayed in.
+            fields: Other fields to store in the same write as the TES
+                instance (cf. :py:func:`pro_tes.stages.source.start_fields`).
 
         Returns:
             The updated database document.
@@ -1428,6 +1434,7 @@ class TaskRuns:
         }
         db_document = db_connector.upsert_fields_in_root_object(
             root="tes_endpoint",
+            fields=fields,
             **tes_endpoint_dict,
         )
         if db_document.task.logs is None:
