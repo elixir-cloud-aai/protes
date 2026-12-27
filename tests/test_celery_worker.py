@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 from celery.signals import worker_init, worker_process_init, worker_process_shutdown
 from celery.utils.quorum_queues import detect_quorum_queues
 from foca.models.config import Config
+from foca.plugins import runtime
 from kombu.transport.native_delayed_delivery import (
     MAX_LEVEL,
     calculate_routing_key,
@@ -16,6 +17,7 @@ from pro_tes import celery_worker
 from pro_tes.accounting import Accounting, Footprint
 from pro_tes.config_models import ClientCredentials, CustomConfig, Tes
 from pro_tes.ga4gh.tes.backends import CLIENT_ID_ENV, CLIENT_SECRET_ENV
+from pro_tes.gateway import GATEWAY
 from pro_tes.tasks.track_task_progress import task__track_task_progress
 
 
@@ -312,3 +314,36 @@ def test_live_intensities_stopped_in_worker_processes(
     assert celery_worker.stop_live_intensities in receivers
     celery_worker.stop_live_intensities()
     assert stopped == [True]
+
+
+def test_worker_task_event_stores_checked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The worker doesn't start if a plugin keeps data of all users unkeyed."""
+
+    def unkeyed() -> None:
+        """Fail as the check does."""
+        raise RuntimeError("set the key secret of the plugin store")
+
+    monkeypatch.setattr(celery_worker, "check_task_event_stores", unkeyed)
+    with pytest.raises(SystemExit, match="key secret"):
+        celery_worker.check_worker_task_event_stores()
+    monkeypatch.setattr(celery_worker, "check_task_event_stores", lambda: None)
+    celery_worker.check_worker_task_event_stores()
+
+
+def test_worker_task_event_stores_default() -> None:
+    """The default configuration passes (no plugin with the hook keeps data).
+
+    With the gateway of the worker, as bound when it is imported.
+    """
+    runtime.configure(GATEWAY, celery_worker.celery.conf.foca)
+    try:
+        celery_worker.check_worker_task_event_stores()
+    finally:
+        runtime.reset()
+
+
+def test_task_event_stores_on_worker_init() -> None:
+    """The worker checks the stores of plugins with the hook when it starts."""
+    # not typed in Celery's stubs
+    receivers = worker_init._live_receivers(celery_worker.celery)  # type: ignore[attr-defined]
+    assert celery_worker.check_worker_task_event_stores in receivers

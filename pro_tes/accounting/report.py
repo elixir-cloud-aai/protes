@@ -14,6 +14,7 @@ from foca_plugins.generic.routing.carbon.live import PROVIDERS
 from pymongo.collection import Collection
 
 from pro_tes.accounting.measured import CPU_FIELD, FIELD
+from pro_tes.accounting.notes import NOTES_FIELD, served_notes
 from pro_tes.accounting.record import RESOURCES
 from pro_tes.accounting.transfer import (
     ESTIMATE,
@@ -457,7 +458,9 @@ def task_usage(
     Returns:
         The fields of :py:data:`TASK_FIELDS` of the record (missing ones,
         e.g., `footprint` of records of earlier versions, as `None`), with
-        times as date-time of RFC 3339; `None` if the task has no record.
+        times as date-time of RFC 3339, and the notes of plugins
+        (`plugin_notes`, cf. :py:func:`pro_tes.accounting.notes.served_notes`);
+        `None` if the task has no record.
     """
     record = usage.find_one({"_id": task_id})
     if record is None:
@@ -465,4 +468,5 @@ def task_usage(
     served = {field: record.get(field) for field in TASK_FIELDS}
     for field in TIME_FIELDS:
         served[field] = _time(served[field])
+    served[NOTES_FIELD] = served_notes(record)
     return served

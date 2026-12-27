@@ -633,13 +633,26 @@ at their TES instances (see [Finished tasks](plugins.md#finished-tasks)).
 The Celery worker calls them in turn, each for at most
 `custom.task_events.timeout` seconds (more than 0, at most 60; 5 by
 default), so a finished task may take this long times the number of such
-plugins before its poll ends; calls that time out or fail are logged:
+plugins before its poll ends; calls that time out or fail are logged. With
+accounting on, a hook may answer with a note for the task's owner, a JSON
+object of at most `max_note_size` bytes as compact JSON (2 to 65536; 2048
+by default), which proTES keeps in the task's usage record and serves only
+to the owner (`plugin_notes` of `GET /tasks/{id}/usage`; see [Notes for
+the owner](plugins.md#notes-for-the-owner)); larger or invalid answers are
+logged, without their content, and dropped:
 
 ```yaml
 custom:
   task_events:
     timeout: 2
+    max_note_size: 4096
 ```
+
+A plugin with the hook that declares stored data (`data_stored`) keeps
+data of all users' tasks: proTES then refuses to start without the key
+secret of the plugin store (`plugins.defaults.store.key_secret` or
+`FOCA_PLUGINS_STORE_KEY_SECRET`), unless that plugin's store is turned off
+(see [Data of several users](plugins.md#data-of-several-users)).
 
 Plugins that define the hook `on_stage_finished` see each finished stage of
 a task before anything of it is stored, and may start another stage at the

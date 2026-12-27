@@ -19,6 +19,7 @@ from pro_tes.accounting.measured import (
     measured_usage,
     tool_index,
 )
+from pro_tes.accounting.notes import NOTES_FIELD
 from pro_tes.accounting.tool import TAG_KEYS, task_tool
 from pro_tes.accounting.transfer import (
     ESTIMATE,
@@ -331,7 +332,9 @@ def record_usage(
     stores its final state is retried), unless it is untimed and the earlier
     one is timed: a poll delivered again gets the task without its full logs,
     which may lack the times. Likewise, a record made without the view
-    `FULL` keeps the measured usage of the earlier one, if it has none.
+    `FULL` keeps the measured usage of the earlier one, if it has none. The
+    notes of plugins of the earlier one (cf. :py:mod:`pro_tes.accounting.notes`)
+    are kept.
 
     Args:
         tasks: Database collection of the tasks.
@@ -382,14 +385,22 @@ def record_usage(
         plugins=plugins,
         measure=full,
     )
-    if record[FIELD] is None and not full:
-        # the logs of the view `FULL` had the values, if any
-        earlier = usage.find_one(
-            {"_id": record["_id"]}, projection={FIELD: True, CPU_FIELD: True}
-        )
-        if earlier is not None and earlier.get(FIELD) is not None:
-            record[FIELD] = earlier[FIELD]
-            record[CPU_FIELD] = earlier.get(CPU_FIELD)
+    earlier = usage.find_one(
+        {"_id": record["_id"]},
+        projection={FIELD: True, CPU_FIELD: True, NOTES_FIELD: True},
+    )
+    if earlier is not None and NOTES_FIELD in earlier:
+        # notes of plugins on the finished task (cf. :py:mod:`pro_tes.events`)
+        record[NOTES_FIELD] = earlier[NOTES_FIELD]
+    # the logs of the view `FULL` had the values, if any
+    if (
+        record[FIELD] is None
+        and not full
+        and earlier is not None
+        and earlier.get(FIELD) is not None
+    ):
+        record[FIELD] = earlier[FIELD]
+        record[CPU_FIELD] = earlier.get(CPU_FIELD)
     if record["timed"]:
         usage.replace_one({"_id": record["_id"]}, record, upsert=True)
         return

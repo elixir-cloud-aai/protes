@@ -527,9 +527,13 @@ custom:
   # state of a task that finished at its TES instance, it calls the hook
   # `on_task_finished` of each loaded plugin that defines it, in turn, each
   # for at most `timeout` seconds (more than 0, at most 60); errors and
-  # timeouts are logged only (see `docs/plugins.md`, Finished tasks)
+  # timeouts are logged only (see `docs/plugins.md`, Finished tasks); with
+  # accounting on, a hook's answer (a JSON object of at most `max_note_size`
+  # bytes as compact JSON, 2 to 65536) is kept as a note in the usage record
+  # of the task, served to its owner only
   task_events:
     timeout: 5
+    max_note_size: 2048
   # Stages of tasks: only if a plugin listed in `plugins.available` defines
   # the hook `on_stage_finished`, the Celery worker calls it, in the plugins that
   # ran for a task, once a stage of the task finished at its TES instance and

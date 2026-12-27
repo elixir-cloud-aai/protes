@@ -167,6 +167,7 @@ def test_event_fields() -> None:
         "resources",
         "plugins",
         "footprint",
+        "tool",
     ]
 
 

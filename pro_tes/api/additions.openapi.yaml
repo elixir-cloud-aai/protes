@@ -653,6 +653,7 @@ components:
       - footprint
       - input_transfer_estimate
       - measured
+      - plugin_notes
       properties:
         task_id:
           type: string
@@ -754,6 +755,27 @@ components:
             none did (the task didn't opt in, its logs came without the view
             `FULL`, it finished in a later stage, or recorded by an earlier
             version).
+        plugin_notes:
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties: true
+          description: >-
+            Notes of gateway plugins on the finished task, by plugin ID (for
+            example, an energy label): JSON objects that the plugins
+            answered the event of the finished task with, each of at most
+            `custom.task_events.max_note_size` bytes as compact JSON. Their
+            content is defined by each plugin. Served to the task's owner
+            only, never in totals, anonymous totals or execution reports;
+            empty if no plugin left a note (or recorded by an earlier
+            version).
+          example:
+            generic.metrics.energy-label:
+              basis: allocation-based estimate
+              requested_energy:
+                grade: C
+                peers: 42
+                value_kwh: 0.017
     InputTransferEstimate:
       description: >-
         Estimate of the input data that a task moved between sites (proTES

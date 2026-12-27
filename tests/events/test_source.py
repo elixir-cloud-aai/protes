@@ -125,6 +125,13 @@ def test_one_event_per_finished_task(
         resources={"cpu_cores": 4.0, "ram_gb": 8.0},
         plugins=["foca.x", "tes.routing.distance"],
         footprint=None,
+        tool={
+            "name": "ubuntu",
+            "repository": "ubuntu",
+            "version": None,
+            "package_version": None,
+            "identifiers": ["docker://ubuntu"],
+        },
     )
     assert "secret" not in repr(event)
     assert [plugin_id for plugin_id, _, _ in got] == ["rec"]

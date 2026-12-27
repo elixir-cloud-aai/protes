@@ -104,9 +104,13 @@ config:
     #     live:
     #       zones: [FI]
     # Example: seconds that each call of a plugin's hook `on_task_finished`
-    # may take (default: 5; see docs/plugins.md, Finished tasks)
+    # may take (default: 5), and the largest note (bytes as compact JSON)
+    # that a hook may leave in the usage record of a task for its owner
+    # (default: 2048; see docs/plugins.md, Finished tasks). Plugins with the
+    # hook that keep data need `pluginStore.existingSecret`
     # task_events:
     #   timeout: 2
+    #   max_note_size: 4096
     # Example: most stages of one task, the first one included, and seconds
     # that each call of a plugin's hook `on_stage_finished` may take
     # (defaults: 2 and 5; see docs/plugins.md, Finished stages)
@@ -330,7 +334,10 @@ pluginStore:
   # Name of an existing Secret with the key `store-key-secret`, the key
   # secret of the plugin store (FOCA's `plugins.defaults.store.key_secret`),
   # passed to the app and the worker as `FOCA_PLUGINS_STORE_KEY_SECRET`; none
-  # if empty. Set it if plugins keep their store in the database; changing it
+  # if empty. Set it if plugins keep their store in the database; required
+  # (the app and the worker don't start without it) if a plugin with the hook
+  # `on_task_finished` declares stored data (see docs/plugins.md, Data of
+  # several users); changing it
   # makes existing entries keyed with `ctx.store.key_for()` unreachable (see
   # deployment/README.md, Secrets)
   existingSecret: ""

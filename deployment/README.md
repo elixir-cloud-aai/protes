@@ -457,7 +457,12 @@ protes:
 ```
 
 Set `pluginStore.existingSecret` if plugins keep their store in the
-database and it holds personal data: `ctx.store.key_for()` then keys its
+database and it holds personal data. It is required if a plugin defines the
+hook `on_task_finished` and declares stored data (`data_stored`), unless
+its store is turned off: the app and the worker then refuse to start without
+it (see [Data of several
+users](https://protes.readthedocs.io/en/latest/plugins/#data-of-several-users)).
+`ctx.store.key_for()` keys its
 hashes with the secret, which FOCA reads from
 `FOCA_PLUGINS_STORE_KEY_SECRET`. Rendering fails if
 `config.plugins.defaults.store.key_secret` is set, as `config` is a
