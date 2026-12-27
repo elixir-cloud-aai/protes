@@ -944,6 +944,8 @@ provenance](operations.md#task-provenance)) records the whole route
 (`candidates_in` and `candidates_out`, the TES instances before and after
 the `route` phase), as for all tasks, and the single attempt: the TES
 instance in `attempts` is the only one that saw the task in that request.
+On a retry, it may not be the first of `candidates_out`: TES instances that
+refused the task before are skipped, which the provenance doesn't record.
 
 ## Retention of finished tasks
 
@@ -1387,8 +1389,9 @@ unknown (`null`) if:
   (only the first 16 candidates are) or has no location;
 - a later call of the `route` phase ordered the TES instances again;
 - the route in the provenance has fewer TES instances than the plugin listed
-  (tasks of [listed service clients](#one-tes-instance-per-request) created by
-  development images before 0.11.0);
+  (tasks of [listed service clients](#one-tes-instance-per-request) that a
+  development image before 0.11.0 created and that finished after the
+  upgrade; records stored before keep their numbers);
 - the client chose TES instances (`gateway.backends`), which may change the
   order after routing.
 
