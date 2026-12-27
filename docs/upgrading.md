@@ -140,6 +140,15 @@ anonymous totals of admins, the sums are `null` over fewer estimated tasks
 than `min_aggregate_tasks`). Clients that refuse unknown fields need an
 update.
 
+**Anonymous totals withhold more sums (behaviour change):** in the totals
+of admins (`aggregate` of `GET /usage`), `wall_seconds`,
+`cpu_core_seconds`, `ram_gb_seconds` and `disk_gb_seconds` can now be
+`null`, too: if between 1 and `min_aggregate_tasks` minus 1 tasks have a run
+time or requested the resource. In 0.10.0, such sums told what those few
+tasks used. The new sums follow the same rule, also for the differences
+between sums (see [Usage](api.md#usage)). Clients that read these totals
+must handle `null`; the totals of callers' own tasks don't change.
+
 **New endpoint and rule:** `GET /tasks/{id}/usage` serves the record of a
 task to its owner (rule `owners-get-task-usage`). The rules of the base
 config have revision 2 (`security.access_control.policies_revision`; 1 in

@@ -309,6 +309,21 @@ for example, tasks at a TES instance without a carbon intensity): otherwise
 `energy_kwh` minus `g_co2e` over the carbon intensity would give the energy
 of those few tasks.
 
+More generally, a sum is `null` if between 1 and the minimum minus 1 tasks
+add to it, or make up its difference to another sum:
+
+- `wall_seconds` and the resource-seconds, if only a few tasks have a run
+  time, or requested the resource (0 if none did);
+- `energy_kwh` and `g_co2e`, if only a few tasks with a run time have no
+  energy estimate: otherwise the resource-seconds minus the energy, at the
+  power values of the TES instances, would give the RAM that those few tasks
+  requested; also if all but a few tasks have the same power values and PUE;
+- `g_co2e`, if all but a few tasks have the same carbon intensity;
+- the sums of moved input data and `measured_cpu_seconds` (see below), by
+  the same rule: for example, `located_input_bytes` if only a few tasks have
+  inputs that were not located, as `input_bytes` minus it would give their
+  bytes.
+
 ```json
 {
   "recording": true,
@@ -363,8 +378,7 @@ of tasks are always given, except `g_co2e_live_tasks` (see below):
   and the minimum minus 1 estimates are static (`g_co2e_tasks -
   g_co2e_live_tasks`); so it is also `null` while live values are off.
 
-The other sums cover all tasks with an estimate, so no difference of them
-singles out fewer tasks. For example, at the default minimum of 5, with 6
+For example, at the default minimum of 5, with 6
 tasks with an estimate, 5 of them with a known site:
 
 ```json
@@ -382,7 +396,8 @@ seconds (`measured_cpu_seconds`, 0 without such tasks). These values are
 **reported by the tasks, not verified**: user code can forge them within
 the plausibility checks, so read the sum as advice, never as evidence. In
 `aggregate`, `measured_cpu_seconds` is `null` if fewer tasks than the
-minimum have checked CPU time.
+minimum have checked CPU time, or if between 1 and the minimum minus 1 of
+them have any (more than 0 seconds).
 
 The minimum is no privacy guarantee: it counts tasks, not users (one
 user's five tasks in a time range are given), and an admin can compare the

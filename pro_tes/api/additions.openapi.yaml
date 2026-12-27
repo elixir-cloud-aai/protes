@@ -337,7 +337,10 @@ components:
         For admins only: anonymous totals over all tasks that finished in
         the time range, without user identifiers; withheld if they cover
         fewer tasks than `custom.accounting.min_aggregate_tasks` (which
-        counts tasks, not users).
+        counts tasks, not users). A sum is null if between 1 and that
+        minimum minus 1 tasks add to it, or make up its difference to
+        another sum (for example, tasks without an estimate), as it would
+        tell what those few tasks did.
       type: object
       required:
       - withheld
@@ -355,23 +358,38 @@ components:
           description: Number of the tasks whose run time is unknown.
         wall_seconds:
           type: number
-          description: Run time of the tasks, in seconds.
+          nullable: true
+          description: >-
+            Run time of the tasks, in seconds. Null if between 1 and
+            `custom.accounting.min_aggregate_tasks` minus 1 tasks have a run
+            time.
         cpu_core_seconds:
           type: number
-          description: Requested CPU cores times run time.
+          nullable: true
+          description: >-
+            Requested CPU cores times run time. Null if between 1 and
+            `custom.accounting.min_aggregate_tasks` minus 1 tasks requested any.
         ram_gb_seconds:
           type: number
-          description: Requested RAM (GB) times run time.
+          nullable: true
+          description: >-
+            Requested RAM (GB) times run time. Null if between 1 and
+            `custom.accounting.min_aggregate_tasks` minus 1 tasks requested any.
         disk_gb_seconds:
           type: number
-          description: Requested disk (GB) times run time.
+          nullable: true
+          description: >-
+            Requested disk (GB) times run time. Null if between 1 and
+            `custom.accounting.min_aggregate_tasks` minus 1 tasks requested any.
         energy_kwh:
           type: number
           nullable: true
           description: >-
             Estimated energy of the tasks with an estimate, in kWh
             (allocation-based estimates, cf. `TaskFootprint`); null if fewer
-            tasks than `custom.accounting.min_aggregate_tasks` have one.
+            tasks than `custom.accounting.min_aggregate_tasks` have one, or
+            if between 1 and that minimum minus 1 tasks with a run time have
+            none, or have other power values or another PUE than the rest.
         g_co2e:
           type: number
           nullable: true
@@ -379,7 +397,9 @@ components:
             Estimated emissions of the tasks with an estimate of emissions,
             in g CO2e (allocation-based estimates, cf. `TaskFootprint`);
             null if fewer tasks than `custom.accounting.min_aggregate_tasks`
-            have one.
+            have one, if between 1 and that minimum minus 1 tasks with an
+            estimate of energy have none, or another carbon intensity than
+            the rest, or if `energy_kwh` is null.
         energy_tasks:
           type: integer
           description: Number of the tasks with an estimate of energy.
@@ -431,7 +451,9 @@ components:
           description: >-
             Estimate: bytes of the inputs with a size whose host was
             located (null in anonymous totals if fewer than
-            `custom.accounting.min_aggregate_tasks` tasks have an estimate).
+            `custom.accounting.min_aggregate_tasks` tasks have an estimate,
+            or if between 1 and that minimum minus 1 tasks have inputs that
+            were not located).
         transfer_site_tasks:
           type: integer
           description: >-

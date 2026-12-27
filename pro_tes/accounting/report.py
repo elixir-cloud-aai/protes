@@ -105,6 +105,106 @@ WITHHELD_COMPLEMENTS: Mapping[tuple[str, str], tuple[str, ...]] = MappingProxyTy
     }
 )
 
+# Sums of the estimates of energy and emissions
+ESTIMATES = tuple(ESTIMATED)
+
+
+def _known(field: str) -> dict[str, Any]:
+    """Get the expression of a number of a record, 0 if unknown.
+
+    Args:
+        field: Path of the field.
+
+    Returns:
+        The expression.
+    """
+    return {"$ifNull": [f"${field}", 0]}
+
+
+def _without(field: str, estimate: str) -> dict[str, Any]:
+    """Get the expression of a number of a record that lacks an estimate.
+
+    Args:
+        field: Path of the field with the number.
+        estimate: Path of the field with the estimate.
+
+    Returns:
+        The expression; 0 if the record has the estimate.
+    """
+    return {"$cond": [{"$isNumber": f"${estimate}"}, 0, _known(field)]}
+
+
+_INPUT, _LOCATED, _LOCAL, _CROSS_SITE = (
+    _known(f"{ESTIMATE}.{field}")
+    for field in ("input_bytes", "located_input_bytes", *SITE_FIELDS)
+)
+
+# What single tasks add to a sum of anonymous totals, or to the difference of
+# two of them (never negative), with the fields that are withheld if only a
+# few tasks (fewer than the minimum, but some) add more than 0: the numbers
+# of tasks in the totals count the others, too (e.g., tasks without run time
+# or without sized inputs), so they don't show it. The site sums are always
+# withheld together, as `input_bytes` minus one gives the other
+SHARES: tuple[tuple[dict[str, Any], tuple[str, ...]], ...] = (
+    *((_known(field), (field,)) for field in SUMMED),
+    (_known(CPU_FIELD), (CPU_FIELD,)),
+    *(
+        (_known(f"{ESTIMATE}.{field}"), (field,))
+        for field in TRANSFER_SUMMED[TRANSFER_TASKS]
+    ),
+    (_LOCAL, SITE_FIELDS),
+    (_CROSS_SITE, SITE_FIELDS),
+    # the resources of tasks without an estimate: the resource-seconds minus
+    # those that the energy (at known power values) stands for
+    (_without("wall_seconds", "energy_kwh"), ESTIMATES),
+    # the energy of tasks without emissions
+    (_without("energy_kwh", "g_co2e"), ("g_co2e",)),
+    # the bytes of inputs that were not located
+    ({"$subtract": [_INPUT, _LOCATED]}, ("located_input_bytes",)),
+    # the bytes that moved, those located that moved, those that didn't, and
+    # those of tasks whose site is unknown (with all of theirs in each)
+    ({"$subtract": [_INPUT, _LOCAL]}, SITE_FIELDS),
+    ({"$subtract": [_LOCATED, _LOCAL]}, SITE_FIELDS),
+    ({"$subtract": [_INPUT, _CROSS_SITE]}, SITE_FIELDS),
+    ({"$subtract": [_INPUT, {"$add": [_LOCAL, _CROSS_SITE]}]}, SITE_FIELDS),
+)
+
+_CORE, _GB, _PUE, _INTENSITY = (
+    f"$footprint.parameters.{name}"
+    for name in ("power_per_core", "power_per_gb", "pue", "carbon_intensity")
+)
+
+# Values of the TES instances that the estimates of records used (cf.
+# :py:class:`pro_tes.accounting.footprint.FootprintParameters`): the energy
+# and the emissions per resource-second, and the emissions per energy; `None`
+# without them. Admins know them, so if all tasks but a few have the same,
+# the resource-seconds times these values minus the energy (or emissions),
+# or the energy times the intensity minus the emissions, would tell what the
+# few others requested; the fields are withheld then. The first element is
+# the field with the tasks compared: all with run time, or with energy
+FACTORS: Mapping[str, tuple[str, Any, tuple[str, ...]]] = MappingProxyType(
+    {
+        "energy": (
+            "wall_seconds",
+            {
+                "core": {"$multiply": [_CORE, _PUE]},
+                "gb": {"$multiply": [_GB, _PUE]},
+            },
+            # the emissions, too: they may tell the energy
+            ESTIMATES,
+        ),
+        "emissions": (
+            "wall_seconds",
+            {
+                "core": {"$multiply": [_CORE, _PUE, _INTENSITY]},
+                "gb": {"$multiply": [_GB, _PUE, _INTENSITY]},
+            },
+            ("g_co2e",),
+        ),
+        "intensity": ("energy_kwh", {"$ifNull": [_INTENSITY, None]}, ("g_co2e",)),
+    }
+)
+
 # Groupings of the totals (`group_by` of :py:func:`usage_totals`), by the
 # fields of the records that they group by: per owner, or per owner and the
 # user that a service client ran tasks for
@@ -365,19 +465,53 @@ def aggregate_totals(
         as in :py:func:`usage_totals`, without user identifiers; sums over a
         subset of the tasks (e.g., the estimates of energy and emissions, or
         of moved input data) are `None` if it has fewer than `min_tasks`
-        tasks (cf. :py:func:`withhold_below`).
+        tasks (cf. :py:func:`withhold_below`), and so are sums that would
+        tell, alone or by their difference to another sum, what between 1
+        and `min_tasks - 1` tasks did (cf. :py:data:`SHARES` and
+        :py:data:`FACTORS`).
     """
-    group: dict[str, Any] = {"_id": None, **_sums()}
-    totals = list(
-        usage.aggregate([{"$match": finished_range(since, until)}, {"$group": group}])
+    sums = _sums()
+    # numbers of tasks that add to a sum or difference, by index in `SHARES`,
+    # and that have run time or energy (cf. `FACTORS`)
+    shares = {f"share_{index}": share for index, (share, _) in enumerate(SHARES)}
+    shares |= {f"with_{field}": _known(field) for field, _, _ in FACTORS.values()}
+    group: dict[str, Any] = {
+        "_id": None,
+        **sums,
+        **{
+            name: {"$sum": {"$cond": [{"$gt": [share, 0]}, 1, 0]}}
+            for name, share in shares.items()
+        },
+    }
+    # one pipeline, so that all numbers are of the same records
+    facets: dict[str, Any] = {"total": [{"$group": group}]}
+    for name, (field, factors, _) in FACTORS.items():
+        # the number of tasks with the most common factors
+        facets[name] = [
+            {"$match": {field: {"$gt": 0}, "energy_kwh": {"$type": "number"}}},
+            {"$group": {"_id": factors, "tasks": {"$sum": 1}}},
+            {"$sort": {"tasks": -1}},
+            {"$limit": 1},
+        ]
+    (result,) = usage.aggregate(
+        [{"$match": finished_range(since, until)}, {"$facet": facets}]
     )
-    if not totals or totals[0]["tasks"] < min_tasks:
+    if not result["total"] or result["total"][0]["tasks"] < min_tasks:
         return {"withheld": True}
-    total = totals[0]
-    total.pop("_id")
-    return withhold_below(
-        {"withheld": False, **{k: _cap(v) for k, v in total.items()}}, min_tasks
+    total = result["total"][0]
+    few = [
+        (total[f"share_{index}"], fields) for index, (_, fields) in enumerate(SHARES)
+    ]
+    for name, (field, _, fields) in FACTORS.items():
+        common = result[name][0]["tasks"] if result[name] else 0
+        few.append((total[f"with_{field}"] - common, fields))
+    withheld = {
+        field for tasks, fields in few if 0 < tasks < min_tasks for field in fields
+    }
+    given = withhold_below(
+        {"withheld": False, **{name: _cap(total[name]) for name in sums}}, min_tasks
     )
+    return {name: None if name in withheld else given[name] for name in given}
 
 
 def withhold_below(

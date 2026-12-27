@@ -1083,7 +1083,9 @@ deleted with it.
 Admins get the totals over all tasks only if they cover at least
 `min_aggregate_tasks` tasks (default `5`; at least `1`); totals over fewer
 tasks, e.g., of a narrow time range with one user's tasks, are withheld,
-so that they don't tell what single users did. The minimum counts tasks,
+so that they don't tell what single users did, as are single sums that,
+alone or by their difference to another sum, would tell what fewer tasks did
+(`null`, see [Usage](api.md#usage)). The minimum counts tasks,
 not users, and doesn't stop admins from comparing overlapping time ranges
 (see [Usage](api.md#usage)). It protects only the totals of `GET
 /usage`: admins still get one [execution report](#execution-reports) per
@@ -1413,7 +1415,7 @@ bytes, and the number of those whose site is known
 of admins, the sums are `null` if fewer than `min_aggregate_tasks` tasks
 have an estimate; the site sums also if fewer have a known site, or if
 between 1 and `min_aggregate_tasks - 1` tasks with an estimate have no
-known site.
+known site (more rules: [Usage](api.md#usage)).
 The owner of a task gets its estimate with the record of the task (see
 [Usage of a task](api.md#usage-of-a-task)).
 
