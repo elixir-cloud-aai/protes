@@ -48,8 +48,8 @@ tasks go to a random TES instance, for load balancing, with the routing
 plugin of [foca-plugins](https://github.com/elixir-cloud-aai/foca-plugins)
 that the image contains, without third-party location lookups. Routing to
 the TES instances closest to the input data of a task, to bring compute to
-the data, is an opt-in (see [Plugins](plugins.md#pipelines)): it locates
-inputs with lookup services, or with a GeoIP database that you provide.
+the data, is an opt-in, as it needs a GeoIP database that you provide (the
+plugin's default) or lookup services (see [Plugins](plugins.md#pipelines)).
 
 proTES is a [Flask](https://flask.palletsprojects.com/) app built with
 [FOCA](https://github.com/elixir-cloud-aai/foca), configured declaratively in

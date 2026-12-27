@@ -16,6 +16,13 @@ images tagged by date, on FOCA 0.12 ([From versions before
 
 ## To version 0.11.0
 
+**New settings and rolling upgrades:** instances of 0.10.0 refuse to start
+with the settings that are new in this version (listed under "Rolling back
+to 0.10.0" below). Upgrade first, with the config of 0.10.0 (but see the
+policies' revision under "New endpoint and rule" below), and add new
+settings to a config that instances of 0.10.0 share only once none of them
+runs anymore.
+
 **FOCA 0.24 (all deployments):** proTES now requires FOCA 0.24.0, on the
 FOCA 0.24.0 image, with the release train `foca-plugins` 0.6.0 (was 0.4.0;
 its plugins `foca-plugin-generic-routing-random` and
@@ -39,7 +46,8 @@ What this changes:
   plugins, reads of registries and requests to discovered TES instances)
   share a limit of 64 at the same time per process; a request that needs
   another one while DNS is slow fails at once instead of waiting (see
-  `resolve_threads` in [Plugins](configuration.md#plugins)).
+  `resolve_threads` in [Plugins](configuration.md#plugins); instances of
+  0.10.0 refuse this setting and `resolve_failure_ttl`).
 - **Plugins:** routing works as before by default (distance routing can
   now record the input bytes of tasks per location, off by default). The
   image also contains the carbon-aware routing plugins of the train,
@@ -276,7 +284,9 @@ the record of the task (`GET /tasks/{id}/usage`). Every total of
 the anonymous totals of admins, the sums are `null` over fewer tasks than
 `min_aggregate_tasks`). Clients that refuse unknown fields need an update.
 Instances of 0.10.0 that still run during a rolling update ignore the new
-field of records and leave the new fields out of their totals.
+field of records and leave the new fields out of their totals, but refuse
+the plugin's new setting `measure_input_bytes`: add it to a config that they
+share only once no instance of 0.10.0 runs anymore.
 
 **Data placement and stages don't combine yet:** a plugin that starts
 further stages of tasks and the data placement plugin can be enabled
@@ -348,7 +358,10 @@ derived image installs it). Listing
 `on_stage_finished`). The execution reports of a task wrapped by a plugin of
 `marker_plugins` name the tool of its first wrapped executor, not the
 collector. Instances of 0.10.0
-that still run during a rolling update ignore the new fields.
+that still run during a rolling update ignore the new fields, but refuse the
+new setting (`custom.accounting.measured`), also with its default value or
+an empty list: add it to a config that they share only once no instance of
+0.10.0 runs anymore.
 
 **Output URLs in task logs without queries (behaviour change):** when a
 task finishes, proTES now stores the URLs of HTTP(S) outputs in its logs
@@ -380,8 +393,9 @@ request](configuration.md#one-tes-instance-per-request)). Without
 clients (the default), nothing changes. proTES now creates the collection
 `refused_backends`, with a TTL index, in the database of the tasks, also
 when the setting is off; it stays empty then. During a rolling update,
-instances of 0.10.0 still fail over for the listed clients: list clients
-only once all instances run 0.11.0, and check that a task of a listed
+instances of 0.10.0 still fail over for these clients, and those that
+restart with the setting refuse it: add it only once no instance of 0.10.0
+runs anymore, and check that a task of a listed
 client whose first TES instance refuses it comes back with `503`.
 
 **Rolling back to 0.10.0:** stop all instances of 0.11.0 first when tasks
@@ -390,16 +404,21 @@ in use: workers of 0.10.0 finish a task with its current stage, without
 asking the plugins, and call no hook. Before the instances of 0.10.0
 start:
 
-- remove `custom.task_events`, `custom.task_stages`,
-  `custom.accounting.footprint` and
-  `custom.controllers.post_task.single_attempt` from the config (0.10.0
-  refuses them),
-  and FOCA 0.24's settings `plugins.defaults.http.resolve_threads` and
-  `resolve_failure_ttl` (FOCA 0.23 refuses them);
+- remove the settings that are new in 0.11.0 from the config, also those
+  with their default values: 0.10.0 refuses to start with any of them.
+  These are `custom.task_events`, `custom.task_stages`,
+  `custom.accounting.footprint`, `custom.accounting.measured` and
+  `custom.controllers.post_task.single_attempt`, and those of FOCA 0.24,
+  `plugins.defaults.http.resolve_threads`,
+  `plugins.defaults.http.resolve_failure_ttl` and
+  `security.access_control.api_refused_rules`;
 - remove plugins that its image doesn't have (`tes.data.placement`,
-  `generic.routing.carbon`, `tes.routing.carbon`) and settings of
-  `tes.routing.distance` 0.3.0 (`measure_input_bytes`) from
-  `plugins.available` and the pipelines;
+  `generic.routing.carbon`, `tes.routing.carbon`) from
+  `plugins.available` and the pipelines, and the settings that are new in
+  `tes.routing.distance` 0.3.0 from its `config` (`local_distance_km`,
+  `measure_input_bytes`, `measure_cache_ttl`, `measure_max_inputs`,
+  `measure_threads` and `measure_timeout`), which its version in 0.10.0
+  refuses;
 - with `single_attempt` removed, tasks of the listed clients fail over
   again, so every TES instance that refuses one gets its URLs: pause these
   clients, or limit their route to one TES instance, before rolling back;
