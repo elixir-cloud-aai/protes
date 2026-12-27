@@ -643,7 +643,14 @@ step would forward logical URLs unchanged.
 **Pipelines of clients:** a task that names a preset or an inline pipeline
 (see [Choices of clients](#choices-of-clients)) runs it instead of
 `plugins.pipeline`, so without the placement step it forwards logical URLs
-unchanged and its outputs aren't indexed. With client pipelines enabled,
+unchanged and its outputs aren't indexed.
+
+**Security requirement:** without the placement step, the separation of the
+users' directories is lost, too: URLs at a Node's storage reach the TES
+instance as the client wrote them, so any user who may choose such a
+pipeline or preset can read, overwrite or delete the objects in the
+directories of others, as far as the backends' storage credentials allow.
+proTES doesn't check this at startup. With client pipelines enabled, always
 put the step into `plugins.client_pipelines.prepend` too (it runs before
 every chosen pipeline, and clients can't remove it), and set
 `client_selectable: false` in the plugin's entry of `plugins.available`,
