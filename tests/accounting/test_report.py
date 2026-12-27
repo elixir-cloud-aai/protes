@@ -713,7 +713,13 @@ def test_aggregate_totals_emissions_complement_withheld(
         add(usage, "Y1", "yves", 1)
     task_ids = ["A1", "A2", "A3", "B1", "X1", "Y1"]
     for index, task_id in enumerate(task_ids[: 5 + without_co2e]):
-        estimates: dict[str, float] = {"energy_kwh": 0.5}
+        # only tasks with run time have estimates
+        estimates: dict[str, float] = {
+            "wall_seconds": 3600.0,
+            "cpu_core_seconds": 3600.0,
+            "ram_gb_seconds": 7200.0,
+            "energy_kwh": 0.5,
+        }
         if index < 5:
             estimates["g_co2e"] = 2.0
         usage.update_one({"_id": task_id}, {"$set": estimates})
@@ -895,6 +901,90 @@ def test_aggregate_totals_few_shares_withheld(
     assert aggregate["ram_gb_seconds"] is None
     assert aggregate["disk_gb_seconds"] == 0
     assert aggregate_totals(usage, min_tasks=4)["ram_gb_seconds"] == 32 * 3600.0
+
+
+@pytest.mark.parametrize(("with_ram", "withheld"), [(2, True), (0, False), (6, False)])
+def test_aggregate_totals_few_ram_not_derived(
+    mongo_client: MongoClient[dict[str, Any]], with_ram: int, withheld: bool
+) -> None:
+    """The estimates don't tell the RAM of few tasks that is withheld (#652).
+
+    With known power values, the energy minus that of the CPU cores would.
+    """
+    usage = mongo_client[DB]["usage"]
+    for number in range(10):
+        ram = 8 if number < with_ram else None
+        request(usage, f"T{number}", ram_gb=ram, footprint=factors())
+    aggregate = aggregate_totals(usage, min_tasks=5)
+    assert aggregate["cpu_core_seconds"] == 10 * 3600.0
+    for field in ("ram_gb_seconds", "energy_kwh", "g_co2e"):
+        assert (aggregate[field] is None) == withheld
+
+
+@pytest.mark.parametrize(
+    ("instances", "energy", "emissions"),
+    [
+        # three unknown numbers of core-seconds, and three sums
+        ([(10, 10.0, 100.0), (8, 20.0, 50.0), (1, 5.0, 200.0)], True, False),
+        ([(10, 10.0, 100.0), (8, 20.0, 50.0), (5, 5.0, 200.0)], True, True),
+        # one unknown number more than sums
+        (
+            [(10, 10.0, 100.0), (8, 20.0, 50.0), (6, 7.0, 70.0), (1, 5.0, 200.0)],
+            True,
+            True,
+        ),
+    ],
+)
+def test_aggregate_totals_solvable_instances(
+    mongo_client: MongoClient[dict[str, Any]],
+    instances: list[tuple[int, float, float]],
+    energy: bool,
+    emissions: bool,
+) -> None:
+    """Sums that could be solved for the few tasks of an instance are `None`."""
+    usage = mongo_client[DB]["usage"]
+    for index, (tasks, core, intensity) in enumerate(instances):
+        values = factors(power_per_core=core, carbon_intensity=intensity)
+        for number in range(tasks):
+            request(usage, f"T{index}-{number}", ram_gb=None, footprint=values)
+    aggregate = aggregate_totals(usage, min_tasks=5)
+    assert (aggregate["energy_kwh"] is not None) == energy
+    assert (aggregate["g_co2e"] is not None) == emissions
+
+
+def test_aggregate_totals_solvable_without_ram(
+    mongo_client: MongoClient[dict[str, Any]],
+) -> None:
+    """Other values for RAM don't hide few tasks if none requested RAM (#652)."""
+    usage = mongo_client[DB]["usage"]
+    for index, (tasks, values) in enumerate(
+        [
+            (10, factors()),
+            (8, factors(power_per_gb=1.0)),
+            (1, factors(power_per_core=20.0)),
+        ]
+    ):
+        for number in range(tasks):
+            request(usage, f"T{index}-{number}", ram_gb=None, footprint=values)
+    aggregate = aggregate_totals(usage, min_tasks=5)
+    assert aggregate["energy_kwh"] is None
+    assert aggregate["g_co2e"] is None
+
+
+@pytest.mark.parametrize(
+    ("cores", "withheld"),
+    [([8], True), ([None], True), ([8, None], True), ([], False), ([8] * 5, False)],
+)
+def test_aggregate_totals_few_multicore(
+    mongo_client: MongoClient[dict[str, Any]], cores: list[int | None], withheld: bool
+) -> None:
+    """The run time is `None` if it differs from the CPU for few tasks (#652)."""
+    usage = mongo_client[DB]["usage"]
+    for number, requested in enumerate([*[1] * 20, *cores]):
+        request(usage, f"T{number}", cpu_cores=requested)
+    aggregate = aggregate_totals(usage, min_tasks=5)
+    assert (aggregate["wall_seconds"] is None) == withheld
+    assert aggregate["cpu_core_seconds"] is not None
 
 
 def transfer(

@@ -1537,7 +1537,9 @@ are task detail, for the owner only (`GET /tasks/{id}/usage`). Totals hold
 the number of tasks with measured usage (`measured_tasks`), of those with
 checked CPU time (`measured_cpu_tasks`), and the sum of that time
 (`measured_cpu_seconds`); in the anonymous totals of admins, the sum is
-`null` if fewer than `min_aggregate_tasks` tasks have checked CPU time.
+`null` if fewer than `min_aggregate_tasks` tasks have checked CPU time, or
+if between 1 and `min_aggregate_tasks - 1` of them have any (more than 0
+seconds).
 proTES makes no usage-based estimate of energy or emissions.
 
 ### Execution reports

@@ -4,6 +4,7 @@ import time
 
 from pydantic import BaseModel, ValidationError
 import pytest
+import requests
 from tes.utils import UnmarshalError
 
 from pro_tes.utils.misc import (
@@ -156,6 +157,22 @@ def test_stored_output_url(url: str, expected: str) -> None:
             "https://h.example.org/a,https://t@h.example.org/b?sig=1",
             f"https://h.example.org/a,https://h.example.org/b?{REDACTED}",
         ),
+        # targets without scheme and host, as urllib3 quotes them
+        (
+            "Max retries exceeded with url: /b/in?token=abc (Caused by X)",
+            f"Max retries exceeded with url: /b/in?{REDACTED} (Caused by X)",
+        ),
+        # signatures that the pattern of URLs misses
+        (
+            'https://h/a#b?X-Amz-Signature=abc&X-Amz-Date=1 "c"?sig=d%2B&Signature=e',
+            f"https://h/a#b?X-Amz-Signature={REDACTED}&X-Amz-Date=1 "
+            f'"c"?sig={REDACTED}&Signature={REDACTED}',
+        ),
+        (
+            r'{"url": "https:\/\/h\/o?x-goog-signature=abc"}',
+            rf'{{"url": "https:\/\/h\/o?x-goog-signature={REDACTED}"}}',
+        ),
+        ("design=1 and assign sig: 2", "design=1 and assign sig: 2"),
     ],
 )
 def test_redact_urls(text: str, expected: str) -> None:
@@ -216,3 +233,17 @@ def test_error_text_other_errors() -> None:
     """Other errors keep their message, with URL queries redacted."""
     text = error_text(ValueError(f"bad {SIGNED}"))
     assert text == f"ValueError: bad https://bucket.s3.example.org/out?{REDACTED}"
+
+
+def test_error_text_of_requests() -> None:
+    """Connection errors of `requests` quote no signatures (#652)."""
+    # port 9 of the local host: refused at once
+    with pytest.raises(requests.ConnectionError) as info:
+        requests.get(
+            "http://127.0.0.1:9/b/in?X-Amz-Signature=5ec2e7&token=70cen", timeout=5
+        )
+    assert "5ec2e7" in str(info.value)
+    text = error_text(info.value)
+    assert f"/b/in?{REDACTED}" in text
+    assert "5ec2e7" not in text
+    assert "70cen" not in text

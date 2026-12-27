@@ -13,17 +13,27 @@ REDACTED = "<redacted>"
 # `strip_auth`. The scheme isn't matched, so that it doesn't matter what
 # precedes it (e.g., a color code, or `\nhttps://` in JSON)
 _USER_INFO = re.compile(r"(?P<http>https?)?://(?P<user>[^\s/?#\"<>]*@)", re.IGNORECASE)
-# HTTP(S) URLs in texts, wherever they occur, up to the query, and the query.
+# HTTP(S) URLs in texts, wherever they occur, up to the query, and the query;
+# also the targets that urllib3 (and so `requests`) quotes in the messages of
+# connection errors, without scheme and host (`... with url: /path?query`).
 # Whitespace, double quotes and angle brackets end a URL; single quotes
 # don't, as URLs may contain them, but one at the end of a query, with the
 # punctuation after it, is taken for the end of a quoted URL. The query is
 # optional, so that long runs of URLs without one are scanned in linear time
 _HTTP_URL = re.compile(
-    r"(https?://[^\s?#\"<>]*)(\?[^\s#\"<>]+)?",
+    r"((?:https?://|with url: /)[^\s?#\"<>]*)(\?[^\s#\"<>]+)?",
     re.IGNORECASE,
 )
 # Punctuation that may follow a URL in single quotes, and the closing quote
 _AFTER_URL = "',;:.)]}"
+# Parameters of signed URLs (S3, Google Cloud Storage, Azure) with their
+# values, for the forms of URLs that `_HTTP_URL` misses (e.g., with escaped
+# slashes, or a raw `#` in the path)
+_SIGNATURE = re.compile(
+    r"(?<![A-Z])((?:X-(?:Amz|Goog)-(?:Signature|Credential|Security-Token)"
+    r"|Signature|sig)=)[^\s&\"'<>\\]+",
+    re.IGNORECASE,
+)
 
 
 def has_credentials(url: str) -> bool:
@@ -94,7 +104,10 @@ def redact_urls(text: str) -> str:
 
     Queries of HTTP(S) URLs (e.g., the signatures of presigned URLs) are
     replaced by `?<redacted>`, wherever the URLs occur (e.g., in or directly
-    after other text or URLs); those of other URLs (e.g., `s3://` ones, whose
+    after other text or URLs), and in the messages of connection errors of
+    urllib3, which quote URLs without scheme and host. The values of the
+    parameters that sign URLs (e.g., `X-Amz-Signature`) are redacted
+    everywhere. Other queries, those of other URLs (e.g., `s3://` ones, whose
     object keys may contain `?`) are kept. HTTP(S) URLs lose their user
     info, other URLs only user info with a password (`user:password@`), as,
     e.g., `docker://image@sha256:...` names no user.
@@ -119,7 +132,8 @@ def redact_urls(text: str) -> str:
         _, quote, after = end.partition("'")
         return f"{match[1]}?{REDACTED}{quote}{after}"
 
-    return _HTTP_URL.sub(without_query, _USER_INFO.sub(without_user, text))
+    text = _HTTP_URL.sub(without_query, _USER_INFO.sub(without_user, text))
+    return _SIGNATURE.sub(rf"\g<1>{REDACTED}", text)
 
 
 def error_text(exc: Exception) -> str:

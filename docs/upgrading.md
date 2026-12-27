@@ -140,7 +140,7 @@ anonymous totals of admins, the sums are `null` over fewer estimated tasks
 than `min_aggregate_tasks`). Clients that refuse unknown fields need an
 update.
 
-**Anonymous totals withhold more sums (behaviour change):** in the totals
+**Anonymous totals withhold more sums (breaking change):** in the totals
 of admins (`aggregate` of `GET /usage`), `wall_seconds`,
 `cpu_core_seconds`, `ram_gb_seconds` and `disk_gb_seconds` can now be
 `null`, too: if between 1 and `min_aggregate_tasks` minus 1 tasks have a run

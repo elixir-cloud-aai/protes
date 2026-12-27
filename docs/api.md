@@ -310,19 +310,32 @@ for example, tasks at a TES instance without a carbon intensity): otherwise
 of those few tasks.
 
 More generally, a sum is `null` if between 1 and the minimum minus 1 tasks
-add to it, or make up its difference to another sum:
+add to it, or make up one of these differences to other sums:
 
 - `wall_seconds` and the resource-seconds, if only a few tasks have a run
-  time, or requested the resource (0 if none did);
+  time, or requested the resource (0 if none did); for CPU cores and RAM,
+  `energy_kwh` and `g_co2e` too, as they would tell the withheld sum at
+  known power values;
+- `wall_seconds`, if only a few tasks requested another number of CPU cores
+  than one, as `cpu_core_seconds` minus it would tell what they used;
 - `energy_kwh` and `g_co2e`, if only a few tasks with a run time have no
   energy estimate: otherwise the resource-seconds minus the energy, at the
   power values of the TES instances, would give the RAM that those few tasks
   requested; also if all but a few tasks have the same power values and PUE;
 - `g_co2e`, if all but a few tasks have the same carbon intensity;
+- `energy_kwh` and `g_co2e`, if the tasks ran with two different sets of
+  power values and PUE, and `g_co2e`, if with three of these and the carbon
+  intensity, one of them for only a few tasks: without requested RAM, the
+  core-seconds of each set could be solved for (tasks without an estimate
+  count as a set);
 - the sums of moved input data and `measured_cpu_seconds` (see below), by
   the same rule: for example, `located_input_bytes` if only a few tasks have
   inputs that were not located, as `input_bytes` minus it would give their
   bytes.
+
+Other combinations are not checked: an admin who knows more about the tasks
+than the totals tell (for example, that all but one requested two CPU cores)
+can still infer what single tasks used.
 
 ```json
 {
@@ -379,12 +392,13 @@ of tasks are always given, except `g_co2e_live_tasks` (see below):
   g_co2e_live_tasks`); so it is also `null` while live values are off.
 
 For example, at the default minimum of 5, with 6
-tasks with an estimate, 5 of them with a known site:
+tasks with an estimate, 5 of them with a known site, and all inputs located
+(`unsized_inputs` is `null` as only 2 tasks have inputs without a size):
 
 ```json
 "aggregate": {"withheld": false, "tasks": 132, ...,
-              "transfer_tasks": 6, "sized_inputs": 14, "unsized_inputs": 2,
-              "input_bytes": 31000000000, "located_input_bytes": 30000000000,
+              "transfer_tasks": 6, "sized_inputs": 14, "unsized_inputs": null,
+              "input_bytes": 31000000000, "located_input_bytes": 31000000000,
               "transfer_site_tasks": 5,
               "local_input_bytes": null, "cross_site_input_bytes": null}
 ```
