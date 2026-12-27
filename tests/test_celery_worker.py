@@ -127,6 +127,17 @@ def test_delay_queue_type() -> None:
     )
 
 
+def test_control_queue_not_exclusive() -> None:
+    """The worker's control queue isn't exclusive to its connection.
+
+    An exclusive one (the default since Celery 5.7) stays locked until the
+    broker notices that an earlier connection is gone, and the worker exits
+    instead of reconnecting.
+    """
+    mailbox = celery_worker.celery.control.mailbox  # type: ignore[attr-defined]
+    assert mailbox.get_queue("celery@worker").exclusive is False
+
+
 def test_scheduled_poll_delayed_in_broker() -> None:
     """A poll scheduled with a countdown goes to RabbitMQ's delay exchange.
 

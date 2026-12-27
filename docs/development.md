@@ -77,7 +77,10 @@ worker as before.
 `tests/smoke/plugins.sh` builds the image of the [recipe for
 plugins](plugin-images.md) from the app's image, with a test plugin
 (`tests/smoke/plugin/`, built with `python3 -m pip wheel`), restarts proTES
-and the Celery worker with it, and checks that the plugin tags new tasks.
+and the Celery worker with it, and checks that the plugin tags new tasks and
+that the worker calls its hooks: a new task runs in two stages
+(`on_stage_finished`), and its usage record has the plugin's note
+(`on_task_finished`).
 
 CI's `integration` job runs the app against real TES implementations in Docker
 Compose (`tests/integration/`): it creates, tracks and cancels tasks on Funnel

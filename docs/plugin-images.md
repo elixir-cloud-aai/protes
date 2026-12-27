@@ -216,7 +216,10 @@ image with a test plugin (`tests/smoke/plugin/`, which tags each new task),
 pinned by hash with `resolve.sh` and downloaded with `download.sh` (the
 plugin from a local directory, its dependencies from the package index, and
 pip itself too), checks that a wrong hash fails the build, runs proTES with
-it enabled, and checks that new tasks get its tag.
+it enabled, and checks that new tasks get its tag, and that the Celery
+worker calls the plugin's hooks for [finished
+stages](plugins.md#finished-stages) and [finished
+tasks](plugins.md#finished-tasks).
 
 The guide [Gateway images](https://foca-plugins.readthedocs.io/en/latest/gateway-images/)
 of foca-plugins uses the files of `examples/plugin-image/`: changes of the

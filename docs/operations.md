@@ -165,7 +165,11 @@ write and read the queues `protes` and `celery_delayed_0` to
 `celery_delayed_27` and `celery_delayed_delivery`, in its virtual host, in
 addition to the queues and exchanges that Celery always uses (`celery`,
 `celeryev`, `celery.pidbox`, `reply.celery.pidbox` and the queues of these
-exchanges).
+exchanges). An external RabbitMQ 4.3 or later must also permit transient
+non-exclusive queues, which it denies by default and which Celery uses to
+control workers: set
+`deprecated_features.permit.transient_nonexcl_queues = true` in its
+configuration (the bundled RabbitMQ has it).
 Workers log a warning when they start (`Exchange celery is a direct
 exchange and native delayed delivery do not support direct exchanges`): it
 is about the queue `celery` of earlier versions, which they still consume
@@ -243,7 +247,8 @@ task is tracked by one chain of polls (the stored task holds the identifier
 of its current poll and when it ran, `tracking`). When a worker starts, and
 then every `polling.max_wait` seconds, it resumes the tracking of stored
 unfinished tasks that were forwarded to a TES instance but haven't been
-polled for three times `polling.max_wait` seconds (or ever), e.g., because
+polled for three times `polling.max_wait` seconds (or ever; for new tasks,
+the time counts from when their TES instance was stored), e.g., because
 RabbitMQ lost its data. Upgrades and restarts of the workers therefore don't
 stop the tracking of tasks; they only delay their next polls. Tasks being
 canceled (`CANCELING`) are resumed too (for those canceled by versions before
