@@ -48,7 +48,6 @@ from pro_tes.events.delivery import (
 from pro_tes.events.event import TaskFinished
 from pro_tes.stages.history import with_earlier_stages
 from pro_tes.utils.db import TASK_DB, USAGE_COLLECTION
-from pro_tes.utils.misc import error_text
 
 logger = logging.getLogger(__name__)
 
@@ -182,7 +181,7 @@ def _store_notes(
     An answer `None` removes the plugin's earlier note (e.g., of an event
     delivered before); invalid answers are logged without content and
     dropped, keeping an earlier note (cf. :py:func:`note_json`). Errors of
-    MongoDB other than `ConnectionFailure` are logged only.
+    MongoDB other than `ConnectionFailure` are logged only, by type.
 
     Args:
         worker_id: Worker identifier of the task.
@@ -204,7 +203,10 @@ def _store_notes(
     except ConnectionFailure:
         raise
     except PyMongoError as exc:
-        logger.warning("[%s] Notes of plugins not kept: %s", worker_id, error_text(exc))
+        # the type only: messages of MongoDB may echo the update, with notes
+        logger.warning(
+            "[%s] Notes of plugins not kept: %s", worker_id, type(exc).__name__
+        )
 
 
 def check_task_event_stores() -> None:

@@ -20,7 +20,12 @@ from pymongo.errors import OperationFailure, ServerSelectionTimeoutError
 import pytest
 
 from pro_tes.accounting import Accounting, ExecutionReports
-from pro_tes.accounting.notes import NOTES_FIELD, served_notes, store_notes
+from pro_tes.accounting.notes import (
+    NOTES_FIELD,
+    note_key,
+    served_notes,
+    store_notes,
+)
 from pro_tes.accounting.report import task_usage
 from pro_tes.accounting.reports import shared_tool
 from pro_tes.accounting.tool import task_tool
@@ -258,7 +263,10 @@ def test_max_note_size_config() -> None:
 
 
 def test_store_notes(app: Any) -> None:
-    """Notes replace those of the same plugins; `None` removes; others stay."""
+    """Notes replace those of the same plugins; `None` removes; others stay.
+
+    One entry per plugin, under the hexadecimal UTF-8 of its identifier.
+    """
     with app.app.app_context():
         collection = usage()
         collection.insert_one({"_id": "T1", "user_id": "alice"})
@@ -266,6 +274,10 @@ def test_store_notes(app: Any) -> None:
         store_notes(collection, "T1", {"a.b": '{"x":3}', "d": None})
         record = collection.find_one({"_id": "T1"})
         assert record is not None
+        assert record[NOTES_FIELD] == {
+            "612e62": {"plugin": "a.b", "note": '{"x":3}'},
+            "63": {"plugin": "c", "note": '{"y":2}'},
+        }
         assert served_notes(record) == {"a.b": {"x": 3}, "c": {"y": 2}}
         store_notes(collection, "T1", {"c": None})
         record = collection.find_one({"_id": "T1"})
@@ -276,25 +288,32 @@ def test_store_notes(app: Any) -> None:
         assert collection.find_one({"_id": "NONE"}) is None
 
 
+def test_note_key() -> None:
+    """Keys of notes have no dots or `$`, and differ per plugin."""
+    keys = {note_key(plugin_id) for plugin_id in ("a.b", "a_b", "$a", "ü")}
+    assert len(keys) == 4
+    assert not any("." in key or "$" in key for key in keys)
+
+
 def test_served_notes_invalid(caplog: pytest.LogCaptureFixture) -> None:
-    """Invalid entries are left out; the last note of a plugin counts."""
+    """Invalid entries are left out."""
     record = {
         "_id": "T1",
-        NOTES_FIELD: [
-            {"plugin": "a", "note": '{"n":1}'},
-            {"plugin": "a", "note": '{"n":2}'},
-            {"plugin": "b", "note": f"{MARKER}"},
-            {"plugin": "c", "note": "[1]"},
-            {"plugin": 1, "note": "{}"},
-            {"plugin": "d", "note": {}},
-            "entry",
-        ],
+        NOTES_FIELD: {
+            note_key("a"): {"plugin": "a", "note": '{"n":2}'},
+            note_key("b"): {"plugin": "b", "note": f"{MARKER}"},
+            note_key("c"): {"plugin": "c", "note": "[1]"},
+            note_key("e"): {"plugin": "other", "note": "{}"},
+            "31": {"plugin": 1, "note": "{}"},
+            note_key("d"): {"plugin": "d", "note": {}},
+            "x": "entry",
+        },
     }
     assert served_notes(record) == {"a": {"n": 2}}
     assert "Invalid note of plugin 'b'" in caplog.text
     assert MARKER not in protes_logs(caplog)
     assert served_notes({}) == {}
-    assert served_notes({NOTES_FIELD: "x"}) == {}
+    assert served_notes({NOTES_FIELD: ["x"]}) == {}
 
 
 # Source
@@ -338,6 +357,12 @@ def test_notes_replaced_on_redelivery(
         "generic.metrics.label": {"grade": "D"},
         "other": {"other": True},
     }
+    record = usage().find_one({"_id": TASK_ID})
+    assert record is not None
+    assert sorted(entry["plugin"] for entry in record[NOTES_FIELD].values()) == [
+        "generic.metrics.label",
+        "other",
+    ]
     Noting.ANSWER = None
     run()
     assert notes() == {"other": {"other": True}}
@@ -431,7 +456,8 @@ def test_notes_database_error(
 
     monkeypatch.setattr(source, "store_notes", fail)
     run()
-    assert "Notes of plugins not kept" in caplog.text
+    assert "Notes of plugins not kept: OperationFailure" in caplog.text
+    assert MARKER not in protes_logs(caplog)
     document = tasks.find_one({"worker_id": ARGS["worker_id"]})
     assert document is not None
     assert isinstance(document["tracking"]["finished_notified"], float)

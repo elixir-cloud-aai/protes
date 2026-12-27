@@ -95,7 +95,10 @@ the worker refuse to start without it (see [Data of several
 users](plugins.md#data-of-several-users)); set
 `FOCA_PLUGINS_STORE_KEY_SECRET` (with the Helm chart,
 `pluginStore.existingSecret`) before enabling such a plugin. Instances of
-0.10.0 ignore the notes in records, and serve records without them.
+0.10.0 ignore the notes in records, and serve records without them; a
+worker of 0.10.0 that records a finished task again (for example, a retried
+poll) replaces its record without the notes, so stop all workers of 0.10.0
+before plugins leave notes that owners must not miss.
 
 **Estimates of energy and emissions (new settings, opt-in):** with
 `custom.accounting.footprint.enabled`, usage records of finishing tasks
