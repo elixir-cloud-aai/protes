@@ -65,6 +65,19 @@ What this changes:
   the image of proTES upgraded on top of FOCA 0.23.0's image, so it no
   longer upgrades system packages itself.
 
+**Celery 5.7 (no action needed for most setups):** the image has Celery
+5.7.0 with Kombu 5.7.0 (was 5.6.3 with 5.6.2). The task queues of proTES
+and their settings stay as they are. Celery 5.7 requires exactly
+`python-dateutil` 2.9.0.post0 (the image of 0.10.0 had 4.0.0): derived
+images whose plugins need a later version fail to resolve (see [Plugin
+images](plugin-images.md)).
+
+**Recipe for plugin images with uv 0.14:** `examples/plugin-image/` uses uv
+0.14.0 (was 0.13), which refuses wheels with several entries for the same
+path, and downloads that are larger than the size that the package index
+names. If a plugin is affected, rebuild its wheel, or correct the sizes
+that your index names.
+
 **Plugins learn when tasks finish (new hook and setting):** the Celery
 worker calls the optional hook `on_task_finished(event, store)` of loaded
 plugins once it stored the final state of a task that finished at its TES

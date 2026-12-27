@@ -165,7 +165,11 @@ write and read the queues `protes` and `celery_delayed_0` to
 `celery_delayed_27` and `celery_delayed_delivery`, in its virtual host, in
 addition to the queues and exchanges that Celery always uses (`celery`,
 `celeryev`, `celery.pidbox`, `reply.celery.pidbox` and the queues of these
-exchanges).
+exchanges). An external RabbitMQ 4.3 or later must also permit transient
+non-exclusive queues, which it denies by default and which Celery uses to
+control workers: set
+`deprecated_features.permit.transient_nonexcl_queues = true` in its
+configuration (the bundled RabbitMQ has it).
 Workers log a warning when they start (`Exchange celery is a direct
 exchange and native delayed delivery do not support direct exchanges`): it
 is about the queue `celery` of earlier versions, which they still consume
