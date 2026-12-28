@@ -27,9 +27,10 @@ which pick the TES instance to run it on (or change the request), forwards it
 there and tracks its state. By default, tasks go to a random TES instance,
 for load balancing, without third-party location lookups; plugins (e.g.,
 the routing plugins of foca-plugins, which the image contains) route tasks to
-the TES instance closest to their input data (an opt-in, as it uses lookup
-services), or serve access control, request processing or validation, or the selection of
-instances by data use restrictions and client preferences.
+the TES instance closest to their input data (an opt-in, as it needs a GeoIP
+database or lookup services), or serve access control, request processing or
+validation, or the selection of instances by data use restrictions and client
+preferences.
 Run it with Docker Compose or deploy it to Kubernetes with its Helm chart.
 <!-- --8<-- [end:synopsis] -->
 
