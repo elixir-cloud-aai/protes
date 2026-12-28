@@ -34,6 +34,8 @@ and inputs without a size are only counted. The site of the task is unknown
 - the backend that ran it is no candidate the plugin listed (e.g., ranked
   17th or later) or has no location;
 - a later call of the route phase ordered the backends again;
+- the route has fewer candidates than the plugin listed, so that their
+  positions differ;
 - the client chose backends, which may change the order after routing.
 
 Tasks that the plugin didn't measure (other pipelines, measurement off, the
@@ -138,17 +140,20 @@ def _measured_call(provenance: Mapping[str, Any]) -> tuple[Mapping[str, Any], bo
     return {}, False
 
 
-def _backend_position(provenance: Mapping[str, Any]) -> int | None:
+def _backend_position(provenance: Mapping[str, Any], listed: int) -> int | None:
     """Get the position of the backend that ran a task among the candidates.
 
     Args:
         provenance: Provenance of the task.
+        listed: Number of candidates that the plugin listed.
 
     Returns:
         The position (from 0) of the backend of the last accepted attempt in
         the route's `candidates_out`; `None` if no attempt was accepted, the
-        backend is no candidate, or the client's backend selection may
-        have changed the order after the route phase (`selection`).
+        backend is no candidate, the route has fewer candidates than
+        `listed` (it isn't the one that the plugin returned), or the client's
+        backend selection may have changed the order after the route phase
+        (`selection`).
     """
     if provenance.get("selection") is not None:
         return None
@@ -162,7 +167,7 @@ def _backend_position(provenance: Mapping[str, Any]) -> int | None:
         for attempt in attempts
         if isinstance(attempt, Mapping) and attempt.get("outcome") == ACCEPTED
     ]
-    if not accepted or accepted[-1] not in candidates:
+    if not accepted or accepted[-1] not in candidates or len(candidates) < listed:
         return None
     return candidates.index(accepted[-1])
 
@@ -201,7 +206,7 @@ def input_transfer_estimate(provenance: Any) -> dict[str, int | None] | None:
     ):
         return None
     local: int | None = None
-    position = None if reordered else _backend_position(provenance)
+    position = None if reordered else _backend_position(provenance, len(local_list))
     # without sizes, the bytes near the backend say nothing about the site
     if sized and position is not None and position < len(local_list):
         local = _count(local_list[position])

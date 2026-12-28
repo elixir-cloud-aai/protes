@@ -136,14 +136,14 @@ class SingleAttemptRun:
     collection: Collection[dict[str, Any]]
     key: str | None
 
-    def choose(self, run: PipelineRun, candidates: Sequence[Backend]) -> list[Backend]:
+    def choose(self, candidates: Sequence[Backend]) -> list[Backend]:
         """Keep the first candidate that did not refuse the task before.
 
-        Records the kept candidate as the run's route (`candidates_out` of
-        its provenance).
+        The run's route (`candidates_out` of its provenance) stays as the
+        `route` phase left it: annotations of routing plugins refer to the
+        positions in it (cf. :py:mod:`pro_tes.accounting.transfer`).
 
         Args:
-            run: Pipeline run of the request.
             candidates: Candidates of the `route` phase, in order; not empty.
 
         Returns:
@@ -160,9 +160,7 @@ class SingleAttemptRun:
             )
             self.clear()
             left = list(candidates)
-        chosen = left[:1]
-        run.candidates_out = [backend.id for backend in chosen]
-        return chosen
+        return left[:1]
 
     def record_refusals(self, run: PipelineRun) -> None:
         """Record the TES instances that did not accept the task.

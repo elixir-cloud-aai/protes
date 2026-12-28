@@ -259,7 +259,8 @@ stage, to the same TES instance (see [Finished
 stages](plugins.md#finished-stages)).
 Nothing changes without such a plugin. With one, new tasks get the field
 `stages`, and a cancel request is stored as `tracking.cancel_requested`
-first (see [Task stages](operations.md#task-stages)); tasks created
+first (see [Task stages](operations.md#task-stages)); new tasks that
+finish at once are `UNKNOWN` until their first poll; tasks created
 before get no stages. Workers of 0.10.0 don't know stages: they would
 finish such a task with its first stage and never ask the plugins, so stop
 all of them before a plugin with the hook is enabled. API instances of

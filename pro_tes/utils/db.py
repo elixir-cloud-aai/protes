@@ -318,6 +318,7 @@ class DbDocumentConnector:
         self,
         root: str,
         projection: Mapping[str, Any] | None = None,
+        fields: Mapping[str, Any] | None = None,
         **kwargs: object,
     ) -> DbDocument:
         """Insert or update fields in(to) the same root (object) field.
@@ -327,6 +328,8 @@ class DbDocumentConnector:
             projection: A projection object indicating which fields of the
                 document to return. By default, all fields except the MongoDB
                 identifier `_id` and the provenance are returned.
+            fields: Other fields of the document to set in the same write (by
+                dotted path).
             **kwargs: Key-value pairs of fields to insert/update.
 
         Returns:
@@ -336,7 +339,12 @@ class DbDocumentConnector:
             projection = TASK_PROJECTION
         document_unvalidated = self.collection.find_one_and_update(
             {"worker_id": self.worker_id},
-            {"$set": {".".join([root, key]): value for (key, value) in kwargs.items()}},
+            {
+                "$set": {
+                    **(fields or {}),
+                    **{f"{root}.{key}": value for key, value in kwargs.items()},
+                }
+            },
             projection=projection,
             return_document=ReturnDocument.AFTER,
         )

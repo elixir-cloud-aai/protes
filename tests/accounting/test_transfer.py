@@ -153,6 +153,17 @@ def test_estimate_without_candidates(route: Any) -> None:
     assert input_transfer_estimate(provenance(route=route)) == estimate(None)
 
 
+def test_estimate_route_shortened() -> None:
+    """With fewer candidates than the plugin listed, the site is unknown.
+
+    The position of a backend among them isn't the one in the plugin's list.
+    """
+    route = {"candidates_in": CANDIDATES, "candidates_out": ["tes-b"]}
+    assert input_transfer_estimate(
+        provenance(accepted="tes-b", route=route)
+    ) == estimate(None)
+
+
 def test_estimate_invalid_attempts() -> None:
     """Without valid attempts, the site is unknown."""
     assert input_transfer_estimate(provenance(attempts=None)) == estimate(None)
