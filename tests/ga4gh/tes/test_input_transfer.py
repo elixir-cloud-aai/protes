@@ -29,9 +29,12 @@ from tests.ga4gh.tes.conftest import (
     TASK,
     FakeBackend,
     PluginClient,
+    relayed,
     stored,
 )
 from tests.ga4gh.tes.test_plugins import step
+from tests.ga4gh.tes.test_service_clients import client_headers
+from tests.ga4gh.tes.test_single_attempt import TAG, single_overlay
 
 # Bytes of the located inputs near each backend of `BACKENDS`, in order
 LOCAL = [700, 100]
@@ -101,6 +104,37 @@ def test_estimate_of_backend_that_ran_task(
         "local_input_bytes": local,
         "cross_site_input_bytes": 1000 - local,
     }
+
+
+@pytest.mark.parametrize(("refusing", "local"), [(False, 700), (True, 100)])
+def test_estimate_of_single_attempt(
+    with_plugins: PluginClient,
+    backend: type[FakeBackend],
+    mongo_client: MongoClient[dict[str, Any]],
+    refusing: bool,
+    local: int,
+) -> None:
+    """So they are for clients whose tasks go to one backend per request.
+
+    Also for a retry that skips the backend that refused the task (#651).
+    """
+    client = with_plugins(
+        {PLUGIN_ID: Measure},
+        pipeline=[step(PLUGIN_ID)],
+        config_overlay=single_overlay(),
+    )
+    request: dict[str, Any] = {
+        "json": {**TASK, "tags": {TAG: "task-1"}},
+        "headers": client_headers(),
+    }
+    if refusing:
+        backend.failing.add(BACKENDS[0])
+        assert client.post(f"{BASE_PATH}/tasks", **request).status_code == 503
+    estimate = finish(mongo_client, client.post(f"{BASE_PATH}/tasks", **request))
+    assert [url for url, _ in relayed(backend)] == [BACKENDS[refusing]]
+    assert estimate is not None
+    assert estimate["local_input_bytes"] == local
+    assert estimate["cross_site_input_bytes"] == 1000 - local
 
 
 def test_estimate_with_preset(
