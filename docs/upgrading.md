@@ -18,51 +18,47 @@ images tagged by date, on FOCA 0.12 ([From versions before
 
 **In this order** (the details are in the paragraphs below):
 
-1. **Before the upgrade, while 0.10.0 runs:**
-    - Create the key secret of the plugin store if you will enable a plugin
+1. **Before the upgrade, while 0.10.0 runs, prepare:**
+    - **The key secret of the plugin store**, if you will enable a plugin
       that has the hook `on_task_finished` or `on_stage_finished` and
-      declares stored data (`data_stored`): **the app and the worker don't
-      start without it.** Set `FOCA_PLUGINS_STORE_KEY_SECRET` for both; with
-      the Helm chart, name a Secret with the key `store-key-secret` in
-      `pluginStore.existingSecret`. No plugin in the image has these hooks.
-    - Prepare clients that read the totals of admins (`aggregate` of
-      `GET /usage`) for `null` in `wall_seconds`, `cpu_core_seconds`,
-      `ram_gb_seconds` and `disk_gb_seconds`.
-    - If service clients choose pipelines for users, check that global role
-      rules grant the needed roles to these users.
-    - Resolve the plugins of derived images again, and rebuild the images on
-      that of 0.11.0.
-    - Render the new Helm chart with your values (`helm template`): it
-      refuses some values that the chart of 0.10.0 accepted.
-    - If your config sets `security.access_control.policies_revision: 2`,
-      remove it in the same change as the new image.
+      declares stored data (`data_stored`), with its store on: **the app and
+      the worker don't start without it.** No plugin in the image has these
+      hooks. With the Helm chart, create a Secret with the key
+      `store-key-secret`. Don't set it yet: with it, plugins no longer find
+      the entries that they stored under keys derived from users without it
+      (for example, the location index of the data placement plugin).
+    - **Clients of `GET /usage`:** in the totals of admins (`aggregate`),
+      `wall_seconds`, `cpu_core_seconds`, `ram_gb_seconds` and
+      `disk_gb_seconds` can be `null` now. Clients that refuse unknown fields
+      need an update, too.
+    - **Clients that read output URLs from task logs**, alerts that match log
+      messages, and admin scripts that name users without the namespace of
+      their issuer.
+    - **Service clients that choose pipelines for users:** check that global
+      role rules grant the needed roles to these users.
+    - **Derived images:** resolve their plugins again, and rebuild them on the
+      image of 0.11.0.
+    - **Values of the Helm chart:** render the new chart with them (`helm
+      template`), as it refuses some values that the chart of 0.10.0
+      accepted.
 2. **Stop all workers of 0.10.0, then its API instances** (for example, scale
    both to zero). The polls of running tasks wait in the queue. A rolling
-   upgrade works, too, but instances of 0.10.0 that still run give no events
-   and no stages, give admins sums that 0.11.0 withholds, and keep signed
-   URLs in the logs of tasks that they finish.
-3. **Start 0.11.0 with your config of 0.10.0.**
+   upgrade is possible, except if you ran the data placement plugin's 0.1.0,
+   or can't remove `policies_revision: 2` (see step 3). But instances of
+   0.10.0 that still run give no events and no stages, give admins sums that
+   0.11.0 withholds, check pipelines that service clients choose for users
+   against the client's roles only, and keep signed URLs in the logs of tasks
+   that they finish.
+3. **Start 0.11.0 with your config of 0.10.0**, with these changes only:
+    - without `security.access_control.policies_revision: 2`, if you set it;
+    - with `shared_work_dir: true` for the data placement plugin, if you ran
+      its 0.1.0 and want to keep the shared layout.
 4. **Once no instance of 0.10.0 runs anymore, add the new settings** that you
-   need, and the plugins that use them.
-
-**Energy labels aren't in the image:** 0.11.0 has what a plugin needs to
-leave an energy label in the usage record of a task (see [Notes for the
-owner](plugins.md#notes-for-the-owner)), but no plugin that makes one. That
-plugin comes with foca-plugins 0.7.0, for a derived image (see [Plugin
-images](plugin-images.md)).
-
-**Known limit of the totals of admins:** an admin can compare the totals of
-two time ranges. If the ranges differ by a few tasks only, the difference
-tells what these tasks used, although each total covers enough tasks (see
-[Usage](api.md#usage) and
-[#659](https://github.com/elixir-cloud-aai/protes/issues/659)).
-
-**New settings and rolling upgrades:** instances of 0.10.0 refuse to start
-with the settings that are new in this version (listed under "Rolling back
-to 0.10.0" below). Upgrade first, with the config of 0.10.0 (but see the
-policies' revision under "New endpoint and rule" below), and add new
-settings to a config that instances of 0.10.0 share only once none of them
-runs anymore.
+   need (0.10.0 refuses to start with them; they are listed under "Rolling
+   back to 0.10.0" below), the key secret (`FOCA_PLUGINS_STORE_KEY_SECRET`
+   for the app and the worker; with the Helm chart,
+   `pluginStore.existingSecret`), and the plugins that need them. Restart the
+   app and the worker together.
 
 **FOCA 0.24 (all deployments):** proTES now requires FOCA 0.24.0, on the
 FOCA 0.24.0 image, with the release train `foca-plugins` 0.6.0 (was 0.4.0;
@@ -162,6 +158,13 @@ worker of 0.10.0 that records a finished task again (for example, a retried
 poll) replaces its record without the notes, so stop all workers of 0.10.0
 before plugins leave notes that owners must not miss.
 
+**Energy labels aren't in the image:** 0.11.0 has what a plugin needs to
+leave an energy label in the usage record of a task (see [Notes for the
+owner](plugins.md#notes-for-the-owner)), but no plugin that makes one. The
+plugins for that come with foca-plugins 0.7.0 (see
+[foca-plugins#189](https://github.com/elixir-cloud-aai/foca-plugins/issues/189)),
+for a derived image (see [Plugin images](plugin-images.md)).
+
 **Estimates of energy and emissions (new settings, opt-in):** with
 `custom.accounting.footprint.enabled`, usage records of finishing tasks
 hold an allocation-based estimate of their energy and emissions, from the
@@ -199,8 +202,8 @@ anymore.
 tasks of `g_co2e_tasks` whose estimate used a live carbon intensity; 0
 without estimates; in the
 anonymous totals of admins, the sums are `null` over fewer estimated tasks
-than `min_aggregate_tasks`). Clients that refuse unknown fields need an
-update.
+than `min_aggregate_tasks`, and so is `g_co2e_live_tasks`, also while live
+values are off). Clients that refuse unknown fields need an update.
 
 **Anonymous totals withhold more sums (breaking change):** in the totals
 of admins (`aggregate` of `GET /usage`), `wall_seconds`,
@@ -211,6 +214,12 @@ another number of CPU cores than one). In 0.10.0, such sums told what those few
 tasks used. The new sums follow the same rule, also for the differences
 between sums (see [Usage](api.md#usage)). Clients that read these totals
 must handle `null`; the totals of callers' own tasks don't change.
+
+**Known limit of the totals of admins:** an admin can compare the totals of
+two time ranges. If the ranges differ by a few tasks only, the difference
+tells what these tasks used, although each total covers enough tasks (see
+[Usage](api.md#usage) and
+[#659](https://github.com/elixir-cloud-aai/protes/issues/659)).
 
 **New endpoint and rule:** `GET /tasks/{id}/usage` serves the record of a
 task to its owner (rule `owners-get-task-usage`). The rules of the base
@@ -478,27 +487,34 @@ start:
   remove values that it doesn't know (for example, `protes.extraVolumes`, see
   above).
 
-**What a rollback loses:**
-
-- Owners can't get the usage records of single tasks anymore, with their
-  estimates and notes, as 0.10.0 has no `GET /tasks/{id}/usage`. The stored
-  records stay, but a worker of 0.10.0 that records a task again replaces its
-  record without the new fields, for good.
-- Tasks that finish on 0.10.0 get no estimates and no notes, also not after
-  the next upgrade.
-- Tasks in a stage end with that stage: no further stage is sent, so the
-  result of such a task may be incomplete.
-- Admins get sums again that 0.11.0 withholds, and tasks that finish keep
-  signed output URLs in their logs.
-- Pipelines that service clients choose for users are checked against the
-  client's roles only.
-
 The stored rules stay at revision 2: instances of 0.10.0 (revision 1)
 keep them, and their extra rule `owners-get-task-usage` does nothing
-there, so `policies_force` isn't needed. `GET /tasks/{id}/usage` gives
-`404 Not Found` on 0.10.0. Usage records keep their estimates and the new
-fields, which 0.10.0 ignores; records of tasks that finish on 0.10.0 have
-none.
+there, so `policies_force` isn't needed.
+
+**What a rollback loses:**
+
+- **Usage records of single tasks:** 0.10.0 has no `GET /tasks/{id}/usage`
+  (`404 Not Found`), so owners can't get estimates and notes anymore. Stored
+  records keep them, unless a worker of 0.10.0 records the task again (for
+  example, after a retried poll): it replaces the record without them, for
+  good. Tasks that finish on 0.10.0 never get any.
+- **Stages:** tasks end with their current stage. No further stage is sent,
+  so the result of such a task may be incomplete, and executor logs that a
+  plugin would have hidden become visible to the owner.
+- **The data placement plugin, with the separation of its users:** URLs in
+  the logical work dir are forwarded as they are, and tasks don't find
+  objects in the directories of their owners. URLs at a Node's storage
+  aren't mapped into these directories either, so any user can read,
+  overwrite or delete the objects of others there, as far as the backends'
+  storage credentials allow. Before you roll back, pause the clients that
+  use the plugin, or remove these credentials.
+- **Checks of what clients choose for users:** pipelines that service
+  clients choose for users are checked against the client's roles only.
+- **Protection of totals and logs:** admins get sums again that 0.11.0
+  withholds, and signed URLs are kept in the logs of tasks and may appear in
+  log messages.
+- **Security fixes** of the image and its dependencies (listed in the
+  [release notes](releases/0.11.0.md#security)).
 
 **Tested TES implementations:** CI tested this release against Funnel
 0.12.3 (TES 1.1, by the label `tes.version` and from its service info),
