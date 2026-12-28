@@ -16,6 +16,47 @@ images tagged by date, on FOCA 0.12 ([From versions before
 
 ## To version 0.11.0
 
+**In this order** (the details are in the paragraphs below):
+
+1. **Before the upgrade, while 0.10.0 runs:**
+    - Create the key secret of the plugin store if you will enable a plugin
+      that has the hook `on_task_finished` or `on_stage_finished` and
+      declares stored data (`data_stored`): **the app and the worker don't
+      start without it.** Set `FOCA_PLUGINS_STORE_KEY_SECRET` for both; with
+      the Helm chart, name a Secret with the key `store-key-secret` in
+      `pluginStore.existingSecret`. No plugin in the image has these hooks.
+    - Prepare clients that read the totals of admins (`aggregate` of
+      `GET /usage`) for `null` in `wall_seconds`, `cpu_core_seconds`,
+      `ram_gb_seconds` and `disk_gb_seconds`.
+    - If service clients choose pipelines for users, check that global role
+      rules grant the needed roles to these users.
+    - Resolve the plugins of derived images again, and rebuild the images on
+      that of 0.11.0.
+    - Render the new Helm chart with your values (`helm template`): it
+      refuses some values that the chart of 0.10.0 accepted.
+    - If your config sets `security.access_control.policies_revision: 2`,
+      remove it in the same change as the new image.
+2. **Stop all workers of 0.10.0, then its API instances** (for example, scale
+   both to zero). The polls of running tasks wait in the queue. A rolling
+   upgrade works, too, but instances of 0.10.0 that still run give no events
+   and no stages, give admins sums that 0.11.0 withholds, and keep signed
+   URLs in the logs of tasks that they finish.
+3. **Start 0.11.0 with your config of 0.10.0.**
+4. **Once no instance of 0.10.0 runs anymore, add the new settings** that you
+   need, and the plugins that use them.
+
+**Energy labels aren't in the image:** 0.11.0 has what a plugin needs to
+leave an energy label in the usage record of a task (see [Notes for the
+owner](plugins.md#notes-for-the-owner)), but no plugin that makes one. That
+plugin comes with foca-plugins 0.7.0, for a derived image (see [Plugin
+images](plugin-images.md)).
+
+**Known limit of the totals of admins:** an admin can compare the totals of
+two time ranges. If the ranges differ by a few tasks only, the difference
+tells what these tasks used, although each total covers enough tasks (see
+[Usage](api.md#usage) and
+[#659](https://github.com/elixir-cloud-aai/protes/issues/659)).
+
 **New settings and rolling upgrades:** instances of 0.10.0 refuse to start
 with the settings that are new in this version (listed under "Rolling back
 to 0.10.0" below). Upgrade first, with the config of 0.10.0 (but see the
@@ -436,6 +477,21 @@ start:
 - with the Helm chart, roll back to the chart of 0.10.0 as well, and
   remove values that it doesn't know (for example, `protes.extraVolumes`, see
   above).
+
+**What a rollback loses:**
+
+- Owners can't get the usage records of single tasks anymore, with their
+  estimates and notes, as 0.10.0 has no `GET /tasks/{id}/usage`. The stored
+  records stay, but a worker of 0.10.0 that records a task again replaces its
+  record without the new fields, for good.
+- Tasks that finish on 0.10.0 get no estimates and no notes, also not after
+  the next upgrade.
+- Tasks in a stage end with that stage: no further stage is sent, so the
+  result of such a task may be incomplete.
+- Admins get sums again that 0.11.0 withholds, and tasks that finish keep
+  signed output URLs in their logs.
+- Pipelines that service clients choose for users are checked against the
+  client's roles only.
 
 The stored rules stay at revision 2: instances of 0.10.0 (revision 1)
 keep them, and their extra rule `owners-get-task-usage` does nothing

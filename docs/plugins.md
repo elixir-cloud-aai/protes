@@ -555,8 +555,8 @@ plugins:
 ### Data placement (opt-in)
 
 The image also contains the data placement plugin of foca-plugins,
-`tes.data.placement` (distribution `foca-plugin-tes-data-placement`, since
-proTES 0.11.0; experimental), which is not enabled. It gives workflow
+`tes.data.placement` (distribution `foca-plugin-tes-data-placement`;
+experimental), which is not enabled. It gives workflow
 engines one **logical work dir** (a URL prefix, for example `s3://work/`)
 across the storage of several Nodes, and keeps a **location index**: it
 records at which Node's storage each output of a task was written (when a
