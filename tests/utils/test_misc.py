@@ -251,7 +251,7 @@ def test_error_text_of_requests(monkeypatch: pytest.MonkeyPatch) -> None:
         session.trust_env = False  # no proxy
         with pytest.raises(requests.ConnectionError) as info:
             session.get(
-                "http://h.example.org/b/in?X-Amz-Signature=5ec2e7&token=70cen",
+                "https://h.example.org/b/in?X-Amz-Signature=5ec2e7&token=70cen",
                 timeout=5,
             )
     assert "5ec2e7" in str(info.value)
