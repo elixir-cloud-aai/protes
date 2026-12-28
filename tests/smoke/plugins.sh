@@ -6,7 +6,10 @@
 # build), builds the image derived from
 # the app's image with the recipe, restarts proTES and the Celery worker with
 # it and the plugin enabled (`plugins.yaml`), and checks that a new task gets
-# the plugin's tag. Run it from the repository
+# the plugin's tag, and that the worker calls the plugin's hooks: the task runs
+# in two stages (`on_stage_finished`), of which the owner sees the end of the
+# last one only, and its usage record has the plugin's note
+# (`on_task_finished`). Run it from the repository
 # root, with `COMPOSE_FILE` set as for `check.sh` and the base URL of the TES
 # API as argument (default `http://localhost:8080/ga4gh/tes/v1`); the base
 # image is `PROTES_IMAGE` (default `protes:local`, built by Compose), the
@@ -85,4 +88,33 @@ if ! jq -e '.tags["smoke.plugin"] == "ran"' <<< "${task}" > /dev/null; then
   echo "::error::Task ${id} has no tag of the test plugin: ${task}"
   exit 1
 fi
-echo "Plugin smoke test passed"
+
+# The fake TES instance finishes each stage at once, before proTES first reads
+# its state back; the owner still sees no final state before the last stage
+# (the only one that the provenance names in `stages`) has ended
+state=""
+for _ in {1..60}; do
+  state="$(request "${api}/tasks/${id}" | jq -r .state)"
+  case "${state}" in
+    UNKNOWN | QUEUED | INITIALIZING | RUNNING) sleep 1 ;;
+    *) break ;;
+  esac
+done
+stages="$(request "${api}/tasks/${id}/provenance" | jq -c '[.stages[]?.name]')"
+if [ "${state}" != "COMPLETE" ] || [ "${stages}" != '["second"]' ]; then
+  echo "::error::Task ${id} is ${state} with the later stages ${stages}, expected COMPLETE with [\"second\"]"
+  exit 1
+fi
+# The plugins are told once the final state is stored, so the note may come later
+usage=""
+for _ in {1..30}; do
+  usage="$(request "${api}/tasks/${id}/usage")"
+  if jq -e '.plugin_notes["smoke.tag"] == {"state": "COMPLETE"}' \
+    <<< "${usage}" > /dev/null; then
+    echo "Plugin smoke test passed"
+    exit 0
+  fi
+  sleep 1
+done
+echo "::error::Usage of task ${id} has no note of the test plugin: ${usage}"
+exit 1

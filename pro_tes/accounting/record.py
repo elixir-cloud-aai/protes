@@ -19,7 +19,6 @@ from pro_tes.accounting.measured import (
     measured_usage,
     tool_index,
 )
-from pro_tes.accounting.notes import NOTES_FIELD
 from pro_tes.accounting.tool import TAG_KEYS, task_tool
 from pro_tes.accounting.transfer import (
     ESTIMATE,
@@ -385,27 +384,24 @@ def record_usage(
         plugins=plugins,
         measure=full,
     )
-    earlier = usage.find_one(
-        {"_id": record["_id"]},
-        projection={FIELD: True, CPU_FIELD: True, NOTES_FIELD: True},
-    )
-    if earlier is not None and NOTES_FIELD in earlier:
-        # notes of plugins on the finished task (cf. :py:mod:`pro_tes.events`)
-        record[NOTES_FIELD] = earlier[NOTES_FIELD]
-    # the logs of the view `FULL` had the values, if any
-    if (
-        record[FIELD] is None
-        and not full
-        and earlier is not None
-        and earlier.get(FIELD) is not None
-    ):
-        record[FIELD] = earlier[FIELD]
-        record[CPU_FIELD] = earlier.get(CPU_FIELD)
+    # the logs of the view `FULL` had the measured usage, if any: that of an
+    # earlier record is kept
+    kept = (FIELD, CPU_FIELD) if record[FIELD] is None and not full else ()
+    # one write of the fields of the record only, not a replacement: the notes
+    # of plugins on the finished task (cf. :py:mod:`pro_tes.events`) stay, also
+    # those that another run of the poll stores meanwhile
+    update = {
+        "$set": {
+            key: value for key, value in record.items() if key not in ("_id", *kept)
+        }
+    }
+    if kept:
+        update["$setOnInsert"] = {key: record[key] for key in kept}
     if record["timed"]:
-        usage.replace_one({"_id": record["_id"]}, record, upsert=True)
+        usage.update_one({"_id": record["_id"]}, update, upsert=True)
         return
     try:
         usage.insert_one(record)
     except DuplicateKeyError:
         # the filter keeps a timed record: an untimed one is then dropped
-        usage.replace_one({"_id": record["_id"], "timed": {"$ne": True}}, record)
+        usage.update_one({"_id": record["_id"], "timed": {"$ne": True}}, update)

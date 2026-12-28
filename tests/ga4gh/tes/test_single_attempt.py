@@ -160,7 +160,7 @@ def test_retry_skips_refusing(
     """A retry of the same task skips the TES instance that refused it.
 
     The record is cleared once a TES instance accepted the task, and the
-    provenance has the single attempt, and the single candidate.
+    provenance has the whole route, and the single attempt.
     """
     backend.failing.add(BACKENDS[0])
     assert post(service_client).status_code == 503
@@ -172,7 +172,7 @@ def test_retry_skips_refusing(
     assert [
         (attempt["backend"], attempt["outcome"]) for attempt in provenance["attempts"]
     ] == [(BACKENDS[1], "accepted")]
-    assert provenance["route"]["candidates_out"] == [BACKENDS[1]]
+    assert provenance["route"]["candidates_out"] == BACKENDS
 
 
 def test_all_refused_starts_over(
@@ -236,7 +236,7 @@ def test_accepted_first(
     assert mongo_client[DB][SKIP_COLLECTION].count_documents({}) == 0
     provenance = stored(mongo_client, response.get_json()["id"])["provenance"]
     assert provenance["route"]["candidates_in"] == BACKENDS
-    assert provenance["route"]["candidates_out"] == [BACKENDS[0]]
+    assert provenance["route"]["candidates_out"] == BACKENDS
     assert len(provenance["attempts"]) == 1
 
 
@@ -395,13 +395,11 @@ def test_skip_key() -> None:
     assert all(len(key) == 64 for key in keys)
 
 
-def test_choose_records_route() -> None:
-    """The kept candidate is the run's route."""
-    run: Any = SimpleNamespace(candidates_out=[])
+def test_choose_without_key() -> None:
+    """Without a record, the first candidate is kept."""
     backends = [Backend(id=url, url=url) for url in BACKENDS]
     handling = SingleAttemptRun(collection=FailingCollection(), key=None)  # type: ignore[arg-type]
-    assert handling.choose(run, backends) == backends[:1]
-    assert run.candidates_out == BACKENDS[:1]
+    assert handling.choose(backends) == backends[:1]
 
 
 # Configuration

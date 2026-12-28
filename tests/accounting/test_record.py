@@ -12,6 +12,7 @@ import pytest
 import tes
 
 from pro_tes.accounting import Accounting, record_usage, usage_record
+from pro_tes.accounting.notes import served_notes, store_notes
 from tests.accounting.test_transfer import estimate, provenance
 
 NOW = datetime(2026, 11, 13, 12, 0, tzinfo=UTC)
@@ -480,6 +481,47 @@ def test_record_usage_untimed_keeps_timed(
     (stored,) = usage.find()
     assert stored["timed"]
     assert stored["wall_seconds"] == 3600.0
+
+
+class NotedMeanwhile:
+    """Records whose notes another run of the poll stores before each write."""
+
+    def __init__(self, usage: Collection[dict[str, Any]]) -> None:
+        """Wrap the collection of the records."""
+        self.usage = usage
+
+    def __getattr__(self, name: str) -> Any:
+        """Get a method of the collection, noting first if it writes."""
+        if not name.startswith("find"):
+            store_notes(self.usage, "TASK01", {"label": '{"grade":"C"}'})
+        return getattr(self.usage, name)
+
+
+@pytest.mark.parametrize("timed", [True, False])
+def test_record_usage_keeps_notes_stored_meanwhile(
+    collections: tuple[Collection[dict[str, Any]], Collection[dict[str, Any]]],
+    timed: bool,
+) -> None:
+    """A note stored while a task is recorded again isn't lost.
+
+    E.g., by another run of the poll that finishes the task: the record of the
+    later run replaces all but the notes.
+    """
+    tasks, usage = collections
+    hour = START + timedelta(hours=1)
+    logs = [tes.TaskLog(start_time=START, end_time=hour)] if timed else []
+    noted: Any = NotedMeanwhile(usage)
+    for collection, state in ((usage, "SYSTEM_ERROR"), (noted, "COMPLETE")):
+        record_usage(
+            tasks=tasks,
+            usage=collection,
+            worker_id="worker-1",
+            response=tes.Task(state=state, logs=logs),
+            backend="https://tes.example.org",
+        )
+    (stored,) = usage.find()
+    assert stored["state"] == "COMPLETE"
+    assert served_notes(stored) == {"label": {"grade": "C"}}
 
 
 def test_record_input_transfer_estimate() -> None:
