@@ -38,10 +38,17 @@ or at least the signed parts of URLs, at every level:
   example, a task that a TES instance serves invalid) are logged by name
   only;
 - other errors are logged without the queries and user info of HTTP(S)
-  URLs, and without passwords in other URLs (`user:password@`).
+  URLs, and without passwords in other URLs (`user:password@`); so are
+  the rejections and failures of plugins, also where FOCA's plugin engine
+  logs them. Connection errors that quote only path and query of a URL
+  (urllib3, `requests`) lose the query as well. In other forms of URLs (for
+  example, with escaped slashes), only the values of the usual signature
+  parameters are redacted (for example, `X-Amz-Signature` or `sig`); URLs
+  that are percent-encoded as a whole are kept.
 
 Not covered are the tracebacks of unexpected errors (`Traceback`), which
-quote the error as raised, and the debug logs of libraries: PyMongo, for
+quote the error as raised, what plugins log themselves, and the debug logs
+of libraries: PyMongo, for
 example, logs its commands, tasks included, at `DEBUG`. Lower the level of
 the `pymongo` logger only for a short time, if at all.
 

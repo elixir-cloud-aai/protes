@@ -1,5 +1,7 @@
 """Tests of the Celery worker entry point."""
 
+import logging
+import runpy
 from unittest.mock import MagicMock, patch
 
 from celery.signals import worker_init, worker_process_init, worker_process_shutdown
@@ -19,6 +21,7 @@ from pro_tes.config_models import ClientCredentials, CustomConfig, Tes
 from pro_tes.ga4gh.tes.backends import CLIENT_ID_ENV, CLIENT_SECRET_ENV
 from pro_tes.gateway import GATEWAY
 from pro_tes.tasks.track_task_progress import task__track_task_progress
+from pro_tes.utils.logs import FOCA_LOGGERS, REDACT_URLS
 
 
 @pytest.fixture
@@ -358,3 +361,15 @@ def test_task_event_stores_on_worker_init() -> None:
     # not typed in Celery's stubs
     receivers = worker_init._live_receivers(celery_worker.celery)  # type: ignore[attr-defined]
     assert celery_worker.check_worker_task_event_stores in receivers
+
+
+def test_foca_logs_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The worker redacts FOCA's logs before it loads plugins (#652)."""
+    for name in FOCA_LOGGERS:
+        monkeypatch.setattr(logging.getLogger(name), "filters", [])
+    # the module runs up to where it creates its FOCA instance
+    monkeypatch.setattr("foca.Foca", MagicMock(side_effect=RuntimeError("stop")))
+    with pytest.raises(RuntimeError, match="stop"):
+        runpy.run_path(celery_worker.__file__)
+    for name in FOCA_LOGGERS:
+        assert REDACT_URLS in logging.getLogger(name).filters

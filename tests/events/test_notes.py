@@ -31,6 +31,7 @@ from pro_tes.accounting.reports import shared_tool
 from pro_tes.accounting.tool import task_tool
 from pro_tes.config_models import CustomConfig
 from pro_tes.events import (
+    HOOK,
     TaskEvents,
     TaskFinished,
     check_store_key_secret,
@@ -38,6 +39,8 @@ from pro_tes.events import (
     note_json,
     source,
 )
+from pro_tes.events.delivery import LEARNING_HOOKS
+from pro_tes.stages.hooks import HOOK as STAGE_HOOK
 from tests.conftest import DB
 from tests.events.test_delivery import (
     Failing,
@@ -87,6 +90,13 @@ class KeepingWithoutHook(WithoutHook):
     """Declares stored data, without the hook."""
 
     data_stored: ClassVar[tuple[str, ...]] = ("geolocations",)
+
+
+class KeepingStages(KeepingWithoutHook):
+    """Declares stored data, and defines only the hook `on_stage_finished`."""
+
+    def on_stage_finished(self, event: Any, store: Store) -> None:
+        """Finish the task as it is."""
 
 
 @pytest.fixture(autouse=True)
@@ -669,6 +679,26 @@ def test_key_secret_required(no_env_secret: None) -> None:
     assert "geo" not in str(error.value)
     assert "FOCA_PLUGINS_STORE_KEY_SECRET" in str(error.value)
     check_store_key_secret(plugins_config(geo={}, note={}), {"geo": CLASSES["geo"]})
+
+
+def test_key_secret_required_stages(no_env_secret: None) -> None:
+    """Plugins with only the hook of finished stages need one, too (#652).
+
+    They see the tasks of all users, with their owners.
+    """
+    conf = plugins_config(stages={}, geo={})
+    classes = {"stages": KeepingStages, "geo": KeepingWithoutHook}
+    with pytest.raises(RuntimeError, match=r"Plugins stages learn from"):
+        check_store_key_secret(conf, classes)
+    check_store_key_secret(
+        plugins_config(stages={"store": {"enabled": False}}),
+        {"stages": KeepingStages},
+    )
+
+
+def test_learning_hooks() -> None:
+    """The check knows both hooks by the names that proTES calls them by."""
+    assert LEARNING_HOOKS == (HOOK, STAGE_HOOK)
 
 
 def test_key_secret_set(no_env_secret: None, monkeypatch: pytest.MonkeyPatch) -> None:

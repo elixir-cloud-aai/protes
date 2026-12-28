@@ -22,6 +22,10 @@ from pro_tes.events.source import check_task_event_stores
 from pro_tes.gateway import GATEWAY
 from pro_tes.security import check_backends
 from pro_tes.utils.db import check_unique_task_ids
+from pro_tes.utils.logs import redact_foca_logs
+
+# As the app does (the worker loads plugins to call their hooks)
+redact_foca_logs()
 
 # The same gateway settings as the app's, so that both can be created in one
 # process (cf. :py:mod:`foca.plugins.runtime`)
@@ -149,9 +153,9 @@ def check_worker_task_event_stores(**kwargs: Any) -> None:
         **kwargs: Arguments of the signal; ignored.
 
     Raises:
-        SystemExit: A plugin that defines the hook `on_task_finished` keeps
-            data in a store without key secret (Celery logs other
-            exceptions of signal handlers, and starts anyway).
+        SystemExit: A plugin that defines the hook `on_task_finished` or
+            `on_stage_finished` keeps data in a store without key secret (Celery
+            logs other exceptions of signal handlers, and starts anyway).
     """
     try:
         check_task_event_stores()

@@ -310,6 +310,38 @@ for example, tasks at a TES instance without a carbon intensity): otherwise
 `energy_kwh` minus `g_co2e` over the carbon intensity would give the energy
 of those few tasks.
 
+More generally, a sum is `null` if between 1 and the minimum minus 1 tasks
+add to it, or make up one of these differences to other sums:
+
+- `wall_seconds` and the resource-seconds, if only a few tasks have a run
+  time, or requested the resource (0 if none did); for CPU cores and RAM,
+  `energy_kwh` and `g_co2e` too, as they would tell the withheld sum at
+  known power values;
+- `wall_seconds`, if only a few tasks requested another number of CPU cores
+  than one, as `cpu_core_seconds` minus it would tell what they used;
+- `energy_kwh` and `g_co2e`, if only a few tasks with a run time have no
+  energy estimate: otherwise the resource-seconds minus the energy, at the
+  power values of the TES instances, would give the RAM that those few tasks
+  requested; also if all but a few tasks have the same power values and PUE;
+- `g_co2e`, if all but a few tasks have the same carbon intensity;
+- `energy_kwh` and `g_co2e`, if only a few tasks are left without the
+  largest group of tasks with the same energy per core-second, or per
+  GB-second of RAM (power times PUE); `g_co2e` also without the largest
+  group with the same emissions per core-second or GB-second, or the two
+  largest with the same of both: the sums could be solved for what those few
+  tasks used (tasks without an estimate count as a group);
+- the sums of moved input data and `measured_cpu_seconds` (see below), by
+  the same rule: for example, `located_input_bytes` if only a few tasks have
+  inputs that were not located, as `input_bytes` minus it would give their
+  bytes.
+
+Other combinations are not checked: an admin who knows more about the tasks
+than the totals tell (for example, that all but one requested two CPU cores)
+can still infer what single tasks used. Nor are TES instances whose values
+differ but happen to be in an exact linear relation (for example, if the
+emissions per core-second of three of them grow in proportion to the energy
+per core-second).
+
 ```json
 {
   "recording": true,
@@ -364,14 +396,14 @@ of tasks are always given, except `g_co2e_live_tasks` (see below):
   and the minimum minus 1 estimates are static (`g_co2e_tasks -
   g_co2e_live_tasks`); so it is also `null` while live values are off.
 
-The other sums cover all tasks with an estimate, so no difference of them
-singles out fewer tasks. For example, at the default minimum of 5, with 6
-tasks with an estimate, 5 of them with a known site:
+For example, at the default minimum of 5, with 6
+tasks with an estimate, 5 of them with a known site, and all inputs located
+(`unsized_inputs` is `null` as only 2 tasks have inputs without a size):
 
 ```json
 "aggregate": {"withheld": false, "tasks": 132, ...,
-              "transfer_tasks": 6, "sized_inputs": 14, "unsized_inputs": 2,
-              "input_bytes": 31000000000, "located_input_bytes": 30000000000,
+              "transfer_tasks": 6, "sized_inputs": 14, "unsized_inputs": null,
+              "input_bytes": 31000000000, "located_input_bytes": 31000000000,
               "transfer_site_tasks": 5,
               "local_input_bytes": null, "cross_site_input_bytes": null}
 ```
@@ -383,7 +415,8 @@ seconds (`measured_cpu_seconds`, 0 without such tasks). These values are
 **reported by the tasks, not verified**: user code can forge them within
 the plausibility checks, so read the sum as advice, never as evidence. In
 `aggregate`, `measured_cpu_seconds` is `null` if fewer tasks than the
-minimum have checked CPU time.
+minimum have checked CPU time, or if between 1 and the minimum minus 1 of
+them have any (more than 0 seconds).
 
 The minimum is no privacy guarantee: it counts tasks, not users (one
 user's five tasks in a time range are given), and an admin can compare the

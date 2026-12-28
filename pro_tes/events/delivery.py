@@ -29,6 +29,11 @@ logger = logging.getLogger(__name__)
 HOOK = "on_task_finished"
 """Name of the optional hook of plugins that get :py:class:`TaskFinished`."""
 
+LEARNING_HOOKS = (HOOK, "on_stage_finished")
+"""Names of the hooks whose events name the owners of all users' tasks: this
+one, and that of finished stages (`pro_tes.stages.hooks.HOOK`, which can't be
+imported here, as that module uses this one)."""
+
 
 class StillRunning(RuntimeError):
     """An abandoned call of the plugin's hook still runs."""
@@ -236,8 +241,9 @@ def check_store_key_secret(
 ) -> None:
     """Check that plugins that learn from finished tasks have keyed stores.
 
-    The events of finished tasks name the owners of all users' tasks, so a
-    plugin that defines the hook and declares stored data (`data_stored`)
+    The events of finished tasks and of finished stages name the owners of all
+    users' tasks, so a plugin that defines either hook (cf.
+    :py:data:`LEARNING_HOOKS`) and declares stored data (`data_stored`)
     keeps data of several users. Its store keys derived from owners
     (`ctx.store.key_for()`) must then be keyed with a secret: plain hashes
     of guessed identifiers would tell anyone who can read the store (e.g.,
@@ -261,14 +267,14 @@ def check_store_key_secret(
     unkeyed = sorted(
         plugin_id
         for plugin_id, cls in classes.items()
-        if has_hook(cls)
+        if any(callable(getattr(cls, hook, None)) for hook in LEARNING_HOOKS)
         and cls.data_stored
         and conf.available[plugin_id].store.apply(conf.defaults.store).enabled
     )
     if unkeyed:
         raise RuntimeError(
-            f"Plugins {', '.join(unkeyed)} learn from the finished tasks of all"
-            " users and keep data in their store: set the key secret of the"
-            " plugin store (plugins.defaults.store.key_secret, or the"
+            f"Plugins {', '.join(unkeyed)} learn from the finished tasks or"
+            " stages of all users and keep data in their store: set the key"
+            " secret of the plugin store (plugins.defaults.store.key_secret, or the"
             f" environment variable {STORE_KEY_SECRET_ENV})"
         )

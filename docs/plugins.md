@@ -225,7 +225,9 @@ def on_task_finished(self, event, store: Store) -> dict | None:
 ### Data of several users
 
 Every plugin with the hook gets the events of all users' tasks, with their
-owners. A plugin that defines `on_task_finished` and declares stored data
+owners, and so does one with the hook `on_stage_finished` (see [Finished
+stages](#finished-stages)) for the tasks that it ran for. A plugin that
+defines `on_task_finished` or `on_stage_finished` and declares stored data
 (`data_stored`, listed for clients in `GET /ga4gh/tes/v1/plugins`) keeps data of
 several users, so proTES refuses to start (the app and the Celery worker)
 unless the store has a key secret (`plugins.defaults.store.key_secret`, or
@@ -238,7 +240,7 @@ whose store is turned off (`store.enabled: false` in their entry of
 
 FOCA 0.24 can't tell whether a plugin keeps data of several users: proTES
 relies on `data_stored`, which FOCA lists for clients anyway. A plugin
-with the hook that keeps such data must declare it; one that declares none
+with either hook that keeps such data must declare it; one that declares none
 must keep nothing in its store.
 
 ## Finished stages
@@ -646,7 +648,14 @@ step would forward logical URLs unchanged.
 **Pipelines of clients:** a task that names a preset or an inline pipeline
 (see [Choices of clients](#choices-of-clients)) runs it instead of
 `plugins.pipeline`, so without the placement step it forwards logical URLs
-unchanged and its outputs aren't indexed. With client pipelines enabled,
+unchanged and its outputs aren't indexed.
+
+**Security requirement:** without the placement step, the separation of the
+users' directories is lost, too: URLs at a Node's storage reach the TES
+instance as the client wrote them, so any user who may choose such a
+pipeline or preset can read, overwrite or delete the objects in the
+directories of others, as far as the backends' storage credentials allow.
+proTES doesn't check this at startup. With client pipelines enabled, always
 put the step into `plugins.client_pipelines.prepend` too (it runs before
 every chosen pipeline, and clients can't remove it), and set
 `client_selectable: false` in the plugin's entry of `plugins.available`,

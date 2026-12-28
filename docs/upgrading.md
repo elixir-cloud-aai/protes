@@ -110,10 +110,10 @@ accounting on, proTES keeps it in the task's usage record (`plugin_notes`)
 and serves it in `GET /tasks/{id}/usage` to the owner only (see [Notes for
 the owner](plugins.md#notes-for-the-owner)); clients that check the fields
 of the record strictly get the new field `plugin_notes` (empty for
-earlier records). A plugin with the hook that declares stored data
-(`data_stored`) now needs the key secret of the plugin store: the app and
-the worker refuse to start without it (see [Data of several
-users](plugins.md#data-of-several-users)); set
+earlier records). A plugin with the hook, or with `on_stage_finished`
+(below), that declares stored data (`data_stored`) now needs the key secret
+of the plugin store: the app and the worker refuse to start without it (see
+[Data of several users](plugins.md#data-of-several-users)); set
 `FOCA_PLUGINS_STORE_KEY_SECRET` (with the Helm chart,
 `pluginStore.existingSecret`) before enabling such a plugin. Instances of
 0.10.0 ignore the notes in records, and serve records without them; a
@@ -160,6 +160,16 @@ without estimates; in the
 anonymous totals of admins, the sums are `null` over fewer estimated tasks
 than `min_aggregate_tasks`). Clients that refuse unknown fields need an
 update.
+
+**Anonymous totals withhold more sums (breaking change):** in the totals
+of admins (`aggregate` of `GET /usage`), `wall_seconds`,
+`cpu_core_seconds`, `ram_gb_seconds` and `disk_gb_seconds` can now be
+`null`, too: if between 1 and `min_aggregate_tasks` minus 1 tasks have a run
+time or requested the resource (`wall_seconds` also if so few tasks requested
+another number of CPU cores than one). In 0.10.0, such sums told what those few
+tasks used. The new sums follow the same rule, also for the differences
+between sums (see [Usage](api.md#usage)). Clients that read these totals
+must handle `null`; the totals of callers' own tasks don't change.
 
 **New endpoint and rule:** `GET /tasks/{id}/usage` serves the record of a
 task to its owner (rule `owners-get-task-usage`). The rules of the base

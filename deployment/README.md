@@ -458,8 +458,8 @@ protes:
 
 Set `pluginStore.existingSecret` if plugins keep their store in the
 database and it holds personal data. It is required if a plugin defines the
-hook `on_task_finished` and declares stored data (`data_stored`), unless
-its store is turned off: the app and the worker then refuse to start without
+hook `on_task_finished` or `on_stage_finished` and declares stored data
+(`data_stored`), unless its store is turned off: the app and the worker then refuse to start without
 it (see [Data of several
 users](https://protes.readthedocs.io/en/latest/plugins/#data-of-several-users)).
 `ctx.store.key_for()` keys its

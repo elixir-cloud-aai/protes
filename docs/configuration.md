@@ -648,7 +648,8 @@ custom:
     max_note_size: 4096
 ```
 
-A plugin with the hook that declares stored data (`data_stored`) keeps
+A plugin with this hook or `on_stage_finished` (below) that declares stored
+data (`data_stored`) keeps
 data of all users' tasks: proTES then refuses to start without the key
 secret of the plugin store (`plugins.defaults.store.key_secret` or
 `FOCA_PLUGINS_STORE_KEY_SECRET`), unless that plugin's store is turned off
@@ -1085,7 +1086,9 @@ deleted with it.
 Admins get the totals over all tasks only if they cover at least
 `min_aggregate_tasks` tasks (default `5`; at least `1`); totals over fewer
 tasks, e.g., of a narrow time range with one user's tasks, are withheld,
-so that they don't tell what single users did. The minimum counts tasks,
+so that they don't tell what single users did, as are single sums that,
+alone or by their difference to another sum, would tell what fewer tasks did
+(`null`, see [Usage](api.md#usage)). The minimum counts tasks,
 not users, and doesn't stop admins from comparing overlapping time ranges
 (see [Usage](api.md#usage)). It protects only the totals of `GET
 /usage`: admins still get one [execution report](#execution-reports) per
@@ -1419,7 +1422,7 @@ bytes, and the number of those whose site is known
 of admins, the sums are `null` if fewer than `min_aggregate_tasks` tasks
 have an estimate; the site sums also if fewer have a known site, or if
 between 1 and `min_aggregate_tasks - 1` tasks with an estimate have no
-known site.
+known site (more rules: [Usage](api.md#usage)).
 The owner of a task gets its estimate with the record of the task (see
 [Usage of a task](api.md#usage-of-a-task)).
 
@@ -1541,7 +1544,9 @@ are task detail, for the owner only (`GET /tasks/{id}/usage`). Totals hold
 the number of tasks with measured usage (`measured_tasks`), of those with
 checked CPU time (`measured_cpu_tasks`), and the sum of that time
 (`measured_cpu_seconds`); in the anonymous totals of admins, the sum is
-`null` if fewer than `min_aggregate_tasks` tasks have checked CPU time.
+`null` if fewer than `min_aggregate_tasks` tasks have checked CPU time, or
+if between 1 and `min_aggregate_tasks - 1` of them have any (more than 0
+seconds).
 proTES makes no usage-based estimate of energy or emissions.
 
 ### Execution reports
