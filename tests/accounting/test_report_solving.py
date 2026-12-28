@@ -233,3 +233,60 @@ def test_timed_tasks_without_estimate_dont_hide_others() -> None:
     assert totals["energy_tasks"] == 11
     assert totals["energy_kwh"] is None
     assert totals["g_co2e"] is None
+
+
+@pytest.mark.parametrize(
+    ("rule", "groups"),
+    [
+        (
+            "core_energy",
+            [
+                Group(5, 5, 0.5, 100, False),
+                Group(9, 5, 0.3125, 0, False),
+                Group(3, 10, 0.625, 100, False),
+            ],
+        ),
+        (
+            "core_values",
+            [
+                Group(5, 10, 0.5, 100, False),
+                Group(5, 10, 1.0, 100, False),
+                Group(8, 16, 0.5, 50, False),
+                Group(1, 4, 0.5, 150, False),
+            ],
+        ),
+        (
+            "intensity",
+            [
+                Group(6, 10, 0.625, 100, False),
+                Group(12, 5, 1.0, 100, False),
+                Group(3, 10, 0.5, 200, False),
+                Group(6, None, 0.5, 200, False),
+            ],
+        ),
+        (
+            "ram_energy",
+            [
+                Group(2, 10, 0.5, 100, True),
+                Group(5, 10, 1.0, 100, True),
+                Group(3, 10, 0.5, 200, False),
+            ],
+        ),
+        (
+            "ram_emissions",
+            [
+                Group(10, 10, 0.5, 100, True),
+                Group(6, 5, 0.5, 200, False),
+                Group(2, 5, 0.5, 200, True),
+            ],
+        ),
+    ],
+)
+def test_rules_needed(
+    monkeypatch: pytest.MonkeyPatch, rule: str, groups: list[Group]
+) -> None:
+    """Sums could be solved for a few tasks without the rule, but not with it."""
+    assert solvable(groups, totals_of(groups)) is None
+    others = {name: value for name, value in report.LEFT.items() if name != rule}
+    monkeypatch.setattr(report, "LEFT", others)
+    assert solvable(groups, totals_of(groups)) is not None
