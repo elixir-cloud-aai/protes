@@ -323,13 +323,12 @@ add to it, or make up one of these differences to other sums:
   power values of the TES instances, would give the RAM that those few tasks
   requested; also if all but a few tasks have the same power values and PUE;
 - `g_co2e`, if all but a few tasks have the same carbon intensity;
-- `energy_kwh` and `g_co2e`, if only a few tasks with CPU cores are left
-  without the largest group of tasks with the same power per core and PUE;
-  `g_co2e` also if only a few are left without the two largest groups with
-  the same power per core, PUE and carbon intensity, or without the largest
-  one with the same emissions per core-second: if no task requested
-  RAM, the sums could be solved for what those few tasks used (tasks without
-  an estimate count as a group);
+- `energy_kwh` and `g_co2e`, if only a few tasks are left without the
+  largest group of tasks with the same energy per core-second, or per
+  GB-second of RAM (power times PUE); `g_co2e` also without the largest
+  group with the same emissions per core-second or GB-second, or the two
+  largest with the same of both: the sums could be solved for what those few
+  tasks used (tasks without an estimate count as a group);
 - the sums of moved input data and `measured_cpu_seconds` (see below), by
   the same rule: for example, `located_input_bytes` if only a few tasks have
   inputs that were not located, as `input_bytes` minus it would give their
@@ -337,7 +336,10 @@ add to it, or make up one of these differences to other sums:
 
 Other combinations are not checked: an admin who knows more about the tasks
 than the totals tell (for example, that all but one requested two CPU cores)
-can still infer what single tasks used.
+can still infer what single tasks used. Nor are TES instances whose values
+differ but happen to be in an exact linear relation (for example, if the
+emissions per core-second of three of them grow in proportion to the energy
+per core-second).
 
 ```json
 {

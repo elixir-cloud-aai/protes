@@ -3,7 +3,7 @@
 And the record of a single task, for its owner.
 """
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 import math
 import sys
@@ -198,63 +198,88 @@ _CORE, _GB, _PUE, _INTENSITY = (
     for name in ("power_per_core", "power_per_gb", "pue", "carbon_intensity")
 )
 
-# Values of the TES instances that the estimates of records used (cf.
-# :py:class:`pro_tes.accounting.footprint.FootprintParameters`): the energy
-# and the emissions per resource-second, and the emissions per energy; `None`
-# without them. Admins know them, so if all tasks but a few have the same,
-# the resource-seconds times these values minus the energy (or emissions),
-# or the energy times the intensity minus the emissions, would tell what the
-# few others requested; the fields are withheld then. The first element is
-# the field with the tasks compared: all with run time, or with energy
-FACTORS: Mapping[str, tuple[str, Any, tuple[str, ...]]] = MappingProxyType(
-    {
-        "energy": (
-            "wall_seconds",
-            {
-                "core": {"$multiply": [_CORE, _PUE]},
-                "gb": {"$multiply": [_GB, _PUE]},
-            },
+# What tasks add to the energy and to the emissions per core-second and per
+# GB-second of RAM, at the values that their estimates used (cf.
+# :py:class:`pro_tes.accounting.footprint.FootprintParameters`)
+_CORE_ENERGY, _RAM_ENERGY = _or_zero(_CORE, _PUE), _or_zero(_GB, _PUE)
+_CORE_EMISSIONS = _or_zero(_CORE, _PUE, _INTENSITY)
+_RAM_EMISSIONS = _or_zero(_GB, _PUE, _INTENSITY)
+
+# Sets of tasks: with an estimate and run time, with energy, with
+# core-seconds, and with GB-seconds of RAM
+_ESTIMATED = {"$and": [{"$gt": ["$wall_seconds", 0]}, {"$isNumber": "$energy_kwh"}]}
+_WITH_ENERGY = {"$gt": [_known("energy_kwh"), 0]}
+_WITH_CORES = {"$gt": [_known("cpu_core_seconds"), 0]}
+_WITH_RAM = {"$gt": [_known("ram_gb_seconds"), 0]}
+
+# Groups of tasks with the same values that admins, who know the values of the
+# TES instances, can cancel out: the sums are linear equations for the
+# resource-seconds of the groups, so the energy minus the resource-seconds
+# times the values of one group is about the other tasks only, and the
+# emissions cancel out a second group. Per rule: the condition for the tasks
+# compared (the only definition of the set, so that the groups and the number
+# of all tasks are of the same one), the values that define the groups, the
+# number of groups that cancel out, and the fields that are withheld if only a
+# few tasks are left without that many of the largest groups. Tasks without
+# estimate add 0 to the estimates, as an unknown intensity does. The values
+# for RAM don't matter for tasks without RAM, and can be proportional to those
+# for CPU cores, so groups with and without them are compared. Values that
+# differ but are in an exact linear relation are not covered
+LEFT: Mapping[str, tuple[dict[str, Any], dict[str, Any], int, tuple[str, ...]]] = (
+    MappingProxyType(
+        {
             # the emissions, too: they may tell the energy
-            ESTIMATES,
-        ),
-        "emissions": (
-            "wall_seconds",
-            {
-                "core": {"$multiply": [_CORE, _PUE, _INTENSITY]},
-                "gb": {"$multiply": [_GB, _PUE, _INTENSITY]},
-            },
-            ("g_co2e",),
-        ),
-        "intensity": ("energy_kwh", {"$ifNull": [_INTENSITY, None]}, ("g_co2e",)),
-    }
+            "energy": (
+                _ESTIMATED,
+                {"core": _CORE_ENERGY, "ram": _RAM_ENERGY},
+                1,
+                ESTIMATES,
+            ),
+            "emissions": (
+                _ESTIMATED,
+                {"core": _CORE_EMISSIONS, "ram": _RAM_EMISSIONS},
+                1,
+                ("g_co2e",),
+            ),
+            "intensity": (
+                _WITH_ENERGY,
+                {"value": _or_zero(_INTENSITY)},
+                1,
+                ("g_co2e",),
+            ),
+            "core_energy": (_WITH_CORES, {"core": _CORE_ENERGY}, 1, ESTIMATES),
+            "core_emissions": (_WITH_CORES, {"core": _CORE_EMISSIONS}, 1, ("g_co2e",)),
+            "core_values": (
+                _WITH_CORES,
+                {"energy": _CORE_ENERGY, "emissions": _CORE_EMISSIONS},
+                2,
+                ("g_co2e",),
+            ),
+            "ram_energy": (_WITH_RAM, {"ram": _RAM_ENERGY}, 1, ESTIMATES),
+            "ram_emissions": (_WITH_RAM, {"ram": _RAM_EMISSIONS}, 1, ("g_co2e",)),
+            "ram_values": (
+                _WITH_RAM,
+                {"energy": _RAM_ENERGY, "emissions": _RAM_EMISSIONS},
+                2,
+                ("g_co2e",),
+            ),
+            "all_values": (
+                _WITH_CORES,
+                {
+                    "core_energy": _CORE_ENERGY,
+                    "ram_energy": _RAM_ENERGY,
+                    "core_emissions": _CORE_EMISSIONS,
+                    "ram_emissions": _RAM_EMISSIONS,
+                },
+                2,
+                ("g_co2e",),
+            ),
+        }
+    )
 )
 
-# What tasks add to the energy and to the emissions per core-second, with the
-# number of groups of tasks with the same values that admins, who know the
-# values, can cancel out: without RAM (a published 0), the core-seconds of the
-# groups are the only unknowns, so the energy minus the core-seconds times the
-# value of one group is about the others only, and the emissions cancel out a
-# second one. The fields are withheld if few tasks are left without that many
-# of the largest groups. Tasks without estimate add 0, as an unknown intensity
-# does. The values for RAM don't matter here (cf. :py:data:`FACTORS`)
-SOLVABLE: Mapping[str, tuple[int, dict[str, Any], tuple[str, ...]]] = MappingProxyType(
-    {
-        "without_largest": (1, {"energy": _or_zero(_CORE, _PUE)}, ESTIMATES),
-        "without_largest_emissions": (
-            1,
-            {"emissions": _or_zero(_CORE, _PUE, _INTENSITY)},
-            ("g_co2e",),
-        ),
-        "without_two_largest": (
-            2,
-            {
-                "energy": _or_zero(_CORE, _PUE),
-                "emissions": _or_zero(_CORE, _PUE, _INTENSITY),
-            },
-            ("g_co2e",),
-        ),
-    }
-)
+# Number of the latest records that the rules of `LEFT` are checked with first
+LATEST = 1000
 
 # Groupings of the totals (`group_by` of :py:func:`usage_totals`), by the
 # fields of the records that they group by: per owner, or per owner and the
@@ -487,6 +512,48 @@ def own_usage_totals(
     return totals
 
 
+def _tasks_left(
+    usage: Collection[dict[str, Any]],
+    stages: list[dict[str, Any]],
+    rules: Iterable[str],
+    sums: Mapping[str, Any],
+) -> tuple[dict[str, Any], dict[str, int]]:
+    """Get totals, and the numbers of tasks left without the largest groups.
+
+    Args:
+        usage: Database collection of the records.
+        stages: Stages of the pipeline that select the records.
+        rules: Names of the rules to check (cf. :py:data:`LEFT`).
+        sums: Accumulators of the totals, for a `$group` stage.
+
+    Returns:
+        The totals (empty without records), and the number of tasks left by
+        the name of the rule; all of the same records, as of one pipeline.
+    """
+    counts = {
+        f"with_{name}": {"$sum": {"$cond": [LEFT[name][0], 1, 0]}} for name in rules
+    }
+    facets: dict[str, Any] = {"total": [{"$group": {"_id": None, **sums, **counts}}]}
+    for name in rules:
+        tasks, values, cancelled, _ = LEFT[name]
+        # the numbers of tasks of the largest groups
+        facets[name] = [
+            {"$match": {"$expr": tasks}},
+            {"$group": {"_id": values, "tasks": {"$sum": 1}}},
+            {"$sort": {"tasks": -1}},
+            {"$limit": cancelled},
+        ]
+    # on disk if there are too many groups for the memory (the default of
+    # MongoDB, unless its configuration changes it)
+    (result,) = usage.aggregate([*stages, {"$facet": facets}], allowDiskUse=True)
+    total = result["total"][0] if result["total"] else {}
+    return total, {
+        name: total.get(f"with_{name}", 0)
+        - sum(group["tasks"] for group in result[name])
+        for name in rules
+    }
+
+
 def aggregate_totals(
     usage: Collection[dict[str, Any]],
     min_tasks: int,
@@ -518,56 +585,33 @@ def aggregate_totals(
         of moved input data) are `None` if it has fewer than `min_tasks`
         tasks (cf. :py:func:`withhold_below`), and so are sums that would
         tell, alone or by their difference to another sum, what between 1
-        and `min_tasks - 1` tasks did (cf. :py:data:`SHARES`,
-        :py:data:`FACTORS` and :py:data:`SOLVABLE`).
+        and `min_tasks - 1` tasks did (cf. :py:data:`SHARES` and
+        :py:data:`LEFT`).
     """
     sums = _sums()
-    # numbers of tasks that add to a sum or difference, by index in `SHARES`,
-    # and that have run time, energy (cf. `FACTORS`) or core-seconds (`SOLVABLE`)
-    shares = {f"share_{index}": share for index, (share, _) in enumerate(SHARES)}
-    shares |= {f"with_{field}": _known(field) for field, _, _ in FACTORS.values()}
-    shares["with_cpu_core_seconds"] = _known("cpu_core_seconds")
-    group: dict[str, Any] = {
-        "_id": None,
-        **sums,
-        **{
-            name: {"$sum": {"$cond": [{"$gt": [share, 0]}, 1, 0]}}
-            for name, share in shares.items()
-        },
+    # numbers of tasks that add to a sum or difference, by index in `SHARES`
+    shares = {
+        f"share_{index}": {"$sum": {"$cond": [{"$gt": [share, 0]}, 1, 0]}}
+        for index, (share, _) in enumerate(SHARES)
     }
-    # one pipeline, so that all numbers are of the same records
-    facets: dict[str, Any] = {"total": [{"$group": group}]}
-    for name, (field, factors, _) in FACTORS.items():
-        # the number of tasks with the most common factors
-        facets[name] = [
-            {"$match": {field: {"$gt": 0}, "energy_kwh": {"$type": "number"}}},
-            {"$group": {"_id": factors, "tasks": {"$sum": 1}}},
-            {"$sort": {"tasks": -1}},
-            {"$limit": 1},
-        ]
-    for name, (cancelled, values, _) in SOLVABLE.items():
-        # the numbers of tasks of the largest groups
-        facets[name] = [
-            {"$match": {"cpu_core_seconds": {"$gt": 0}}},
-            {"$group": {"_id": values, "tasks": {"$sum": 1}}},
-            {"$sort": {"tasks": -1}},
-            {"$limit": cancelled},
-        ]
-    (result,) = usage.aggregate(
-        [{"$match": finished_range(since, until)}, {"$facet": facets}]
-    )
-    if not result["total"] or result["total"][0]["tasks"] < min_tasks:
+    match = {"$match": finished_range(since, until)}
+    # the tasks left of some of the records are never more than those of all:
+    # rules that enough tasks of the latest ones pass need no grouping of all,
+    # which is slow with many values (e.g., of live carbon intensities)
+    latest: list[dict[str, Any]] = [
+        match,
+        {"$sort": {"finished_at": -1}},
+        {"$limit": LATEST},
+    ]
+    _, left = _tasks_left(usage, latest, LEFT, {})
+    rules = [name for name, tasks in left.items() if tasks < min_tasks]
+    total, left = _tasks_left(usage, [match], rules, {**sums, **shares})
+    if total.get("tasks", 0) < min_tasks:
         return {"withheld": True}
-    total = result["total"][0]
     few = [
         (total[f"share_{index}"], fields) for index, (_, fields) in enumerate(SHARES)
     ]
-    for name, (field, _, fields) in FACTORS.items():
-        common = result[name][0]["tasks"] if result[name] else 0
-        few.append((total[f"with_{field}"] - common, fields))
-    for name, (_, _, fields) in SOLVABLE.items():
-        largest = sum(group["tasks"] for group in result[name])
-        few.append((total["with_cpu_core_seconds"] - largest, fields))
+    few += [(tasks, LEFT[name][3]) for name, tasks in left.items()]
     withheld = {
         field for tasks, fields in few if 0 < tasks < min_tasks for field in fields
     }

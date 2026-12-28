@@ -391,8 +391,8 @@ components:
             if between 1 and that minimum minus 1 tasks with a run time have
             none, have other power values or another PUE than the rest, or
             requested any CPU cores, or any RAM. Also if that few
-            tasks are left without the largest group with the same power per
-            core and PUE.
+            tasks are left without the largest group with the same energy per
+            core-second or per GB-second of RAM.
         g_co2e:
           type: number
           nullable: true
@@ -403,9 +403,9 @@ components:
             have one, if between 1 and that minimum minus 1 tasks with an
             estimate of energy have none, or another carbon intensity than
             the rest, or if `energy_kwh` is null. Also if that
-            few tasks are left without the two largest groups with the same
-            power per core, PUE and intensity, or without the largest one with
-            the same emissions per core-second.
+            few tasks are left without the largest group with the same
+            emissions per core-second or per GB-second of RAM, or the two
+            largest with the same energy and emissions.
         energy_tasks:
           type: integer
           description: Number of the tasks with an estimate of energy.

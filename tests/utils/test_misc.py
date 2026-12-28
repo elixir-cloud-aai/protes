@@ -238,13 +238,22 @@ def test_error_text_other_errors() -> None:
     assert text == f"ValueError: bad https://bucket.s3.example.org/out?{REDACTED}"
 
 
-def test_error_text_of_requests() -> None:
+def test_error_text_of_requests(monkeypatch: pytest.MonkeyPatch) -> None:
     """Connection errors of `requests` quote no signatures (#652)."""
-    # port 9 of the local host: refused at once
-    with pytest.raises(requests.ConnectionError) as info:
-        requests.get(
-            "http://127.0.0.1:9/b/in?X-Amz-Signature=5ec2e7&token=70cen", timeout=5
-        )
+
+    def refuse(*args: object, **kwargs: object) -> None:
+        """Refuse to connect."""
+        raise ConnectionRefusedError("refused")
+
+    # below urllib3, which writes the message
+    monkeypatch.setattr("urllib3.util.connection.create_connection", refuse)
+    with requests.Session() as session:
+        session.trust_env = False  # no proxy
+        with pytest.raises(requests.ConnectionError) as info:
+            session.get(
+                "http://h.example.org/b/in?X-Amz-Signature=5ec2e7&token=70cen",
+                timeout=5,
+            )
     assert "5ec2e7" in str(info.value)
     text = error_text(info.value)
     assert f"/b/in?{REDACTED}" in text
