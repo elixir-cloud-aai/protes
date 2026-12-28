@@ -172,7 +172,10 @@ def test_stored_output_url(url: str, expected: str) -> None:
             r'{"url": "https:\/\/h\/o?x-goog-signature=abc"}',
             rf'{{"url": "https:\/\/h\/o?x-goog-signature={REDACTED}"}}',
         ),
-        ("design=1 and assign sig: 2", "design=1 and assign sig: 2"),
+        (r"o\u0026sig=abc\u0026x=1", rf"o\u0026sig={REDACTED}\u0026x=1"),
+        # no parameters of URLs
+        ("killed by signal, sig=9", "killed by signal, sig=9"),
+        ("s3://b/run/sig=1/x.txt", "s3://b/run/sig=1/x.txt"),
     ],
 )
 def test_redact_urls(text: str, expected: str) -> None:

@@ -144,7 +144,8 @@ update.
 of admins (`aggregate` of `GET /usage`), `wall_seconds`,
 `cpu_core_seconds`, `ram_gb_seconds` and `disk_gb_seconds` can now be
 `null`, too: if between 1 and `min_aggregate_tasks` minus 1 tasks have a run
-time or requested the resource. In 0.10.0, such sums told what those few
+time or requested the resource (`wall_seconds` also if so few tasks requested
+another number of CPU cores than one). In 0.10.0, such sums told what those few
 tasks used. The new sums follow the same rule, also for the differences
 between sums (see [Usage](api.md#usage)). Clients that read these totals
 must handle `null`; the totals of callers' own tasks don't change.

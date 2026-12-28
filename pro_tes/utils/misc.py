@@ -28,10 +28,10 @@ _HTTP_URL = re.compile(
 _AFTER_URL = "',;:.)]}"
 # Parameters of signed URLs (S3, Google Cloud Storage, Azure) with their
 # values, for the forms of URLs that `_HTTP_URL` misses (e.g., with escaped
-# slashes, or a raw `#` in the path)
+# slashes, or a raw `#` in the path); the short names only in queries
 _SIGNATURE = re.compile(
-    r"(?<![A-Z])((?:X-(?:Amz|Goog)-(?:Signature|Credential|Security-Token)"
-    r"|Signature|sig)=)[^\s&\"'<>\\]+",
+    r"((?:X-(?:Amz|Goog)-(?:Signature|Credential|Security-Token)"
+    r"|(?:(?<=[?&])|(?<=\\u0026))(?:Signature|sig))=)[^\s&\"'<>\\]+",
     re.IGNORECASE,
 )
 

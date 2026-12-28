@@ -323,11 +323,13 @@ add to it, or make up one of these differences to other sums:
   power values of the TES instances, would give the RAM that those few tasks
   requested; also if all but a few tasks have the same power values and PUE;
 - `g_co2e`, if all but a few tasks have the same carbon intensity;
-- `energy_kwh` and `g_co2e`, if the tasks ran with two different sets of
-  power values and PUE, and `g_co2e`, if with three of these and the carbon
-  intensity, one of them for only a few tasks: without requested RAM, the
-  core-seconds of each set could be solved for (tasks without an estimate
-  count as a set);
+- `energy_kwh` and `g_co2e`, if only a few tasks with CPU cores are left
+  without the largest group of tasks with the same power per core and PUE;
+  `g_co2e` also if only a few are left without the two largest groups with
+  the same power per core, PUE and carbon intensity, or without the largest
+  one with the same emissions per core-second: if no task requested
+  RAM, the sums could be solved for what those few tasks used (tasks without
+  an estimate count as a group);
 - the sums of moved input data and `measured_cpu_seconds` (see below), by
   the same rule: for example, `located_input_bytes` if only a few tasks have
   inputs that were not located, as `input_bytes` minus it would give their

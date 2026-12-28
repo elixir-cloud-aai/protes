@@ -883,10 +883,10 @@ def test_aggregate_totals_many_factors(
 ) -> None:
     """Estimates with a value each, as live intensities, are given."""
     usage = mongo_client[DB]["usage"]
-    for number in range(6):
+    for number in range(7):
         request(usage, f"T{number}", footprint=factors(carbon_intensity=100.0 + number))
     aggregate = aggregate_totals(usage, min_tasks=5)
-    assert aggregate["g_co2e"] == pytest.approx(0.0165 * 615)
+    assert aggregate["g_co2e"] == pytest.approx(0.0165 * 721)
 
 
 def test_aggregate_totals_few_shares_withheld(
@@ -933,11 +933,23 @@ def test_aggregate_totals_few_ram_not_derived(
             True,
             True,
         ),
+        # a mix of only two tasks is left without the two large instances
+        (
+            [(10, 10.0, 100.0), (8, 20.0, 50.0), (1, 7.0, 70.0), (1, 5.0, 200.0)],
+            True,
+            False,
+        ),
+        # an intensity of 0 and an unknown one add the same to the emissions
+        (
+            [(6, 5.0, 0.0), (6, 5.0, None), (9, 12.0, 100.0), (1, 20.0, 0.0)],
+            True,
+            False,
+        ),
     ],
 )
 def test_aggregate_totals_solvable_instances(
     mongo_client: MongoClient[dict[str, Any]],
-    instances: list[tuple[int, float, float]],
+    instances: list[tuple[int, float, float | None]],
     energy: bool,
     emissions: bool,
 ) -> None:
@@ -952,8 +964,33 @@ def test_aggregate_totals_solvable_instances(
     assert (aggregate["g_co2e"] is not None) == emissions
 
 
-def test_aggregate_totals_solvable_without_ram(
+def test_aggregate_totals_same_emissions_without_ram(
     mongo_client: MongoClient[dict[str, Any]],
+) -> None:
+    """Few tasks with other emissions per core-second than the rest show (#652)."""
+    usage = mongo_client[DB]["usage"]
+    for index, (tasks, core, intensity, ram) in enumerate(
+        [
+            (9, 10.0, 100.0, 0.5),
+            (6, 5.0, 200.0, 0.5),
+            (5, 20.0, 50.0, 1.0),
+            (2, 20.0, 200.0, 0.5),
+            (1, 12.0, 100.0, 0.5),
+        ]
+    ):
+        values = factors(
+            power_per_core=core, carbon_intensity=intensity, power_per_gb=ram
+        )
+        for number in range(tasks):
+            request(usage, f"T{index}-{number}", ram_gb=None, footprint=values)
+    aggregate = aggregate_totals(usage, min_tasks=5)
+    assert aggregate["energy_kwh"] is not None
+    assert aggregate["g_co2e"] is None
+
+
+@pytest.mark.parametrize("others", [[20.0], [20.0, 30.0]])
+def test_aggregate_totals_solvable_without_ram(
+    mongo_client: MongoClient[dict[str, Any]], others: list[float]
 ) -> None:
     """Other values for RAM don't hide few tasks if none requested RAM (#652)."""
     usage = mongo_client[DB]["usage"]
@@ -961,7 +998,7 @@ def test_aggregate_totals_solvable_without_ram(
         [
             (10, factors()),
             (8, factors(power_per_gb=1.0)),
-            (1, factors(power_per_core=20.0)),
+            *((1, factors(power_per_core=core)) for core in others),
         ]
     ):
         for number in range(tasks):

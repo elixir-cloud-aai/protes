@@ -390,8 +390,9 @@ components:
             tasks than `custom.accounting.min_aggregate_tasks` have one, or
             if between 1 and that minimum minus 1 tasks with a run time have
             none, have other power values or another PUE than the rest, or
-            requested any CPU cores, or any RAM. Also if the tasks ran with
-            two sets of these values, one of them for that few tasks.
+            requested any CPU cores, or any RAM. Also if that few
+            tasks are left without the largest group with the same power per
+            core and PUE.
         g_co2e:
           type: number
           nullable: true
@@ -401,9 +402,10 @@ components:
             null if fewer tasks than `custom.accounting.min_aggregate_tasks`
             have one, if between 1 and that minimum minus 1 tasks with an
             estimate of energy have none, or another carbon intensity than
-            the rest, or if `energy_kwh` is null. Also if the tasks ran with
-            three sets of power values, PUE and intensity, one of them for
-            that few tasks.
+            the rest, or if `energy_kwh` is null. Also if that
+            few tasks are left without the two largest groups with the same
+            power per core, PUE and intensity, or without the largest one with
+            the same emissions per core-second.
         energy_tasks:
           type: integer
           description: Number of the tasks with an estimate of energy.

@@ -134,6 +134,18 @@ def _without(field: str, estimate: str) -> dict[str, Any]:
     return {"$cond": [{"$isNumber": f"${estimate}"}, 0, _known(field)]}
 
 
+def _or_zero(*fields: str) -> dict[str, Any]:
+    """Get the expression of the product of numbers of a record.
+
+    Args:
+        *fields: Paths of the numbers, with `$`.
+
+    Returns:
+        The expression; 0 if any of the numbers is unknown.
+    """
+    return {"$ifNull": [{"$multiply": list(fields)}, 0]}
+
+
 _INPUT, _LOCATED, _LOCAL, _CROSS_SITE = (
     _known(f"{ESTIMATE}.{field}")
     for field in ("input_bytes", "located_input_bytes", *SITE_FIELDS)
@@ -217,21 +229,27 @@ FACTORS: Mapping[str, tuple[str, Any, tuple[str, ...]]] = MappingProxyType(
     }
 )
 
-# Values of the TES instances that can be solved for, by the largest number of
-# groups of tasks with the same values: without RAM (a published 0), the
-# core-seconds, the energy and the emissions are up to three equations for the
-# core-seconds of each group. So with no more groups than equations, a group
-# of few tasks shows, also if the others (cf. :py:data:`FACTORS`) are many.
-# With the last element withheld, one equation less remains. Tasks without
-# estimate are a group, too; the values for RAM don't matter without RAM
+# What tasks add to the energy and to the emissions per core-second, with the
+# number of groups of tasks with the same values that admins, who know the
+# values, can cancel out: without RAM (a published 0), the core-seconds of the
+# groups are the only unknowns, so the energy minus the core-seconds times the
+# value of one group is about the others only, and the emissions cancel out a
+# second one. The fields are withheld if few tasks are left without that many
+# of the largest groups. Tasks without estimate add 0, as an unknown intensity
+# does. The values for RAM don't matter here (cf. :py:data:`FACTORS`)
 SOLVABLE: Mapping[str, tuple[int, dict[str, Any], tuple[str, ...]]] = MappingProxyType(
     {
-        "by_energy": (2, {"core": FACTORS["energy"][1]["core"]}, ESTIMATES),
-        "by_emissions": (
-            3,
+        "without_largest": (1, {"energy": _or_zero(_CORE, _PUE)}, ESTIMATES),
+        "without_largest_emissions": (
+            1,
+            {"emissions": _or_zero(_CORE, _PUE, _INTENSITY)},
+            ("g_co2e",),
+        ),
+        "without_two_largest": (
+            2,
             {
-                "core": FACTORS["energy"][1]["core"],
-                "intensity": {"$ifNull": [_INTENSITY, None]},
+                "energy": _or_zero(_CORE, _PUE),
+                "emissions": _or_zero(_CORE, _PUE, _INTENSITY),
             },
             ("g_co2e",),
         ),
@@ -505,9 +523,10 @@ def aggregate_totals(
     """
     sums = _sums()
     # numbers of tasks that add to a sum or difference, by index in `SHARES`,
-    # and that have run time or energy (cf. `FACTORS`)
+    # and that have run time, energy (cf. `FACTORS`) or core-seconds (`SOLVABLE`)
     shares = {f"share_{index}": share for index, (share, _) in enumerate(SHARES)}
     shares |= {f"with_{field}": _known(field) for field, _, _ in FACTORS.values()}
+    shares["with_cpu_core_seconds"] = _known("cpu_core_seconds")
     group: dict[str, Any] = {
         "_id": None,
         **sums,
@@ -526,18 +545,13 @@ def aggregate_totals(
             {"$sort": {"tasks": -1}},
             {"$limit": 1},
         ]
-    for name, (_, values, _) in SOLVABLE.items():
-        # the number of groups, and of tasks of the smallest one
+    for name, (cancelled, values, _) in SOLVABLE.items():
+        # the numbers of tasks of the largest groups
         facets[name] = [
             {"$match": {"cpu_core_seconds": {"$gt": 0}}},
             {"$group": {"_id": values, "tasks": {"$sum": 1}}},
-            {
-                "$group": {
-                    "_id": None,
-                    "groups": {"$sum": 1},
-                    "smallest": {"$min": "$tasks"},
-                }
-            },
+            {"$sort": {"tasks": -1}},
+            {"$limit": cancelled},
         ]
     (result,) = usage.aggregate(
         [{"$match": finished_range(since, until)}, {"$facet": facets}]
@@ -551,9 +565,9 @@ def aggregate_totals(
     for name, (field, _, fields) in FACTORS.items():
         common = result[name][0]["tasks"] if result[name] else 0
         few.append((total[f"with_{field}"] - common, fields))
-    for name, (equations, _, fields) in SOLVABLE.items():
-        if result[name] and result[name][0]["groups"] <= equations:
-            few.append((result[name][0]["smallest"], fields))
+    for name, (_, _, fields) in SOLVABLE.items():
+        largest = sum(group["tasks"] for group in result[name])
+        few.append((total["with_cpu_core_seconds"] - largest, fields))
     withheld = {
         field for tasks, fields in few if 0 < tasks < min_tasks for field in fields
     }
