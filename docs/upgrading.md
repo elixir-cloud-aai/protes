@@ -96,7 +96,8 @@ would map are refused (`SYSTEM_ERROR`). Remove
 images against the image of 0.11.0. Snapshots of tasks that
 end on 0.11.0 stay in the database, not served by the API. Usage records that
 the workers haven't moved yet (`stages.usage`) wait in their tasks until a worker
-of the new version runs again. To remove the snapshots:
+of the new version runs again, unless the retention deletes the tasks first. To
+remove the snapshots:
 
 ```javascript
 db.tasks.updateMany(

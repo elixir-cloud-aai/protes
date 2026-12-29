@@ -1579,6 +1579,55 @@ def test_usage_of_task_too_large(
     recorded_once(tasks, "COMPLETE")
 
 
+@pytest.mark.parametrize("accounting", [True, False])
+def test_keep_too_large(
+    tasks: Collection[dict[str, Any]],
+    two_logs: type[FakeClient],
+    host: PluginHost,
+    monkeypatch: pytest.MonkeyPatch,
+    accounting: bool,
+) -> None:
+    """A task ends without executor logs if even the ones to keep are too many."""
+    monkeypatch.setattr(
+        get_custom_config(CustomConfig).accounting, "enabled", accounting
+    )
+    staged(tasks)
+    ANSWERS["a.stager"] = {"keep_executor_logs": [[1]]}
+    update_if = DbDocumentConnector.update_if
+
+    def refuse(self: DbDocumentConnector, query: Any, update: Any) -> bool:
+        """Refuse an end with executor logs to keep."""
+        if update["$set"]["stages.end"]["keep"]:
+            raise OperationFailure("too large", code=17419)
+        return update_if(self, query, update)
+
+    monkeypatch.setattr(DbDocumentConnector, "update_if", refuse)
+    run()
+    document = stored(tasks)
+    assert document["task"]["state"] == "COMPLETE"
+    assert document["stages"]["end"]["keep"] == []
+    assert not shown(tasks)
+    assert get_collection(DB, "usage").count_documents({}) == accounting
+
+
+def test_usage_not_encodable(
+    tasks: Collection[dict[str, Any]],
+    two_logs: type[FakeClient],
+    host: PluginHost,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A usage record that BSON can't express doesn't cost the task its logs."""
+    monkeypatch.setattr(get_custom_config(CustomConfig).accounting, "enabled", True)
+    staged(tasks)
+    ANSWERS["a.stager"] = {"keep_executor_logs": [[1]]}
+    record = {"_id": TASK_ID, "outputs_bytes": 2**64}
+    monkeypatch.setattr(tracking, "finished_usage", Mock(return_value=record))
+    encode_updates(monkeypatch)
+    run()
+    assert shown(tasks) == [20]
+    assert "usage" not in stored(tasks)["stages"]
+
+
 def encode_updates(monkeypatch: pytest.MonkeyPatch) -> None:
     """Encode updates of documents as BSON, as PyMongo does and mongomock doesn't.
 

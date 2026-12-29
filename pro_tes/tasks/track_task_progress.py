@@ -913,8 +913,9 @@ def _store_end(
             if fields or not _refused(exc):
                 raise
         # too large even without logs, as the record has values per task log:
-        # the record is stored before, as it would be lost if this run is lost
-        # after; if the task doesn't match, the run that finishes it replaces it
+        # it is stored before, as it would be lost if this run is lost after.
+        # Accepted: if the task then doesn't match, it has a record though it
+        # isn't finished, or a later one doesn't replace it
         _store_usage(worker_id, pending)
         return write(values)
 
@@ -927,9 +928,18 @@ def _store_end(
         Returns:
             Whether the task matched the query.
         """
-        return db_client.update_if(
-            query, {**update, "$set": {**update["$set"], **values}}
-        )
+        fields = {**update["$set"], **values}
+        try:
+            return db_client.update_if(query, {**update, "$set": fields})
+        except Exception as exc:
+            end = fields[stages.END_FIELD]
+            if values or not end["keep"] or not _refused(exc):
+                raise
+        # the indexes of the executor logs to keep don't fit either: with none
+        # to keep, the task ends, and later runs show none
+        logger.error("[%s] Executor logs to keep not stored: too many", worker_id)
+        fields[stages.END_FIELD] = {**end, "keep": []}
+        return db_client.update_if(query, {**update, "$set": fields})
 
     if not done.logs:
         return store({})
