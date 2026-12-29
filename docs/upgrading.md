@@ -17,16 +17,28 @@ images tagged by date, on FOCA 0.12 ([From versions before
 
 ## To the next version
 
-**FOCA 0.25 (all deployments):** proTES now requires FOCA 0.25. Resolving
-plugins that cap `foca<0.25` against the new image fails: rebuild derived
-images and resolve `plugins.in` again (see [Plugin
-images](plugin-images.md)). A plugin can now ask that a task
+**FOCA 0.25 (all deployments):** proTES now requires FOCA 0.25, with the
+release train `foca-plugins`
+[0.7.0](https://github.com/elixir-cloud-aai/foca-plugins/releases/tag/foca-plugins-v0.7.0)
+(was 0.6.0). Resolving plugins that cap `foca<0.25` against the new image
+fails: rebuild derived images and resolve `plugins.in` again (see [Plugin
+images](plugin-images.md)). The routing plugins work as before.
+
+**Retries of refused tasks (new setting):** a plugin can now ask that a task
 that a TES instance refuses is sent to it once more, without the plugin's
 changes (`ctx.retry_on_refusal()`); none of the image's plugins does. The new
 setting `plugins.defaults.refusal_retry_reasons` names the refusals (by
 default `http_400`, `http_413` and `http_422`; `[]` for none, see
 [Plugins](configuration.md#plugins)). Instances of 0.11.0 refuse this setting:
 add it to a config that they share only once none of them runs anymore.
+
+**Data placement plugin 0.3.0 (was 0.2.0, opt-in):** outputs at a Node's
+bare prefix (for example `s3://node-a-work/`) are now recorded as
+directories, so that inputs below them are found. With the new setting
+`owner_qualified_urls` (off by default), URLs may name the caller's own
+directory (see [Data placement](plugins.md#data-placement-opt-in)).
+Instances of 0.11.0 refuse this setting: add it only once none of them runs
+anymore.
 
 **Helm chart on foca-common 0.8.0 (no action needed):** nothing changes in
 the rendered resources.
@@ -63,8 +75,9 @@ start instances of the new version.
 and handle tasks with them as their own: later stages are sent without the
 `forward` phase, and next stages with URLs that the data placement plugin
 would map are refused (`SYSTEM_ERROR`). Remove
-`plugins.defaults.refusal_retry_reasons` from the config if you set it, and
-rebuild derived images against the image of 0.11.0. Snapshots of tasks that
+`plugins.defaults.refusal_retry_reasons` and the data placement plugin's
+`owner_qualified_urls` from the config if you set them, and rebuild derived
+images against the image of 0.11.0. Snapshots of tasks that
 end on 0.11.0 stay in the database, not served by the API. To remove them:
 
 ```javascript

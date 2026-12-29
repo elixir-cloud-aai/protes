@@ -129,13 +129,13 @@ dependencies = [
     # and `tes.routing.carbon` (installed, not enabled). The release train
     # pins each plugin to an exact version, which `uv.lock` records with
     # hashes; Dependabot bumps the train
-    "foca-plugins[generic-routing,tes-routing]==0.6.0",
+    "foca-plugins[generic-routing,tes-routing]==0.7.0",
     # The data placement plugin of the train (`tes.data.placement`; installed,
     # not enabled), pinned directly as the train pins it in its extras
     # `tes-data` and `tes`, which would also install the Crypt4GH plugin
     # (`tes.data.crypt4gh`, not in the image). Bumps of the train don't move
     # it: move it with them (checked by the tests)
-    "foca-plugin-tes-data-placement==0.2.0",
+    "foca-plugin-tes-data-placement==0.3.0",
     "gunicorn>=26.2.0,<28",
     # Used directly (`keyMatch2`, as the access control model matches paths,
     # cf. `check_provenance_rules`); FOCA bounds the minor
@@ -192,12 +192,6 @@ docs = [
 # `push` job, which holds the Docker Hub credentials, installs them
 # hash-checked; Dependabot updates them with the other locked packages
 build-system = ["setuptools>=77", "setuptools-scm>=8"]
-
-[tool.uv]
-# Temporary: the released plugins of foca-plugins 0.6.0 require `foca<0.25`,
-# although FOCA 0.25 only adds to the plugin API that they use. Remove it
-# with the bump to a train that allows FOCA 0.25, and lock again
-override-dependencies = ["foca>=0.25.0,<0.26"]
 
 [project.readme]
 file = "README.md"

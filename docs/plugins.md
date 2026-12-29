@@ -613,7 +613,7 @@ work dir or a Node's storage (`403`), other spellings of URLs at the host
 of a prefix (`400`, for example `http://` for an `https://` prefix, or
 another number of slashes), and tasks with more than `max_task_urls`
 input and output URLs (`422`). See the [plugin's
-README](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugin-tes-data-placement-v0.2.0/plugins/tes/data/placement)
+README](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugin-tes-data-placement-v0.3.0/plugins/tes/data/placement)
 for all its settings, what it stores and its limits (for example, routing
 doesn't use the index yet, and the plugin passes no storage credentials).
 
@@ -676,6 +676,10 @@ Its main settings (all in the README):
   clients that name no user they act for get an index and a directory
   (shared by all users behind such a client); without, their tasks that
   use the work dir or a Node's storage are rejected (`403`).
+- `owner_qualified_urls` (by default `false`): whether URLs may name the
+  caller's own directory (see "Owner directories" below), which they then
+  keep, so that a workflow engine can use that directory as its work dir.
+  Not together with `shared_work_dir`.
 - `shared_work_dir` (by default `false`): whether all users share one
   layout below each Node's prefix, as with the plugin's 0.1.0. **Only for
   single-tenant deployments:** the tasks of any user can then read,
@@ -726,7 +730,8 @@ stage should write the same outputs as the first. Two limits:
 
 - The plugin maps the URLs of tasks as their owners write them, so a next
   stage must use those of `event.task`. The URLs of `event.remote` are
-  mapped already and would get the owner's directory twice.
+  mapped already and would get the owner's directory twice (unless
+  `owner_qualified_urls` is `true`).
 - A later stage with outputs in the index counts against
   `max_writes_per_owner` like a new task, although it records nothing: if
   the owner's budget is used up, the stage is rejected.
@@ -740,7 +745,7 @@ storage is mapped into the caller's directory, so a task can't name the
 objects of another user: `s3://node-a-work/run/1/out.txt` is sent as
 `s3://node-a-work/<owner>/run/1/out.txt`. Clients name the logical URL or
 the plain URL at a Node, never the form with the directory (that would be
-mapped again). Tools that read or write a Node's storage outside proTES
+mapped again, unless `owner_qualified_urls` is `true`). Tools that read or write a Node's storage outside proTES
 (for example inputs staged at the `default_node`, an engine that reads
 its work dir directly, or clients that fetch outputs) must use
 `<Node prefix><owner>/...`. A user acting through a service client and

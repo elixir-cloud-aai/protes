@@ -385,12 +385,6 @@ releases](#versioning-and-releases)). For tests of unreleased plugins,
 [#434](https://github.com/elixir-cloud-aai/protes/pull/434) shows how a
 commit pin is built into the image.
 
-Until a release of foca-plugins allows FOCA 0.25, `override-dependencies` in
-`[tool.uv]` of `pyproject.toml` lets the lock combine FOCA 0.25 with
-foca-plugins 0.6.0, whose packages require `foca<0.25`. The image build
-fails meanwhile, as its `uv pip check` reports the conflict, so proTES can't
-be released with the override: remove it when moving to that release.
-
 ## Helm chart
 
 The [Helm chart](deployment.md) in `deployment/` is a thin chart over FOCA's

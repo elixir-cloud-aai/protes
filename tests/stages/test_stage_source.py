@@ -440,8 +440,15 @@ PLACEMENT_RAN = {"sha256:1": "a.stager", "sha256:2": "tes.data.placement"}
 
 
 @pytest.fixture
-def placement_host(monkeypatch: pytest.MonkeyPatch) -> Iterator[PluginHost]:
-    """Plugin host of the worker with a stager and the data placement plugin."""
+def placement_host(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[PluginHost]:
+    """Plugin host of the worker with a stager and the data placement plugin.
+
+    The plugin has the settings `PLACEMENT`, updated by those of an indirect
+    parameter, if any.
+    """
+    settings = {**PLACEMENT, **getattr(request, "param", {})}
     conf = PluginsConfig.model_validate(
         {
             "available": {"a.stager": {}, "tes.data.placement": {}},
@@ -450,7 +457,7 @@ def placement_host(monkeypatch: pytest.MonkeyPatch) -> Iterator[PluginHost]:
     )
     plugins: dict[str, tuple[type[Any], Any]] = {
         "a.stager": (Stager, Stager.Config()),
-        "tes.data.placement": (Placement, PlacementConfig.model_validate(PLACEMENT)),
+        "tes.data.placement": (Placement, PlacementConfig.model_validate(settings)),
     }
     loaded = {
         plugin_id: LoadedPlugin(
@@ -527,6 +534,30 @@ def test_next_stage_placed(
     (file,) = getattr(task, name)
     assert file.url == path.format(owner=owner_segment((ISSUER, "user", "alice", "")))
     assert stored(tasks)["task"]["state"] == "COMPLETE"
+
+
+@pytest.mark.parametrize(
+    ("placement_host", "path"),
+    [
+        ({}, "s3://node-a-work/{owner}/{owner}/run1/a.bam"),
+        ({"owner_qualified_urls": True}, "s3://node-a-work/{owner}/run1/a.bam"),
+    ],
+    indirect=["placement_host"],
+)
+def test_next_stage_with_mapped_url(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    placement_host: PluginHost,
+    forwarded: SimpleNamespace,
+    path: str,
+) -> None:
+    """URLs that the plugin mapped before are kept only if it is set so."""
+    owner = owner_segment((ISSUER, "user", "alice", ""))
+    staged(tasks, plugins=PLACEMENT_RAN)
+    ANSWERS["a.stager"] = files("inputs", f"s3://node-a-work/{owner}/run1/a.bam")
+    track(scheduled)
+    ((_, task),) = forwarded.requests
+    assert task.inputs[0].url == path.format(owner=owner)
 
 
 @pytest.mark.parametrize(
