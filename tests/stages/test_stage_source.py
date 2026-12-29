@@ -560,7 +560,7 @@ def test_next_stage_rejected_by_placement(
     task = stored(tasks)["task"]
     assert task["state"] == "COMPLETE"
     assert "stage 'normal' was not started" in task["logs"][-1]["system_logs"][-1]
-    assert "rejected in step 'step-1'" in caplog.text
+    assert "rejected in step 'step-1': 4" in caplog.text
     assert "run1" not in caplog.text
 
 
@@ -691,6 +691,34 @@ def test_cancel_in_rejecting_forward_phase(
     track(scheduled)
     assert not forwarded.requests
     assert stored(tasks)["task"]["state"] == "CANCELED"
+
+
+def test_poll_of_finishing_stage_gets_no_notice(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    host: PluginHost,
+    forwarded: SimpleNamespace,
+) -> None:
+    """A run after one that was finishing the task starts no stage, silently.
+
+    The first run was lost before it stored the end; its plugin answered to
+    finish the task, that of the second run (without the view `FULL`) asks
+    for a next stage.
+    """
+    staged(tasks)
+    tasks.update_one(
+        {"worker_id": ARGS["worker_id"]},
+        {
+            "$set": {"stages.finishing": ARGS["remote_task_id"]},
+            "$unset": {"stages.forward": ""},
+        },
+    )
+    ANSWERS["a.stager"] = NEXT
+    track(scheduled)
+    assert not forwarded.requests
+    task = stored(tasks)["task"]
+    assert task["state"] == "COMPLETE"
+    assert "not started" not in str(task["logs"])
 
 
 def test_snapshot_removed_if_cancel_timed_out(

@@ -334,7 +334,8 @@ def _not_started(name: str) -> str:
         name: Name of the stage.
 
     Returns:
-        The message, without the reason, which is in the logs of the worker.
+        The message, without the reason: the logs of the worker name the
+        error, or the step, status and title of a rejection.
     """
     return (
         f"proTES: stage {name!r} was not started, as its request couldn't be"
@@ -705,6 +706,9 @@ def _go_on(
         return Done(response)
     if _cancel_in(document):
         return _canceled(response)
+    if stages.get("finishing") == kwargs["remote_task_id"]:
+        # a lost run was finishing the task with this stage (cf. `_finishing`)
+        return Done(response)
     relayed = _outbound(
         host=get_host(),
         backend=cli.backend,
@@ -794,7 +798,7 @@ def _outbound(
             worker_id,
             stage.name,
             # without the plugin's message, which may name the owner's data
-            f"rejected in step {exc.step!r}"
+            f"rejected in step {exc.step!r}: {exc.code} {exc.title}"
             if isinstance(exc, PipelineRejected)
             else error_text(exc),
         )
