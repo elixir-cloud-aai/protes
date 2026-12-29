@@ -378,6 +378,58 @@ def test_next_stage_not_forwarded(
     assert f"Task '{task_id}': stage 'normal' not started" in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (Rejected("alice-data", title="alice-data"), "with status 400"),
+        (RuntimeError("alice-data"), "PipelineFailed: Plugin step failed: mark"),
+        # refused by proTES, whose message quotes the plugin's request
+        ({"path": "/alice-data"}, "ValueError"),
+        ({"payload": {"executors": "alice-data"}}, "Error"),
+        (
+            {
+                "payload": {
+                    **TASK,
+                    "inputs": [{"url": "http://[alice-data", "path": "/i"}],
+                }
+            },
+            "BadRequest",
+        ),
+    ],
+)
+def test_error_without_data_of_plugin(
+    marked: FlaskClient,
+    backend: type[FakeBackend],
+    polls: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    change: Exception | dict[str, Any],
+    reason: str,
+) -> None:
+    """Why a stage isn't sent is logged without what the plugin wrote."""
+    on_forward = Marker.on_forward
+
+    def change_later_stages(self: Marker, outbound: Any, ctx: Any) -> None:
+        """Fail, or change the request, in later stages."""
+        on_forward(self, outbound, ctx)
+        if ctx.stage is None:
+            return
+        if isinstance(change, Exception):
+            raise change
+        for name, value in change.items():
+            setattr(outbound, name, value)
+
+    monkeypatch.setattr(Marker, "on_forward", change_later_stages)
+    ends_as_first_stage(marked, backend, polls, create(marked))
+    (message,) = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name.startswith("pro_tes") and "not started" in record.getMessage()
+    ]
+    assert reason in message
+    assert "alice-data" not in message
+
+
 def test_no_snapshot_after_resumed_poll_finished(
     marked: FlaskClient,
     backend: type[FakeBackend],

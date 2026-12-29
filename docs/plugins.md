@@ -394,8 +394,11 @@ Rules of the stages:
   rejects or fails for, isn't sent, nor tried again: the task finishes as
   its last stage did, with a system log that says so (kept as the other
   logs of the task, so not with `post_task.max_log_size: 0`). The logs of
-  the worker name the error; for a rejection, only the step, the status and
-  the title, as the plugin's message may name data of the owner.
+  the worker name the step and the status of a rejection, or the error. They
+  leave out what the plugin wrote (such as the message and title of a
+  rejection), which may name data of the owner; only FOCA's plugin engine
+  logs the message of a plugin that failed, as in the first stage (see
+  [Logs](operations.md#logs)).
 
 ### Forward phase of later stages
 

@@ -51,14 +51,16 @@ from foca.plugins import (
     PipelineRun,
     StageInfo,
 )
-from foca.plugins.errors import PipelineRejected
+from foca.plugins.errors import PipelineFailed, PipelineRejected
 from foca.plugins.runtime import PluginHost, get_host
+from pydantic import ValidationError
 from pymongo import ReturnDocument
 from pymongo.collection import Collection
 import tes
 
 from pro_tes.config_models import CustomConfig
 from pro_tes.events.source import _plugins
+from pro_tes.exceptions import BadRequest, InlineContentTooLarge, TaskIncompatible
 from pro_tes.ga4gh.tes.models import TesState
 from pro_tes.ga4gh.tes.states import States
 from pro_tes.ga4gh.tes.versions import CANONICAL, TesVersion
@@ -104,6 +106,16 @@ SENDING_GRACE = 300
 # `_stuck_canceling` of the tracking, or by an API instance without stages):
 # no further stage is sent
 CANCEL_STATES = (TesState.CANCELING.value, TesState.CANCELED.value)
+# Errors of a stage that can't be sent whose messages (cf.
+# :py:func:`pro_tes.utils.misc.error_text`) have no values of the task: they
+# name the failed step, the field, sizes or types
+SAFE_ERRORS = (
+    BadRequest,
+    InlineContentTooLarge,
+    PipelineFailed,
+    TaskIncompatible,
+    ValidationError,
+)
 # States of later stages that the owner sees as `RUNNING`
 EARLY_STATES = frozenset({TesState.QUEUED.value, TesState.INITIALIZING.value})
 PROJECTION = {
@@ -354,7 +366,7 @@ def _not_started(name: str) -> str:
 
     Returns:
         The message, without the reason: the logs of the worker name the
-        error, or the step, status and title of a rejection.
+        error, or the step and status of a rejection.
     """
     return (
         f"proTES: stage {name!r} was not started, as its request couldn't be"
@@ -753,6 +765,27 @@ def _go_on(
     )
 
 
+def _why_not_sent(exc: Exception) -> str:
+    """Describe why the next stage can't be sent, without data of the task.
+
+    Messages of errors may quote what a plugin wrote (the text and title of a
+    rejection, the changed request), which may name data of the owner: only
+    those of known errors are kept, which name the step or the field.
+
+    Args:
+        exc: Error of the `forward` phase or of relaying the task.
+
+    Returns:
+        The step and status of a rejection, otherwise the name of the error,
+        and its message if safe.
+    """
+    if isinstance(exc, PipelineRejected):
+        return f"rejected in step {exc.step!r} with status {exc.code}"
+    if isinstance(exc, SAFE_ERRORS):
+        return error_text(exc)
+    return type(exc).__name__
+
+
 def _outbound(
     host: PluginHost,
     backend: Backend,
@@ -814,10 +847,7 @@ def _outbound(
             "Task '%s': stage %r not started, it can't be sent: %s",
             task_id,
             stage.name,
-            # without the plugin's message, which may name the owner's data
-            f"rejected in step {exc.step!r}: {exc.code} {exc.title}"
-            if isinstance(exc, PipelineRejected)
-            else error_text(exc),
+            _why_not_sent(exc),
         )
         return None
     identity = stages.get("identity") or {}

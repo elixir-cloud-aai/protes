@@ -591,7 +591,7 @@ def test_next_stage_rejected_by_placement(
     task = stored(tasks)["task"]
     assert task["state"] == "COMPLETE"
     assert "stage 'normal' was not started" in task["logs"][-1]["system_logs"][-1]
-    assert "rejected in step 'step-1': 4" in caplog.text
+    assert "rejected in step 'step-1' with status 4" in caplog.text
     assert "run1" not in caplog.text
 
 
