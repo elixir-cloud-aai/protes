@@ -25,7 +25,9 @@ been polled for long is resumed (:py:func:`task__resume_tracking`), e.g., of
 tasks whose polls the broker lost.
 """
 
+from collections.abc import Callable
 from datetime import UTC, datetime
+from functools import partial
 from http import HTTPStatus
 import logging
 from threading import Event, Thread
@@ -33,6 +35,7 @@ import time
 from typing import Any, NamedTuple
 from uuid import uuid4
 
+import attr
 from bson.errors import InvalidDocument
 from bson.objectid import ObjectId
 from celery.exceptions import Reject
@@ -47,9 +50,11 @@ from pro_tes.accounting import (
     FootprintParameters,
     InvalidLabel,
     backend_parameters,
+    finished_usage,
     live_intensities,
     marker_plugins,
     record_usage,
+    store_usage,
 )
 from pro_tes.celery_worker import celery
 from pro_tes.config_models import CustomConfig
@@ -123,6 +128,10 @@ STUCK_CANCEL_AT_FIELD = "tracking.stuck_cancel_at"
 # final state was stored without a poll (`SYSTEM_ERROR` after recovery), as
 # the retention of finished tasks counts from it (`pro_tes.retention`)
 FINISHED_AT_FIELD = "tracking.finished_at"
+# Field of stored tasks with stages with the usage record of the finished task,
+# until it is moved to the records, and whether it is from the view `FULL`
+USAGE_FIELD = "stages.usage"
+USAGE_FULL_FIELD = f"{USAGE_FIELD}.full"
 # Final states after which no poll is scheduled any more: not `CANCELED`,
 # which versions before 0.6.0 stored while the task still ran at its backend
 FINISHED_BY_POLLS = [
@@ -639,32 +648,32 @@ def _add_note(task: TesTask, note: str | None) -> None:
         return
     task.logs = task.logs or [TesTaskLog(logs=[], outputs=[])]
     log = task.logs[-1]
-    # kept if an earlier run of the poll stored it, and the backend has no
-    # system logs that replaced it
-    if note not in (log.system_logs or []):
-        log.system_logs = [*(log.system_logs or []), note]
+    log.system_logs = [*(log.system_logs or []), note]
 
 
 def _store_within_limit(
-    db_client: DbDocumentConnector,
+    store: Callable[[dict[str, Any]], bool],
     worker_id: str,
     task: TesTask,
     note: str | None = None,
-) -> None:
-    """Store the state and logs of a task, with less if they can't be stored.
+) -> bool:
+    """Store the logs of a finished task, with less if they can't be stored.
 
     The size of logs is limited, but not their number, and the limits of
     logs and requests are configured separately, so that documents can
     exceed the limit of MongoDB; values of backends may also not be encodable
     (e.g., lone surrogates in URLs). Trying again wouldn't help, and would keep
-    a finished task from ending its tracking. All at once, as clients may read
-    the logs once, right after the final state.
+    a finished task from ending its tracking.
 
     Args:
-        db_client: Database connector of the task.
+        store: Stores the fields of the task that it gets (`logs`, or none),
+            and returns whether it did.
         worker_id: Worker identifier of the task.
-        task: Task with the state and logs to store; its logs may be changed.
+        task: Task with the logs to store; its logs may be changed.
         note: System log of proTES, if any, added to whatever logs are kept.
+
+    Returns:
+        Whether they were stored, as `store` says.
 
     Raises:
         pymongo.errors.PyMongoError: MongoDB failed for another reason.
@@ -675,13 +684,8 @@ def _store_within_limit(
             reduce(task.logs or [])
         _add_note(task, note)
         try:
-            # only the fields tracked, so that fields written meanwhile (e.g.,
-            # the gateway tags of a task still being created) are kept
-            db_client.upsert_fields_in_root_object(
-                root="task",
-                **task.model_dump(
-                    mode="json", exclude_none=True, include={"state", "logs"}
-                ),
+            return store(
+                task.model_dump(mode="json", exclude_none=True, include={"logs"})
             )
         except (InvalidDocument, UnicodeEncodeError, OperationFailure) as exc:
             if isinstance(exc, OperationFailure) and exc.code not in TOO_LARGE_CODES:
@@ -691,10 +695,8 @@ def _store_within_limit(
                 worker_id,
                 type(exc).__name__,
             )
-        else:
-            return
     logger.error("[%s] Logs and outputs of the finished task not stored", worker_id)
-    db_client.upsert_fields_in_root_object(root="task", state=task.state)
+    return store({})
 
 
 def _limit_logs(logs: list[TesTaskLog], limit: int) -> None:
@@ -746,13 +748,13 @@ def _redact_system_logs(logs: list[TesTaskLog]) -> None:
             log.system_logs = [redact_urls(text) for text in log.system_logs]
 
 
-def _store_final(
+def _final_task(
     db_client: DbDocumentConnector,
     worker_id: str,
     response: Any,
     note: str | None = None,
-) -> None:
-    """Store the final state, logs and outputs of a finished task.
+) -> TesTask:
+    """Get a finished task as it is stored, with its state, logs and outputs.
 
     Standard output and error of executors and system logs are limited to
     `post_task.max_log_size` bytes together, as the size of documents in MongoDB
@@ -766,9 +768,11 @@ def _store_final(
         db_client: Database connector of the task.
         worker_id: Worker identifier of the task.
         response: Task as served by its backend.
-        note: System log of proTES to add to the task, if any, whatever the
-            limit of the backend's logs, as for notes that end the tracking
-            (cf. :py:func:`_end_tracking`).
+        note: System log of proTES that is added to the task when it is
+            stored, if any: then a task without logs gets some.
+
+    Returns:
+        The stored task, with the state and logs of `response`.
 
     Raises:
         ValueError: The task has no logs, and there is no note.
@@ -806,7 +810,113 @@ def _store_final(
         for output in logs.outputs or []:
             output.url = stored_output_url(output.url)
         document.task.logs[index].outputs = logs.outputs
-    _store_within_limit(db_client, worker_id, document.task, note)
+    return document.task
+
+
+def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) -> None:
+    """Store the final state, logs and outputs of a finished task without stages.
+
+    All at once, as clients may read the logs once, right after the final
+    state.
+
+    Args:
+        db_client: Database connector of the task.
+        worker_id: Worker identifier of the task.
+        response: Task as served by its backend.
+
+    Raises:
+        ValueError: The task has no logs.
+    """
+    task = _final_task(db_client, worker_id, response)
+
+    def store(fields: dict[str, Any]) -> bool:
+        """Store the state with these fields of the task.
+
+        Args:
+            fields: Fields.
+
+        Returns:
+            `True`.
+        """
+        # only the fields tracked, so that fields written meanwhile (e.g.,
+        # the gateway tags of a task still being created) are kept
+        db_client.upsert_fields_in_root_object(
+            root="task",
+            state=str(task.state),
+            **fields,
+        )
+        return True
+
+    _store_within_limit(store, worker_id, task)
+
+
+def _store_end(
+    db_client: DbDocumentConnector,
+    worker_id: str,
+    usage: Callable[[Any], dict[str, Any] | None],
+    done: stages.Done,
+    query: dict[str, Any],
+    update: dict[str, Any],
+) -> bool:
+    """Store the end of a task with stages: all of it in one write.
+
+    That is, its final state and logs, the mark that it finishes (cf.
+    :py:func:`pro_tes.stages.source.finished`), and its usage record, which
+    :py:func:`_move_usage` then moves to the collection of the records. Logs
+    that can't be used (e.g., invalid ones) don't keep the task from finishing.
+
+    Args:
+        db_client: Database connector of the task.
+        worker_id: Worker identifier of the task.
+        usage: Gets the usage record to store of the finished task, if any.
+        done: How the task finishes.
+        query: Conditions of the task.
+        update: Update operators and fields of the end.
+
+    Returns:
+        Whether the task matched the query, and the end is stored.
+    """
+    pending = usage(done.response)
+
+    def store(fields: dict[str, Any]) -> bool:
+        """Store the end with these fields of the task.
+
+        Args:
+            fields: Fields.
+
+        Returns:
+            Whether the task matched the query.
+        """
+        values = {f"task.{name}": value for name, value in fields.items()}
+        # the record isn't stored with a task whose logs can't be: it has values
+        # per task log, and may be too large as well
+        apart = done.logs and not fields
+        if pending is not None and not apart:
+            values[USAGE_FIELD] = pending
+        matched = db_client.update_if(
+            query, {**update, "$set": {**update["$set"], **values}}
+        )
+        if matched and pending is not None and apart:
+            _store_usage(worker_id, pending)
+        return matched
+
+    if not done.logs:
+        return store({})
+    # without logs if those of the backend can't be used, or it has none
+    for response in (done.response, attr.evolve(done.response, logs=[])):
+        try:
+            task = _final_task(db_client, worker_id, response, done.note)
+        except INFRASTRUCTURE_ERRORS:
+            raise
+        except Exception as exc:
+            logger.error(
+                "[%s] Logs of the finished task can't be used: %s",
+                worker_id,
+                type(exc).__name__,
+            )
+        else:
+            return _store_within_limit(store, worker_id, task, done.note)
+    return store({})
 
 
 def _backend_gone(exc: Exception) -> bool:
@@ -1446,6 +1556,49 @@ def _footprint_parameters(worker_id: str, cli: Any) -> FootprintParameters | Non
         return None
 
 
+def _usage_arguments(
+    collection: Collection[dict[str, Any]],
+    kwargs: dict[str, Any],
+    response: Any,
+    cli: Any,
+    served: Any,
+    full: bool,
+) -> dict[str, Any]:
+    """Get the arguments of :py:func:`pro_tes.accounting.finished_usage`.
+
+    Args:
+        collection: Database collection of the tasks.
+        kwargs: Arguments of the poll (cf.
+            :py:func:`task__track_task_progress`).
+        response: The finished task, as served by its backend.
+        cli: Client of the backend, whose labels may set the parameters of
+            the estimates of energy and emissions (cf.
+            :py:func:`_footprint_parameters`).
+        served: The finished task as served by its backend, before a stage
+            plugin hid executor logs, for its measured usage (cf.
+            :py:mod:`pro_tes.accounting.measured`); `response` if `None`.
+        full: Whether the task was served in the view `FULL`.
+
+    Returns:
+        The arguments.
+    """
+    worker_id = kwargs["worker_id"]
+    measured = get_custom_config(CustomConfig).accounting.measured
+    if _stages(collection=collection, worker_id=worker_id):
+        # all stages count (cf. :py:mod:`pro_tes.stages`)
+        response = with_earlier_stages(collection, worker_id, response)
+    return {
+        "tasks": collection,
+        "worker_id": worker_id,
+        "response": response,
+        "backend": kwargs["remote_host"],
+        "footprint": _footprint_parameters(worker_id, cli),
+        "served": served,
+        "full": full,
+        "plugins": marker_plugins(measured.marker_plugins),
+    }
+
+
 def _record_usage(
     collection: Collection[dict[str, Any]],
     kwargs: dict[str, Any],
@@ -1467,30 +1620,15 @@ def _record_usage(
         kwargs: Arguments of the poll (cf.
             :py:func:`task__track_task_progress`).
         response: The finished task, as served by its backend.
-        cli: Client of the backend, whose labels may set the parameters of
-            the estimates of energy and emissions (cf.
-            :py:func:`_footprint_parameters`).
-        served: The finished task as served by its backend, before a stage
-            plugin hid executor logs, for its measured usage (cf.
-            :py:mod:`pro_tes.accounting.measured`); `response` if `None`.
+        cli: Client of the backend (cf. :py:func:`_usage_arguments`).
+        served: The finished task as served by its backend (cf.
+            :py:func:`_usage_arguments`).
         full: Whether the task was served in the view `FULL`.
     """
-    worker_id = kwargs["worker_id"]
-    measured = get_custom_config(CustomConfig).accounting.measured
     try:
-        if _stages(collection=collection, worker_id=worker_id):
-            # all stages count (cf. :py:mod:`pro_tes.stages`)
-            response = with_earlier_stages(collection, worker_id, response)
         record_usage(
-            tasks=collection,
             usage=get_collection(TASK_DB, USAGE_COLLECTION),
-            worker_id=worker_id,
-            response=response,
-            backend=kwargs["remote_host"],
-            footprint=_footprint_parameters(worker_id, cli),
-            served=served,
-            full=full,
-            plugins=marker_plugins(measured.marker_plugins),
+            **_usage_arguments(collection, kwargs, response, cli, served, full),
         )
     except ConnectionFailure:
         raise
@@ -1498,7 +1636,100 @@ def _record_usage(
         # other errors (e.g., missing rights, a validator, a client-side
         # error) may recur on every retry, which would keep the task from
         # finishing
+        logger.exception("[%s] Usage of the task not recorded", kwargs["worker_id"])
+
+
+def _pending_usage(
+    collection: Collection[dict[str, Any]],
+    kwargs: dict[str, Any],
+    cli: Any,
+    served: Any,
+    full: bool,
+    response: Any,
+) -> dict[str, Any] | None:
+    """Get the usage record of a task with stages, to be stored with its end.
+
+    Errors are handled as in :py:func:`_record_usage`.
+
+    Args:
+        collection: Database collection of the tasks.
+        kwargs: Arguments of the poll (cf.
+            :py:func:`task__track_task_progress`).
+        cli: Client of the backend (cf. :py:func:`_usage_arguments`).
+        served: The finished task as served by its backend (cf.
+            :py:func:`_usage_arguments`).
+        full: Whether the task was served in the view `FULL`.
+        response: The finished task, as its owner sees it.
+
+    Returns:
+        The record, and whether it was made from the view `FULL` (cf.
+        :py:func:`_move_usage`); `None` without accounting, or if it fails.
+    """
+    if not get_custom_config(CustomConfig).accounting.enabled:
+        return None
+    try:
+        record = finished_usage(
+            **_usage_arguments(collection, kwargs, response, cli, served, full)
+        )
+    except ConnectionFailure:
+        raise
+    except Exception:
+        logger.exception("[%s] Usage of the task not recorded", kwargs["worker_id"])
+        return None
+    return None if record is None else {"record": record, "full": full}
+
+
+def _store_usage(worker_id: str, pending: dict[str, Any]) -> None:
+    """Store the usage record of a finished task with stages.
+
+    Args:
+        worker_id: Worker identifier of the task.
+        pending: The record (cf. :py:func:`_pending_usage`).
+
+    Raises:
+        pymongo.errors.ConnectionFailure: MongoDB can't be reached; other
+            errors are logged only (cf. :py:func:`_record_usage`).
+    """
+    try:
+        store_usage(
+            get_collection(TASK_DB, USAGE_COLLECTION),
+            pending["record"],
+            full=pending["full"],
+        )
+    except ConnectionFailure:
+        raise
+    except Exception:
         logger.exception("[%s] Usage of the task not recorded", worker_id)
+
+
+def _move_usage(collection: Collection[dict[str, Any]], worker_id: str) -> None:
+    """Move the usage record stored with the end of a task to the records.
+
+    Any run of the poll may do so, or, if the last one was lost,
+    :py:func:`task__resume_tracking`; doing it twice changes nothing. It needs
+    no answer of the backend.
+
+    Args:
+        collection: Database collection of the tasks.
+        worker_id: Worker identifier of the task.
+
+    Raises:
+        pymongo.errors.ConnectionFailure: MongoDB can't be reached.
+    """
+    query = {"worker_id": worker_id, USAGE_FULL_FIELD: {"$exists": True}}
+    document = collection.find_one(query, projection={USAGE_FIELD: True})
+    if document is None:
+        return
+    pending = document["stages"]["usage"]
+    _store_usage(worker_id, pending)
+    # not a later one, of a run that judged the logs again
+    collection.update_one(
+        {
+            **query,
+            f"{USAGE_FIELD}.record.recorded_at": pending["record"]["recorded_at"],
+        },
+        {"$unset": {USAGE_FIELD: ""}},
+    )
 
 
 def _poll(kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0) -> None:
@@ -1515,6 +1746,10 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0) -
     """
     worker_id = kwargs["worker_id"]
     collection = get_collection(TASK_DB, TASK_COLLECTION)
+    if redelivered or attempt:
+        # an earlier run may have been lost right after it finished the task;
+        # also if the tracking ended, or the backend doesn't answer now
+        _move_usage(collection=collection, worker_id=worker_id)
     claimed = _claim(
         collection=collection,
         worker_id=worker_id,
@@ -1811,7 +2046,6 @@ def _finish(
         return
     # before a stage plugin hides executor logs (cf. :py:mod:`pro_tes.stages`)
     served = response
-    note = None
     if _stages(collection=collection, worker_id=worker_id):
         outcome = stages.finished(
             collection=collection,
@@ -1820,13 +2054,66 @@ def _finish(
             claim=claim,
             response=response,
             full=got_full,
+            store=partial(
+                _store_end,
+                db_client,
+                worker_id,
+                partial(_pending_usage, collection, kwargs, cli, served, got_full),
+            ),
         )
         if not isinstance(outcome, stages.Done):
             _after_stage(
                 collection=collection, kwargs=kwargs, claim=claim, outcome=outcome
             )
             return
-        response, note = outcome.response, outcome.note
+        # stored already, all at once (cf. :py:func:`_store_end`)
+        response = outcome.response
+        _move_usage(collection=collection, worker_id=worker_id)
+    else:
+        _store_without_stages(
+            collection=collection,
+            db_client=db_client,
+            cli=cli,
+            kwargs=kwargs,
+            claim=claim,
+            response=response,
+            full=got_full,
+        )
+    logger.info("[%s] %s", worker_id, response.state)
+    # once the final state is stored (cf. :py:mod:`pro_tes.events`)
+    notify_finished(
+        collection=collection,
+        worker_id=worker_id,
+        response=response,
+        backend=kwargs["remote_host"],
+    )
+
+
+def _store_without_stages(
+    collection: Collection[dict[str, Any]],
+    db_client: DbDocumentConnector,
+    cli: Any,
+    kwargs: dict[str, Any],
+    claim: str,
+    response: Any,
+    full: bool,
+) -> None:
+    """Store a finished task that has no stages, and its usage record before.
+
+    Args:
+        collection: Database collection of the tasks.
+        db_client: Database connector of the task.
+        cli: Client of the backend.
+        kwargs: Arguments of the poll (cf.
+            :py:func:`task__track_task_progress`).
+        claim: Token of the run of the poll (cf. :py:func:`_claim`).
+        response: Task as served by its backend, in a final state.
+        full: Whether the task was served in the view `FULL`.
+
+    Raises:
+        ValueError: The task has no logs.
+    """
+    worker_id = kwargs["worker_id"]
     # a poll stores the final state of a recovered task (cf.
     # :py:func:`_unfinished_or_recovered`): kept from now on, also while it is
     # stored, so that no unfinished state replaces it meanwhile
@@ -1840,16 +2127,13 @@ def _finish(
             kwargs=kwargs,
             response=response,
             cli=cli,
-            served=served,
-            full=got_full,
+            full=full,
         )
     try:
         # also by a stale run of the poll (cf. :py:func:`_claim`): final
         # states don't change at the backend, and its logs may be fuller
         # (another delivery of the poll skips the view `FULL`)
-        _store_final(
-            db_client=db_client, worker_id=worker_id, response=response, note=note
-        )
+        _store_final(db_client=db_client, worker_id=worker_id, response=response)
     except Exception as exc:
         stored = _store_state(
             collection=collection,
@@ -1868,14 +2152,6 @@ def _finish(
                 backend=kwargs["remote_host"],
             )
         raise
-    logger.info("[%s] %s", worker_id, response.state)
-    # once the final state is stored (cf. :py:mod:`pro_tes.events`)
-    notify_finished(
-        collection=collection,
-        worker_id=worker_id,
-        response=response,
-        backend=kwargs["remote_host"],
-    )
 
 
 @celery.task(
@@ -2010,6 +2286,8 @@ def task__resume_tracking() -> int:
     whose creation was cut off are set to `SYSTEM_ERROR` first (cf.
     :py:func:`_fail_cut_off`),
     as are unfinished tasks whose tracking ended (cf. :py:func:`_fail_ended`).
+    Usage records still stored with their finished tasks are moved to the
+    others (cf. :py:func:`_move_usage`).
 
     Returns:
         Number of tasks whose tracking is resumed.
@@ -2021,6 +2299,11 @@ def task__resume_tracking() -> int:
     _fail_cut_off(collection=collection, max_create_time=post_task.max_create_time)
     _stamp_earlier_cancels(collection=collection)
     _fail_ended(collection=collection)
+    for document in collection.find(
+        {USAGE_FULL_FIELD: {"$exists": True}}, projection=["worker_id"]
+    ):
+        # of finished tasks whose poll was lost before it moved them
+        _move_usage(collection=collection, worker_id=document["worker_id"])
     query = {
         "task.state": {"$in": States.UNFINISHED},
         "tes_endpoint.host": {"$nin": ["", None]},

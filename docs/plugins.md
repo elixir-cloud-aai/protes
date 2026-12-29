@@ -272,7 +272,7 @@ class StepRemover(Plugin):
 
     def on_stage_finished(self, event, store: Store):
         if not event.full or not event.remote.get("logs"):
-            return None  # finish, as the TES instance reports it
+            return None  # finish; without `full`, no executor logs are shown
         if self.user_command_started(event.remote):
             # owners see all executor logs but the added one
             return {
@@ -305,7 +305,10 @@ one answers something other than `None`. The event
 
 Answers:
 
-- `None`: the task finishes as the TES instance reports it.
+- `None`: the task finishes as the TES instance reports it. Without the
+  view `FULL` (`event.full` is `False`), its owner sees no executor logs
+  (see [Executor logs that no plugin could
+  judge](#executor-logs-that-no-plugin-could-judge)).
 - `{"keep_executor_logs": [[0, 2], ...]}`: the task finishes, and its owner
   sees only these executor logs, one list of increasing indexes per task log
   of `remote`. proTES checks that the answer only removes executor logs;
@@ -322,7 +325,8 @@ Answers:
   never see them.
 
 Errors, timeouts and answers of another form are logged (without the event)
-and count as `None`. The hook may be called more than once for the same
+and count as `None`, but then the owner sees no executor logs (see
+[below](#executor-logs-that-no-plugin-could-judge)). The hook may be called more than once for the same
 stage (for example, if a worker is lost after the call, or a poll is
 delivered again), so plugins must be idempotent; once the next stage was
 sent, further calls for the earlier one are not made, and their answers
@@ -332,7 +336,7 @@ default, at most 60; see [Plugins](configuration.md#plugins)). A call
 that times out is abandoned, and the plugin is skipped while it still
 runs, for both hooks: as long as an abandoned call of `on_task_finished`
 or `on_stage_finished` runs, the worker calls neither hook of that plugin
-(a stage then finishes the task as its TES instance reports it). As for
+(which counts as an error). As for
 finished tasks, the worker then loads all plugins of `plugins.available`,
 so it needs the files that they check; if they can't be loaded, the stage
 finishes the task, logged.
@@ -401,6 +405,34 @@ Rules of the stages:
   rejection), which may name data of the owner; only FOCA's plugin engine
   logs the message of a plugin that failed, as in the first stage (see
   [Logs](operations.md#logs)).
+
+### Executor logs that no plugin could judge
+
+A plugin may hide executor logs from the owner, for example those of a step
+that it added. proTES can't tell which ones if the plugin can't, so it then
+shows none (the state, times, outputs and system logs of the task are
+shown), and a worker logs `Executor logs not shown to the owner`. This
+happens if a plugin that ran for the task and defines the hook
+
+- fails, times out, gives an invalid answer or isn't loaded anymore; or
+- answers without `keep_executor_logs` for a task that proTES didn't get in
+  the view `FULL`: `None`, or `next_stage` if that stage isn't started (for
+  example, as the task is being canceled). To show executor logs then, name
+  them in `keep_executor_logs`; or
+- may have run, but proTES doesn't know which plugins did, as it couldn't build
+  the provenance of the task.
+
+If a plugin asks for a next stage in the view `FULL`, and that stage isn't
+started, the owner sees all executor logs of the finished one.
+
+proTES stores the final state and logs together with the decision that the
+task finishes. A poll that runs again (for example, as the worker lost MongoDB) doesn't change
+them if the plugins judged the view `FULL`. If they didn't, and the poll now
+gets that view, it asks them again, only for the executor logs: the state of
+the task stays, and a next stage that a plugin asks for is not started. With
+`post_task.max_log_size: 0`, proTES never gets the view `FULL`.
+
+Tasks for which no plugin with the hook ran aren't affected.
 
 ### Forward phase of later stages
 

@@ -152,6 +152,12 @@ db:
             - keys:
                 task.state: 1
                 _id: 1
+            # Usage records stored with finished tasks with stages, until the
+            # Celery workers move them to `usage` (few, only for moments)
+            - keys:
+                stages.usage.full: 1
+              options:
+                "sparse": True
         # Provenance of tasks (see `docs/operations.md`): the builds of the
         # plugins and the default and preset pipelines that tasks ran
         # through, each stored once, by hash (`_id`); tasks refer to them

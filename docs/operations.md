@@ -318,13 +318,24 @@ chain of polls. Their documents hold the field `stages`:
 - `history`: the finished earlier stages, with their name, number, remote
   identifier, final state, and per task log its start, end and the sizes of
   its outputs (for the usage record);
+- `plugins`: the plugins that defined the hook when the task was created
+  (missing in tasks of 0.11.0 and earlier);
 - `finishing`: the remote identifier of the stage that a worker decided
   to finish the task with, so that no other run of its poll sends a next
   stage after it;
-- `end`: how that worker decided to finish it (whether as `CANCELED`, the
-  system log of proTES that says that a stage wasn't started, and the
-  executor logs that a plugin keeps, if any), so that other runs of the poll
-  finish the task the same way, without asking the plugins again;
+- `end`: how that worker decided to finish it: the final `state`, the `note`
+  of proTES that says that a stage wasn't started, the executor logs that the
+  owner sees (`keep`; `null` for all), and whether plugins `judged` them.
+  Stored in one write with `finishing`, `usage`, and the final state and logs
+  of the task, so that other runs of the poll only do what is left (move the
+  usage record and tell the plugins). See [Executor logs that no plugin could
+  judge](plugins.md#executor-logs-that-no-plugin-could-judge);
+- `usage`: with [accounting](configuration.md#accounting-of-resource-usage), the usage
+  record of the finished task, present only until a worker has moved it to the
+  collection `usage`, right after it stored the task. If that worker was lost
+  meanwhile, a poll delivered again moves it, or the periodic resume of the
+  tracking (which every worker also runs when it starts). Until then, `GET
+  /usage` doesn't count the task;
 - `sending`: present only while a worker sends the next stage (name,
   number, time). If a worker was lost meanwhile, it is unknown whether the
   TES instance has that stage: after 300 seconds, the next poll ends the

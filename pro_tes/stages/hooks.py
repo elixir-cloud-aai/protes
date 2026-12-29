@@ -4,7 +4,8 @@ Depends on FOCA's plugin engine only, as the delivery of finished tasks
 (cf. :py:mod:`pro_tes.events.delivery`), whose bounded calls it uses.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
+from dataclasses import dataclass
 from functools import partial
 import logging
 import time
@@ -28,6 +29,22 @@ HOOK = "on_stage_finished"
 """Name of the optional hook of plugins that see finished stages."""
 
 
+@dataclass(frozen=True)
+class Asked:
+    """What the plugins answered to a finished stage.
+
+    Attributes:
+        answer: The first answer other than `None`; `Finish()` if there is none.
+        failed: Whether a plugin that might have hidden executor logs couldn't
+            answer: not loaded, an error, a timeout or an invalid answer.
+        asked: Whether any plugin was asked, or should have been.
+    """
+
+    answer: Finish | NextStage
+    failed: bool = False
+    asked: bool = True
+
+
 def has_hook(cls: type[Plugin[Any, Any]] | Plugin[Any, Any]) -> bool:
     """Check whether a plugin class (or plugin) defines the hook.
 
@@ -40,32 +57,21 @@ def has_hook(cls: type[Plugin[Any, Any]] | Plugin[Any, Any]) -> bool:
     return callable(getattr(cls, HOOK, None))
 
 
-def any_hook(classes: Mapping[str, type[Plugin[Any, Any]]]) -> bool:
-    """Check whether any plugin class defines the hook.
-
-    Args:
-        classes: Plugin classes, by identifier.
-
-    Returns:
-        Whether one does.
-    """
-    return any(has_hook(cls) for cls in classes.values())
-
-
-def enabled() -> bool:
-    """Check whether tasks get stages: a plugin of the configuration has the hook.
+def stage_plugins() -> list[str]:
+    """Get the plugins of the configuration that define the hook.
 
     Without loading the plugins (cf. :py:func:`foca.plugins.runtime.plugin_classes`).
 
     Returns:
-        Whether a plugin listed in `plugins.available` defines the hook;
-        `False` if they can't be read.
+        Identifiers of those listed in `plugins.available`, sorted; none if
+        they can't be read.
     """
     try:
-        return any_hook(plugin_classes()[1])
+        classes = plugin_classes()[1]
+        return sorted(name for name, cls in classes.items() if has_hook(cls))
     except Exception:
         logger.exception("Plugin classes not read: tasks get no stages")
-        return False
+        return []
 
 
 def _answer(answers: list[Any], hook: Any, event: StageFinished, store: Any) -> None:
@@ -85,7 +91,7 @@ def ask(
     plugin_ids: Iterable[str],
     event: StageFinished,
     timeout: float,
-) -> Finish | NextStage:
+) -> Asked:
     """Ask the plugins that ran for a task what follows a finished stage.
 
     The loaded plugins among `plugin_ids` that define the hook are called in
@@ -93,7 +99,8 @@ def ask(
     for at most `timeout` seconds (cf. :py:func:`pro_tes.events.delivery._call`),
     until one answers something other than `None`. Errors, timeouts and
     invalid answers (cf. :py:func:`pro_tes.stages.event.parse_answer`) are
-    logged, without the event, and count as `None`.
+    logged, without the event, and count as `None`, but are told apart from it
+    (`Asked.failed`), as are plugins that aren't loaded.
 
     Args:
         host: Plugin host of the process.
@@ -102,13 +109,24 @@ def ask(
         timeout: Seconds that each call may take.
 
     Returns:
-        The first answer other than `None`, checked; `Finish()` if there is
-        none.
+        The first answer other than `None`, checked, and whether a plugin
+        before it failed.
     """
+    failed = asked = False
     for plugin_id in sorted(set(plugin_ids)):
         plugin = host.plugins.get(plugin_id)
-        if plugin is None or not has_hook(plugin.instance):
+        if plugin is None:
+            logger.warning(
+                "Plugin %r not loaded for stage %r of task %r",
+                plugin_id,
+                event.stage,
+                event.task_id,
+            )
+            failed = asked = True
             continue
+        if not has_hook(plugin.instance):
+            continue
+        asked = True
         hook = getattr(plugin.instance, HOOK)
         answers: list[Any] = []
 
@@ -124,7 +142,8 @@ def ask(
                 event.task_id,
                 error_text(exc),
             )
+            failed = True
             continue
         if answer != Finish():
-            return answer
-    return Finish()
+            return Asked(answer, failed=failed)
+    return Asked(Finish(), failed=failed, asked=asked)

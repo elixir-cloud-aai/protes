@@ -1042,7 +1042,9 @@ custom:
 With `enabled: true`, the Celery workers record each task that finishes at
 its TES instance (any final state that the TES instance reports:
 `COMPLETE`, `EXECUTOR_ERROR`, `SYSTEM_ERROR`, `CANCELED` or `PREEMPTED`),
-right before they store its final state:
+right before they store its final state (for tasks with
+[stages](plugins.md#finished-stages), right after; see `usage` in [Task
+stages](operations.md#task-stages)):
 
 - **Run time:** the time between the start and the end of the task in the
   logs of its TES instance (`logs[].start_time` and `end_time`, or else the

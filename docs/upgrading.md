@@ -67,6 +67,22 @@ such a plugin. With one:
   matters, stop accepting tasks and let the running ones end before you
   upgrade.
 
+**Executor logs that no plugin could judge (behaviour change):** if a plugin
+with the hook `on_stage_finished` fails, times out or isn't loaded, or answers
+`None` for a task without the view `FULL`, the owner now sees no executor logs
+of the task; 0.11.0 showed all, also those that the plugin hides otherwise (see
+[Executor logs that no plugin could
+judge](plugins.md#executor-logs-that-no-plugin-could-judge)). If you use such a
+plugin with `post_task.max_log_size: 0`, owners see no executor logs unless
+the plugin names them. For tasks created by 0.11.0, any plugin that ran and
+isn't loaded anymore counts as such a plugin.
+
+**Usage records of tasks with stages:** they are now stored with the finished
+task first, and moved to the collection `usage` right after (see `usage` in
+[Task stages](operations.md#task-stages)). proTES creates a new sparse index of
+the collection `tasks` (`stages.usage.full`) on startup; config overlays that
+replace the indexes of the collection add it there too.
+
 Workers of 0.11.0 ignore the snapshot and send later stages without the
 `forward` phase, so if you use such a plugin, stop all of them before you
 start instances of the new version.
