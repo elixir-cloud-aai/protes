@@ -378,6 +378,31 @@ def test_next_stage_not_forwarded(
     assert f"Task '{task_id}': stage 'normal' not started" in caplog.text
 
 
+def test_no_snapshot_after_resumed_poll_finished(
+    marked: FlaskClient,
+    backend: type[FakeBackend],
+    polls: list[dict[str, Any]],
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A task that finished while its creation hung gets no snapshot.
+
+    Its tracking was resumed as stale while a plugin's `response` phase ran.
+    """
+
+    def on_response(self: Marker, response: Any, ctx: Any) -> None:
+        """Resume the tracking, and run its polls to the end of the task."""
+        mongo_client[DB]["tasks"].update_one({}, {"$set": {"tracking.polled_at": 0}})
+        assert tracking.task__resume_tracking.run() == 1
+        while polls:
+            tracking.task__track_task_progress.run(**polls.pop(0))
+
+    monkeypatch.setattr(Marker, "on_response", on_response, raising=False)
+    task_id = create(marked)
+    assert stored(mongo_client, task_id)["task"]["state"] == "EXECUTOR_ERROR"
+    assert snapshot_of(mongo_client, task_id) is None
+
+
 def test_snapshot_stored_for_the_worker_only(
     marked: FlaskClient,
     polls: list[dict[str, Any]],

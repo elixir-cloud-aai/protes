@@ -85,6 +85,7 @@ CANCEL_REQUESTED_FIELD = "tracking.cancel_requested"
 CLAIM_FIELD = "tracking.claim"
 POLL_FIELD = "tracking.poll"
 CANCELED_AT_FIELD = "tracking.canceled_at"
+FINISHED_AT_FIELD = "tracking.finished_at"
 TRACKING_ENDED = "ended"
 # Fields of the tracking of a stage, which start again with the next one
 STAGE_TRACKING = (
@@ -156,6 +157,10 @@ def store_snapshot(
     the backend has the task already. Without a snapshot, no later stage is
     sent (cf. :py:func:`_outbound`).
 
+    Only while the task is tracked: if its creation takes long (e.g., the
+    `response` phase), its tracking may be resumed as stale and end before,
+    and nothing would remove the snapshot anymore.
+
     Args:
         collection: Database collection of the tasks.
         worker_id: Worker identifier of the task.
@@ -174,7 +179,18 @@ def store_snapshot(
                     f"State of plugin {plugin_id} holds signed URLs or credentials"
                 )
         collection.update_one(
-            {"worker_id": worker_id, STAGES_FIELD: {"$type": "object"}},
+            {
+                "worker_id": worker_id,
+                STAGES_FIELD: {"$type": "object"},
+                FINISHING_FIELD: {"$exists": False},
+                POLL_FIELD: {"$ne": TRACKING_ENDED},
+                "$or": [
+                    {"task.state": {"$nin": States.FINISHED}},
+                    # its creation seemed cut off: recovered by its polls (cf.
+                    # `_unfinished_or_recovered` of the tracking)
+                    {FINISHED_AT_FIELD: {"$exists": True}},
+                ],
+            },
             {"$set": {FORWARD_FIELD: snapshot.model_dump_json()}},
         )
     except Exception as exc:
@@ -821,8 +837,9 @@ def _start(
     """Send the next stage of a task, and store it.
 
     Marked as being sent first, only while the run of the poll holds the
-    tracking, the stage is current and no cancel was requested, so that no
-    other run sends it too.
+    tracking (which proTES hasn't ended, e.g., as the task's time was up
+    while the `forward` phase ran), the stage is current and no cancel was
+    requested, so that no other run sends it too.
 
     Args:
         collection: Database collection of the tasks.
@@ -834,7 +851,8 @@ def _start(
 
     Returns:
         `Started`; `Done` as `CANCELED` if a cancel was requested; `Stale` if
-        another run took over; `Failed` if the backend didn't accept it.
+        another run took over or the tracking ended; `Failed` if the backend
+        didn't accept it.
     """
     worker_id = kwargs["worker_id"]
     remote_id = kwargs["remote_task_id"]
@@ -844,6 +862,7 @@ def _start(
         {
             "worker_id": worker_id,
             CLAIM_FIELD: claim,
+            POLL_FIELD: {"$ne": TRACKING_ENDED},
             "tes_endpoint.task_id": remote_id,
             SENDING_FIELD: {"$exists": False},
             # another run of the poll decided to finish the task with it

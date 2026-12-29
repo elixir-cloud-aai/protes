@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from foca import get_collection, get_custom_config
-from foca.plugins import PluginHost, Rejected
+from foca.plugins import ForwardSnapshot, PluginHost, Rejected
 from foca.plugins.config import PluginsConfig
 from foca.plugins.loader import LoadedPlugin
 from foca_plugins.tes.data.placement import (
@@ -722,6 +722,81 @@ def test_cancel_in_rejecting_forward_phase(
     track(scheduled)
     assert not forwarded.requests
     assert stored(tasks)["task"]["state"] == "CANCELED"
+
+
+def test_no_stage_sent_after_tracking_ended(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    forwarder: type[Forwarder],
+    forwarded: SimpleNamespace,
+) -> None:
+    """No stage is sent if proTES gave the task up while the phase ran."""
+    staged(tasks)
+    ANSWERS["a.stager"] = NEXT
+    after: list[dict[str, Any]] = []
+
+    def during() -> None:
+        """End the tracking (e.g., as the task's time is up)."""
+        assert tracking._end_tracking(
+            collection=tasks, query={"worker_id": ARGS["worker_id"]}, message="why"
+        )
+        after.append(stored(tasks))
+
+    forwarder.during = during
+    track(scheduled)
+    assert not forwarded.requests
+    assert stored(tasks) == after[0]
+
+
+def snapshot_run() -> Any:
+    """Get a pipeline run that only has a snapshot.
+
+    Returns:
+        The run.
+    """
+    text = snapshot("a.stager")
+    return SimpleNamespace(
+        forward_snapshot=lambda: ForwardSnapshot.model_validate_json(text)
+    )
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"stages.finishing": ARGS["remote_task_id"]},
+        {"tracking.poll": "ended"},
+        {"task.state": "COMPLETE"},
+        {"task.state": "CANCELED"},
+    ],
+)
+def test_no_snapshot_once_finished(
+    tasks: Collection[dict[str, Any]], fields: dict[str, Any]
+) -> None:
+    """A task that finished while it was created gets no snapshot anymore."""
+    staged(tasks)
+    query = {"worker_id": ARGS["worker_id"]}
+    tasks.update_one(query, {"$set": fields, "$unset": {"stages.forward": ""}})
+    source.store_snapshot(tasks, ARGS["worker_id"], TASK_ID, snapshot_run())
+    assert "forward" not in stored(tasks)["stages"]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"task.state": "UNKNOWN"},
+        # its creation seemed cut off; the polls recover it
+        {"task.state": "SYSTEM_ERROR", "tracking.finished_at": 1.0},
+    ],
+)
+def test_snapshot_stored_while_tracked(
+    tasks: Collection[dict[str, Any]], fields: dict[str, Any]
+) -> None:
+    """A task that is still tracked gets its snapshot."""
+    staged(tasks)
+    query = {"worker_id": ARGS["worker_id"]}
+    tasks.update_one(query, {"$set": fields, "$unset": {"stages.forward": ""}})
+    source.store_snapshot(tasks, ARGS["worker_id"], TASK_ID, snapshot_run())
+    assert "forward" in stored(tasks)["stages"]
 
 
 def test_poll_of_finishing_stage_gets_no_notice(
