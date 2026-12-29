@@ -238,7 +238,7 @@ read the database or a backup can match against guessed users. Plugins
 whose store is turned off (`store.enabled: false` in their entry of
 `plugins.available`, or in `plugins.defaults.store`) need none.
 
-FOCA 0.24 can't tell whether a plugin keeps data of several users: proTES
+FOCA 0.25 can't tell whether a plugin keeps data of several users: proTES
 relies on `data_stored`, which FOCA lists for clients anyway. A plugin
 with either hook that keeps such data must declare it; one that declares none
 must keep nothing in its store.
@@ -313,7 +313,9 @@ Answers:
 - `{"next_stage": {"name": "<name>", "task": {...}}}`: proTES sends the
   task (a TES task as JSON) to the same TES instance, as a further stage of
   the same task. The name matches `[a-z][a-z0-9_-]{0,31}` and isn't
-  `first`. proTES relays it as it relays the first stage (in the TES
+  `first`. proTES runs the `forward` phase of the task's pipeline for it
+  (see [Forward phase of later stages](#forward-phase-of-later-stages)),
+  relays it as it relays the first stage (in the TES
   version of the instance, without reserved tags and credentials in URLs),
   adds the identity tags of the submitter that the first stage was sent
   with, and sends it with its own credentials for the instance: plugins
@@ -368,8 +370,7 @@ Rules of the stages:
   delivered again, change nothing. If proTES ended the tracking of a task
   (for example, as `SYSTEM_ERROR` after a timeout), a late poll still
   stores the final state of the current stage, but starts no further
-  stage; not if a plugin asks for a next stage that proTES refuses (see
-  below): the task then stays `SYSTEM_ERROR`.
+  stage.
 - If the task is being canceled when a plugin asks for the next stage (its
   owner canceled it, or proTES did, for example after it was stuck), the
   next stage isn't sent, and the task ends as `CANCELED`; a stage sent
@@ -389,27 +390,59 @@ Rules of the stages:
   without being tracked, as a first stage may whose forwarding had an
   unknown outcome.
 - A next stage that can't be relayed (for example, a task that the TES
-  version of the instance can't express) is logged, and the task finishes
+  version of the instance can't express), or that the `forward` phase
+  rejects or fails for, isn't sent: this is logged, and the task finishes
   as its last stage did.
-- A next stage with an input or output URL that the [data placement
-  plugin](#data-placement-opt-in) would rewrite or reject, if that plugin
-  ran for the task, isn't sent, and the task ends as `SYSTEM_ERROR`, with
-  a system log saying why: the plugin runs in the pipeline, which doesn't
-  run for later stages, so it would neither resolve such URLs, nor map
-  them into the owner's directory, nor index the stage's outputs (until it
-  does, see [#617](https://github.com/elixir-cloud-aai/proTES/issues/617)).
-  These are URLs in the logical work dir (at or below its `prefix`); URLs
-  at a Node's storage (at or below a Node's `prefix`), unless its
-  `shared_work_dir` is `true`; other spellings of such URLs, and paths
-  there that the plugin rejects; and more URLs than its `max_task_urls`.
-  As when proTES ends a task itself, its earlier stages then get no usage
-  record and no `on_task_finished`. Other URLs are sent as they are.
 
-The next stage is not checked against task limits or access rules, as the
-pipeline isn't run again: plugins are trusted with it as with the changes
-that they make to tasks in the pipeline. Plugins must not serve what they
-learn from stages to anyone but the owner (see [Finished
+### Forward phase of later stages
+
+Before proTES sends a further stage, it runs the `forward` phase of the
+task's pipeline for it: the steps and parameters that the task was created
+with, and in each step the plugin that `forward` chooses, as for the first
+stage. So the stage has the changes that plugins make there; for example,
+the [data placement plugin](#data-placement-opt-in) maps its URLs into the
+owner's directory. The phases `request`, `route` and `response` don't run:
+the TES instance stays the same, and a plugin that must act on every stage
+does so in `on_forward`. The hook finds in its context:
+
+- `ctx.stage`: name and number of the stage, for example `normal` and 1
+  (`None` for the first stage);
+- `ctx.principal`: the task's caller without token and claims
+  (`ctx.principal.token` is `None`);
+- `ctx.state`: the plugin's state as it was when the TES instance accepted
+  the first stage. Changes made for a later stage aren't kept for the next
+  one.
+
+The phase uses the current configuration and plugins of the worker: a stage
+fails if a required step's plugins aren't loaded anymore, or if the caller
+may no longer use the task's pipeline. It may run more than once for the
+same stage (for example, if a poll is delivered again to another worker,
+although only one of them sends the stage), so `on_forward` must be
+idempotent. The next stage is not checked against task limits, as the
+`request` phase isn't run again: plugins are trusted with it as with the
+changes that they make to tasks in the pipeline. Plugins must not serve
+what they learn from stages to anyone but the owner (see [Finished
 tasks](#finished-tasks)).
+
+For this, proTES stores a snapshot with the task once a TES instance
+accepted it, if the task has stages and `max_stages` is more than 1: the
+resolved pipeline with its parameters, the caller (subject, type, issuer,
+groups, and the user that a service client acts for) and the plugins'
+states, never the token. It isn't served by the API, and is removed when
+the task ends.
+
+!!! warning "Keep no secrets in `ctx.state`"
+
+    proTES stores no snapshot if a plugin's state holds the caller's token,
+    a URL with a query (as signed URLs have) or with credentials, or
+    something that isn't JSON, or if the states are larger than 64 KiB
+    together. It recognizes no other secrets. Such a task runs normally,
+    but gets no further stage (the log says `No later stages for the
+    task`).
+
+A task without a snapshot gets no further stage and finishes as its last
+stage did, as proTES never sends a stage without the phase. This also holds
+for tasks created before the [upgrade that added it](upgrading.md).
 
 The event, the answers and the calls (`pro_tes.stages.event`,
 `pro_tes.stages.hooks`) depend only on FOCA and on the events of finished
@@ -675,22 +708,14 @@ right after the TES instance accepted the task) stays unrecorded: its
 readers go to the default Node, or are rejected. Give each run a work dir
 of its own below the logical prefix (see "Limits" in the README).
 
-**Stages:** the plugin doesn't combine with plugins that start [further
-stages](#finished-stages) of tasks yet: the pipeline doesn't run for later
-stages, so the plugin would neither resolve their logical URLs, nor map
-URLs at a Node's storage into the owner's directory, nor index their
-outputs ([#617](https://github.com/elixir-cloud-aai/proTES/issues/617)).
-For a task that the plugin ran for, proTES refuses a next stage with an
-input or output URL that the plugin would rewrite or reject (the task
-ends as `SYSTEM_ERROR`): in the logical work dir, at a Node's storage
-(unless `shared_work_dir` is `true`), other spellings of such URLs, or
-more URLs than `max_task_urls`; this includes a stage that resubmits the
-task as its owner created it (`event.task`, which keeps its logical
-URLs). Refusing, rather than mapping such URLs into the owner's directory
-outside the pipeline, keeps the mapping in one place, the plugin, until
-it runs for later stages. A stage plugin that must combine with it sends
-URLs elsewhere only (or, with `shared_work_dir: true`, URLs of a Node's
-storage), and the outputs of later stages aren't indexed.
+**Stages:** the plugin also runs for [further stages](#finished-stages)
+of tasks, in the `forward` phase: it resolves their logical input URLs and
+maps URLs at a Node's storage into the owner's directory, also if a stage
+plugin resubmits the task as its owner created it (`event.task`, which
+keeps its logical URLs). If it rejects a stage, the task finishes as its
+last stage did. The outputs of the first stage are recorded in the index
+when the TES instance accepts it; those of later stages aren't, so a later
+stage should write the same outputs as the first.
 
 **Owner directories:** each user (the owner: issuer, subject type,
 subject, and the user a service client acts for) gets a directory below

@@ -662,7 +662,8 @@ same TES instance (see [Finished stages](plugins.md#finished-stages)).
 included (`max_stages`, 1 to 10; 2 by default), and how long each call may
 take (`timeout`, more than 0, at most 60 seconds; 5 by default). Only tasks
 created while such a plugin is configured have stages; the settings are
-ignored otherwise:
+ignored otherwise. With `max_stages: 1`, tasks accepted meanwhile never get
+a further stage, also if you raise the setting later:
 
 ```yaml
 custom:

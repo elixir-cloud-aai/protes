@@ -544,11 +544,10 @@ def test_create_task_with_stages(
     """With a plugin that sees finished stages, tasks are stored with stages."""
     monkeypatch.setattr(stage_source, "enabled", lambda: True)
     task_id = client.post(f"{BASE_PATH}/tasks", json=TASK).get_json()["id"]
-    assert stored(mongo_client, task_id)["stages"] == {
-        "number": 0,
-        "name": "first",
-        "identity": {},
-    }
+    stages = stored(mongo_client, task_id)["stages"]
+    # the snapshot of the `forward` phase (cf. `tests/ga4gh/tes/test_stages.py`)
+    assert isinstance(stages.pop("forward"), str)
+    assert stages == {"number": 0, "name": "first", "identity": {}}
 
 
 def test_create_task_without_stages(

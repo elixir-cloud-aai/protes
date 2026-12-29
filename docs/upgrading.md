@@ -2,7 +2,8 @@
 
 The [release notes](changelog.md) list the breaking changes of each release.
 This page describes how existing setups and data are affected, and what to
-change: first for upgrades from 0.10.0 ([To version
+change: first for upgrades from 0.11.0 ([To the next
+version](#to-the-next-version)), then from 0.10.0 ([To version
 0.11.0](#to-version-0110)), then from 0.9.0 ([To version
 0.10.0](#to-version-0100)), then from 0.8.0 ([To version
 0.9.0](#to-version-090)), then from 0.7.0 ([To version
@@ -13,6 +14,61 @@ change: first for upgrades from 0.10.0 ([To version
 0.4.0](#to-version-040)), then for deployments from before 0.3.0, i.e.,
 images tagged by date, on FOCA 0.12 ([From versions before
 0.3.0](#from-versions-before-030)), which apply the steps of both parts.
+
+## To the next version
+
+**FOCA 0.25 (all deployments):** proTES now requires FOCA 0.25. Resolving
+plugins that cap `foca<0.25` against the new image fails: rebuild derived
+images and resolve `plugins.in` again (see [Plugin
+images](plugin-images.md)). A plugin can now ask that a task
+that a TES instance refuses is sent to it once more, without the plugin's
+changes (`ctx.retry_on_refusal()`); none of the image's plugins does. The new
+setting `plugins.defaults.refusal_retry_reasons` names the refusals (by
+default `400`, `413` and `422`). Instances of 0.11.0 refuse this setting:
+add it to a config that they share only once none of them runs anymore.
+
+**Further stages run the `forward` phase (behaviour change):** if a plugin
+starts [further stages](plugins.md#finished-stages) of tasks, proTES now
+runs the `forward` phase of the task's pipeline for each of them (see
+[Forward phase of later
+stages](plugins.md#forward-phase-of-later-stages)). Nothing changes without
+such a plugin. With one:
+
+- `on_forward` of your plugins is called for later stages, too, with
+  `ctx.stage` set and without a token in `ctx.principal`. Check that your
+  plugins can handle that. If a plugin rejects or fails a stage, the task
+  finishes as its last stage did.
+- The data placement plugin now combines with stages: it maps the URLs of
+  later stages, which 0.11.0 refused with `SYSTEM_ERROR`. A stage that the
+  plugin rejects no longer gives `SYSTEM_ERROR` either.
+- proTES stores a snapshot with each new task until it ends
+  (`stages.forward`, see [Task stages](operations.md#task-stages)): the
+  pipeline, the caller with groups but without token, and the states of the
+  plugins (`ctx.state`). Plugins must keep no secrets in their state.
+- Tasks created by 0.11.0 have no snapshot: they get no further stage after
+  the upgrade, and finish as their current stage does. The same holds for
+  tasks that instances of 0.11.0 accept during a rolling update. If that
+  matters, stop accepting tasks and let the running ones end before you
+  upgrade.
+
+Workers of 0.11.0 ignore the snapshot and send later stages without the
+`forward` phase, so if you use such a plugin, stop all of them before you
+start instances of the new version.
+
+**Rolling back to 0.11.0:** instances of 0.11.0 ignore the stored snapshots
+and handle tasks with them as their own: later stages are sent without the
+`forward` phase, and next stages with URLs that the data placement plugin
+would map are refused (`SYSTEM_ERROR`). Remove
+`plugins.defaults.refusal_retry_reasons` from the config if you set it, and
+rebuild derived images against the image of 0.11.0. Snapshots of tasks that
+end on 0.11.0 stay in the database, not served by the API. To remove them:
+
+```javascript
+db.tasks.updateMany(
+  { "stages.forward": { $exists: true } },
+  { $unset: { "stages.forward": "" } },
+)
+```
 
 ## To version 0.11.0
 

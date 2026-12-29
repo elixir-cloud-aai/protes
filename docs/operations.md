@@ -309,6 +309,12 @@ chain of polls. Their documents hold the field `stages`:
   current stage;
 - `identity`: the identity tags of the submitter that the first stage was
   sent with (if its TES instance gets them), added to later stages too;
+- `forward`: snapshot from which the `forward` phase of the pipeline runs
+  for the next stage (JSON text, see [Forward phase of later
+  stages](plugins.md#forward-phase-of-later-stages)). It names the task's
+  caller, with groups, but holds no token. It is removed when the task
+  ends, and missing if `max_stages` is 1 or it couldn't be stored
+  (`No later stages for the task` in the logs of the app);
 - `history`: the finished earlier stages, with their name, number, remote
   identifier, final state, and per task log its start, end and the sizes of
   its outputs (for the usage record);
@@ -325,7 +331,8 @@ A request to cancel such a task is stored first, as
 current stage is canceled. The provenance of the task lists the later
 stages (`provenance.stages`: name, number and remote identifier). The logs
 of a worker name each stage that it sends (`Stage 'normal' sent`), or why
-it didn't (`not started`, `not sent`, `not stored`), with the task's worker
+it didn't (`not started`, for example because a plugin rejected it, `not
+sent`, `not stored`), with the task's worker
 identifier. To find the tasks with stages:
 
 ```javascript

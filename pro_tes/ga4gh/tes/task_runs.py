@@ -84,7 +84,12 @@ from pro_tes.gateway import (
 )
 from pro_tes.identity import get_acting_for, identity_tags, sends_identity
 from pro_tes.limits import check_task_limits
-from pro_tes.stages.source import CANCEL_REQUESTED_FIELD, STAGES_FIELD, start_fields
+from pro_tes.stages.source import (
+    CANCEL_REQUESTED_FIELD,
+    STAGES_FIELD,
+    start_fields,
+    store_snapshot,
+)
 from pro_tes.tasks.track_task_progress import (
     CANCELED_AT_FIELD,
     POLLED_AT_FIELD,
@@ -783,6 +788,11 @@ class TaskRuns:
         except Exception as exc:
             # raised once the task is tracked
             failed = exc
+        if stage_fields:
+            # before the tracking starts, which may send the next stage
+            store_snapshot(
+                collection=self.db_client, worker_id=db_document.worker_id, run=run
+            )
         # before the tracking starts, which writes the task back
         self._update_records(run=run, db_document=db_document)
         try:

@@ -8,6 +8,9 @@ stored document then has the field `stages`:
   forwarded);
 - `identity`: the gateway's identity tags of the submitter that the first
   stage was sent with, if its backend gets them, added to later stages too;
+- `forward`: snapshot of the `forward` phase (JSON text, cf.
+  :py:func:`store_snapshot`), from which it runs for the next stage; removed
+  once no further stage can follow;
 - `history`: the finished earlier stages (name, number, remote identifier,
   final state, times of their task logs and sizes of their outputs);
 - `finishing`: the remote identifier of the stage that a run of the poll
@@ -27,9 +30,10 @@ the next stage is sent and again once it was accepted.
 When a poll finds the current stage finished, the plugins that ran for the
 task and define the hook are asked what follows, before anything is stored
 (cf. :py:func:`finished`): the task finishes (optionally with fewer executor
-logs), or the next stage is sent to the same backend, with proTES'
-credentials for it, and tracked by the same chain of polls. Each poll names
-the remote task that it polls: polls of an earlier stage change nothing.
+logs), or the next stage is sent to the same backend, after the `forward`
+phase of the task's pipeline ran for it, with proTES' credentials for the
+backend, and tracked by the same chain of polls. Each poll names the remote
+task that it polls: polls of an earlier stage change nothing.
 """
 
 from dataclasses import dataclass
@@ -40,24 +44,24 @@ from typing import Any
 
 import attr
 from foca import get_custom_config
-from foca.plugins import OutboundRequest
-from foca.plugins.runtime import get_host
-from foca_plugins.tes.data.placement import (
-    InvalidUrl,
-    LocationIndexConfig,
-    LocationIndexPlugin,
-    StorageMap,
+from foca.plugins import (
+    Backend,
+    ForwardSnapshot,
+    OutboundRequest,
+    PipelineRun,
+    StageInfo,
 )
+from foca.plugins.runtime import PluginHost, get_host
 from pymongo import ReturnDocument
 from pymongo.collection import Collection
 import tes
 
-from pro_tes.config_models import DEFAULT_API_PATH, CustomConfig
+from pro_tes.config_models import CustomConfig
 from pro_tes.events.source import _plugins
 from pro_tes.ga4gh.tes.models import TesState
 from pro_tes.ga4gh.tes.states import States
 from pro_tes.ga4gh.tes.versions import CANONICAL, TesVersion
-from pro_tes.gateway import relayed_task
+from pro_tes.gateway import TASKS_PATH, relayed_task, sanitize_task
 from pro_tes.stages.event import FIRST, Finish, NextStage, StageFinished
 from pro_tes.stages.history import HISTORY_FIELD, history_entry
 from pro_tes.stages.hooks import ask, enabled
@@ -74,6 +78,7 @@ logger = logging.getLogger(__name__)
 STAGES_FIELD = "stages"
 SENDING_FIELD = "stages.sending"
 FINISHING_FIELD = "stages.finishing"
+FORWARD_FIELD = "stages.forward"
 CANCEL_REQUESTED_FIELD = "tracking.cancel_requested"
 # as in the tracking (cf. :py:mod:`pro_tes.tasks.track_task_progress`)
 CLAIM_FIELD = "tracking.claim"
@@ -126,6 +131,54 @@ def start_fields(identity: dict[str, str]) -> dict[str, Any]:
     if not enabled():
         return {}
     return {STAGES_FIELD: {"number": 0, "name": FIRST, "identity": dict(identity)}}
+
+
+def store_snapshot(
+    collection: Collection[dict[str, Any]], worker_id: str, run: PipelineRun
+) -> None:
+    """Store what the `forward` phase needs to run for later stages of a task.
+
+    Called for tasks with stages only (cf. :py:func:`start_fields`), once a
+    backend accepted the first stage; nothing is stored if tasks can't have
+    a second one (`custom.task_stages.max_stages`). The snapshot (cf.
+    :py:class:`foca.plugins.ForwardSnapshot`) has the resolved pipeline, the
+    caller without token and the plugins' states. It is stored as JSON text,
+    as the plugins choose the keys and numbers of their states, which MongoDB
+    may refuse or change.
+
+    States that hold signed URLs or credentials (whatever
+    :py:func:`pro_tes.utils.misc.redact_urls` would remove from logs) aren't
+    stored: proTES keeps them nowhere else. Errors are logged, not raised, as
+    the backend has the task already. Without a snapshot, no later stage is
+    sent (cf. :py:func:`_outbound`).
+
+    Args:
+        collection: Database collection of the tasks.
+        worker_id: Worker identifier of the task.
+        run: Pipeline run of the request that created the task, with the
+            accepted attempt.
+    """
+    if get_custom_config(CustomConfig).task_stages.max_stages <= 1:
+        return
+    try:
+        snapshot = run.forward_snapshot()
+        for plugin_id, state in snapshot.states.items():
+            text = json.dumps(state, ensure_ascii=False)
+            if redact_urls(text) != text:
+                raise ValueError(
+                    f"State of plugin {plugin_id} holds signed URLs or credentials"
+                )
+        collection.update_one(
+            {"worker_id": worker_id, STAGES_FIELD: {"$type": "object"}},
+            {"$set": {FORWARD_FIELD: snapshot.model_dump_json()}},
+        )
+    except Exception as exc:
+        logger.warning(
+            "[%s] No later stages for the task, its `forward` phase can't be"
+            " stored: %s",
+            worker_id,
+            error_text(exc),
+        )
 
 
 @dataclass(frozen=True)
@@ -353,16 +406,11 @@ def _late(
         full: Whether `response` is in the view `FULL`.
 
     Returns:
-        `Done` with the stage; `Stale` if the poll is of an earlier stage,
-        or if the plugins ask for a next stage that proTES refuses (cf.
-        :py:func:`_go_on`): the task then stays `SYSTEM_ERROR`, and doesn't
-        finish with a stage that wasn't meant to be its last.
+        `Done` with the stage; `Stale` if the poll is of an earlier stage.
     """
     if (document.get("tes_endpoint") or {}).get("task_id") != kwargs["remote_task_id"]:
         return Stale()
     answer = _ask(document, kwargs, response, full)
-    if isinstance(answer, NextStage) and _refused(answer, document, kwargs):
-        return Stale()
     keep = answer.keep if isinstance(answer, Finish) else None
     return Done(response if keep is None else _with_executor_logs(response, keep))
 
@@ -440,7 +488,8 @@ def _finishing(
     stage is being sent; from then on, no run sends a next stage after it
     (cf. :py:func:`_start`), so that the end that the run stores stays the
     task's. Other runs may still finish the same stage (e.g., if this run is
-    lost before it stored the end).
+    lost before it stored the end). The snapshot of the `forward` phase is
+    no longer needed, and removed.
 
     Args:
         collection: Database collection of the tasks.
@@ -458,7 +507,7 @@ def _finishing(
             "tes_endpoint.task_id": remote_id,
             SENDING_FIELD: {"$exists": False},
         },
-        {"$set": {FINISHING_FIELD: remote_id}},
+        {"$set": {FINISHING_FIELD: remote_id}, "$unset": {FORWARD_FIELD: ""}},
     )
     return bool(marked.matched_count)
 
@@ -568,12 +617,14 @@ class _Next:
     Attributes:
         answer: The plugin's answer.
         number: Number of the stage.
+        outbound: The request to the backend, after the `forward` phase.
         task: The task to send, as it is relayed.
         stages: Stored stages of the task (`stages`).
     """
 
     answer: NextStage
     number: int
+    outbound: OutboundRequest
     task: tes.Task
     stages: dict[str, Any]
 
@@ -601,7 +652,8 @@ def _go_on(
     Returns:
         What follows (cf. :py:func:`finished`): `Done` as the stage finished
         if the task has `max_stages` already or the next one can't be
-        relayed; `Done` as `CANCELED` if a cancel was requested.
+        relayed (e.g., a plugin rejects it in the `forward` phase); `Done` as
+        `CANCELED` if a cancel was requested.
     """
     worker_id = kwargs["worker_id"]
     stages = document.get(STAGES_FIELD) or {}
@@ -617,194 +669,98 @@ def _go_on(
         return Done(response)
     if _cancel_in(document):
         return _canceled(response)
-    host = get_host()
-    outbound = _outbound(answer, document, host.conf.tags.prefix, worker_id)
-    if outbound is None:
+    relayed = _outbound(
+        host=get_host(),
+        backend=cli.backend,
+        document=document,
+        stage=StageInfo(name=answer.name, number=number),
+        payload=answer.task,
+        worker_id=worker_id,
+    )
+    if relayed is None:
         return Done(response)
-    refusal = _placement_refusal(outbound, host, _plugins(document))
-    if refusal is not None:
-        placement, reason = refusal
-        logger.error(
-            "[%s] Stage %r not started: %s, of plugin %r",
-            worker_id,
-            answer.name,
-            reason,
-            placement,
-        )
-        return Failed(
-            query={
-                "worker_id": worker_id,
-                CLAIM_FIELD: claim,
-                "tes_endpoint.task_id": kwargs["remote_task_id"],
-                POLL_FIELD: {"$ne": TRACKING_ENDED},
-                SENDING_FIELD: {"$exists": False},
-            },
-            message=(
-                f"proTES refused stage {answer.name!r} of the task: it has"
-                f" {reason}, which the data placement plugin {placement!r}"
-                " acts on, but the plugin doesn't run for later stages"
-            ),
-        )
+    outbound, task = relayed
     return _start(
         collection=collection,
         cli=cli,
         kwargs=kwargs,
         claim=claim,
         response=response,
-        stage=_Next(answer=answer, number=number, task=outbound, stages=stages),
+        stage=_Next(
+            answer=answer, number=number, outbound=outbound, task=task, stages=stages
+        ),
     )
-
-
-def _refused(
-    answer: NextStage, document: dict[str, Any], kwargs: dict[str, Any]
-) -> bool:
-    """Check whether a next stage is refused for URLs of a data placement plugin.
-
-    Args:
-        answer: The plugin's answer.
-        document: Stored task.
-        kwargs: Arguments of the poll.
-
-    Returns:
-        Whether the next stage can be relayed, and has URLs that a data
-        placement plugin that ran for the task would act on (cf.
-        :py:func:`_placement_refusal`).
-    """
-    host = get_host()
-    outbound = _outbound(answer, document, host.conf.tags.prefix, kwargs["worker_id"])
-    return (
-        outbound is not None
-        and _placement_refusal(outbound, host, _plugins(document)) is not None
-    )
-
-
-# Why a next stage is refused (cf. `_placement_refusal`); no URLs, which may
-# hold credentials or names of the owner's data
-_LOGICAL_URLS = "input or output URLs in the logical work dir"
-_NODE_URLS = (
-    "input or output URLs at a Node's storage, which would not be mapped into"
-    " the owner's directory"
-)
-_MISSPELLED_URLS = (
-    "input or output URLs that are unsafe at a Node's storage, or spelled"
-    " otherwise than the storage prefixes"
-)
-
-
-def _placement_refusal(
-    task: tes.Task, host: Any, ran: list[str]
-) -> tuple[str, str] | None:
-    """Find a data placement plugin that would act on the URLs of a task.
-
-    The pipeline doesn't run for later stages, so such a plugin (cf.
-    `foca_plugins.tes.data.placement`) would neither resolve their logical
-    URLs, nor map URLs at a Node's storage into the owner's directory, nor
-    refuse other spellings of storage URLs, nor index their outputs (#617):
-    the URLs would reach the backend as they are, and could read or write
-    other owners' directories. Until the plugin runs for later stages, a
-    next stage is refused if it has a URL that the plugin's `forward` step
-    would rewrite or refuse (a stopgap, #632): in the logical work dir; at a
-    Node's storage, unless the plugin's `shared_work_dir` is on (then the
-    plugin doesn't rewrite them either); unsafe at a Node or another
-    spelling of a storage URL (cf. `StorageMap.check_spelling()`); or more
-    URLs than the plugin's `max_task_urls`.
-
-    Args:
-        task: The task of the next stage, as it is relayed.
-        host: Plugin host of the worker.
-        ran: Identifiers of the plugins that ran when the task was created
-            (only those acted on its first stage).
-
-    Returns:
-        The identifier of a loaded location index plugin that ran for the
-        task and would act on a URL of the task, and why (no URL); `None`
-        if there is none.
-    """
-    # A stopgap that reads the placement plugin's settings on purpose: to be
-    # removed once the forward phase runs for later stages (#617)
-    urls = [
-        item.url
-        for item in [*(task.inputs or []), *(task.outputs or [])]
-        if isinstance(getattr(item, "url", None), str)
-    ]
-    for plugin_id, loaded in host.plugins.items():
-        if plugin_id not in ran or not isinstance(loaded.instance, LocationIndexPlugin):
-            continue
-        reason = _acted_on(urls, loaded.instance.config)
-        if reason is not None:
-            return str(plugin_id), reason
-    return None
-
-
-def _acted_on(urls: list[str], config: LocationIndexConfig) -> str | None:
-    """Check whether a data placement plugin would act on URLs.
-
-    Args:
-        urls: Input and output URLs of a task.
-        config: Settings of the plugin.
-
-    Returns:
-        Why the plugin would rewrite or refuse the URLs (cf.
-        :py:func:`_placement_refusal`), or `None` if it would pass them as
-        they are.
-    """
-    if len(urls) > config.max_task_urls:
-        return f"more than {config.max_task_urls} input and output URLs"
-    storage = StorageMap.from_config(config)
-    for url in urls:
-        try:
-            logical = storage.relative(url) is not None
-        except InvalidUrl:
-            logical = True
-        if logical:
-            return _LOGICAL_URLS
-        # an unsafe path below the logical prefix counts as logical, as the
-        # stage would name the work dir either way; other rejections of the
-        # plugin (unsafe at a Node, other spellings) share one reason
-        try:
-            located = storage.locate(url)
-            if located is None:
-                storage.check_spelling(url)
-        except InvalidUrl:
-            return _MISSPELLED_URLS
-        if located is not None and not config.shared_work_dir:
-            return _NODE_URLS
-    return None
 
 
 def _outbound(
-    answer: NextStage, document: dict[str, Any], prefix: str, worker_id: str
-) -> tes.Task | None:
-    """Get the task of the next stage as it is relayed to the backend.
+    host: PluginHost,
+    backend: Backend,
+    document: dict[str, Any],
+    stage: StageInfo,
+    payload: dict[str, Any],
+    worker_id: str,
+) -> tuple[OutboundRequest, tes.Task] | None:
+    """Get the request and task of the next stage, as relayed to the backend.
 
-    As the first stage (cf. :py:func:`pro_tes.gateway.relayed_task`), with
-    the identity tags of the first stage.
+    As for the first stage: the `forward` phase of the task's pipeline runs
+    (from its snapshot, cf. :py:func:`store_snapshot`), then the task is
+    relayed (cf. :py:func:`pro_tes.gateway.relayed_task`), with the identity
+    tags of the first stage. Never without the phase, which may isolate users
+    (e.g., the data placement plugin maps URLs into the owner's directory):
+    tasks without a snapshot (e.g., created by proTES 0.11.0) get no further
+    stage.
+
+    Nothing is marked in the database yet: if two runs of the poll get here,
+    the phase runs in both, and :py:func:`_start` lets one send the stage.
 
     Args:
-        answer: The plugin's answer.
+        host: Plugin host of the worker.
+        backend: Backend of the task.
         document: Stored task.
-        prefix: Prefix of the tags reserved for the gateway.
+        stage: Name and number of the stage.
+        payload: Task of the plugin's answer; changed in place.
         worker_id: Worker identifier of the task.
 
     Returns:
-        The task, or `None` if it can't be relayed (logged).
+        The outbound request after the phase and the task, or `None` if the
+        stage can't be sent (logged).
     """
+    stages = document.get(STAGES_FIELD) or {}
     endpoint = document.get("tes_endpoint") or {}
+    snapshot = stages.get("forward")
+    if snapshot is None:
+        logger.warning(
+            "[%s] Stage %r not started: no `forward` phase stored for the task",
+            worker_id,
+            stage.name,
+        )
+        return None
     try:
-        version = TesVersion.parse(endpoint.get("tes_version")) or CANONICAL
-        task = relayed_task(answer.task, prefix=prefix, version=version)
+        outbound = host.forward_stage(
+            ForwardSnapshot.model_validate_json(snapshot),
+            backend=backend,
+            payload=sanitize_task(payload),
+            stage=stage,
+            method="POST",
+            path=TASKS_PATH,
+        )
+        task = relayed_task(
+            outbound.payload,
+            prefix=host.conf.tags.prefix,
+            version=TesVersion.parse(endpoint.get("tes_version")) or CANONICAL,
+        )
     except Exception as exc:
         logger.warning(
             "[%s] Stage %r not started, the task can't be sent: %s",
             worker_id,
-            answer.name,
+            stage.name,
             error_text(exc),
         )
         return None
-    identity = (document.get(STAGES_FIELD) or {}).get("identity") or {}
+    identity = stages.get("identity") or {}
     if identity:
         task.tags = {**(task.tags or {}), **identity}
-    return task
+    return outbound, task
 
 
 def _start(
@@ -865,15 +821,7 @@ def _start(
             return Done(response)
         return Stale()
     try:
-        new_id, _ = cli.forward(
-            OutboundRequest(
-                backend=cli.backend,
-                method="POST",
-                path=f"{DEFAULT_API_PATH}/tasks",
-                payload=stage.answer.task,
-            ),
-            task=stage.task,
-        )
+        new_id, _ = cli.forward(stage.outbound, task=stage.task)
     except Exception as exc:
         logger.error("[%s] Stage %r not sent: %s", worker_id, name, error_text(exc))
         return Failed(

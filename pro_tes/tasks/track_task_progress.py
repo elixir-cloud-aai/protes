@@ -820,7 +820,10 @@ def _deleted_after_cancel(
                 {"task.state": TesState.CANCELED.value},
             ],
         },
-        {"$set": {"task.state": TesState.CANCELED.value}},
+        {
+            "$set": {"task.state": TesState.CANCELED.value},
+            "$unset": {stages.FORWARD_FIELD: ""},
+        },
     )
     if not result.matched_count:
         return False
@@ -835,7 +838,8 @@ def _end_tracking(
 
     The system log is added to the last task log (a new one if the task has
     none); no poll claims the task any longer (also not a poll delivered
-    again).
+    again), so its snapshot for later stages is removed (cf.
+    :py:func:`pro_tes.stages.source.store_snapshot`).
 
     Args:
         collection: Database collection of the tasks.
@@ -872,7 +876,9 @@ def _end_tracking(
         # missing, `null` or empty: a task log with the system log only
         query["task.logs"] = {"$size": 0} if isinstance(logs, list) else None
         fields["task.logs"] = [{"logs": [], "outputs": [], "system_logs": [message]}]
-    result = collection.update_one(query, {"$set": fields})
+    result = collection.update_one(
+        query, {"$set": fields, "$unset": {stages.FORWARD_FIELD: ""}}
+    )
     return bool(result.modified_count)
 
 

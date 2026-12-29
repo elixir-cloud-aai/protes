@@ -7,11 +7,13 @@ worker does.
 """
 
 from collections.abc import Iterator
+from copy import deepcopy
 import itertools
+import json
 from typing import Any
 
 from flask.testing import FlaskClient
-from foca.plugins import Plugin
+from foca.plugins import Plugin, Rejected
 from pymongo import MongoClient
 import pytest
 import tes
@@ -20,7 +22,7 @@ from pro_tes.ga4gh.tes.states import States
 from pro_tes.stages import StageFinished
 from pro_tes.tasks import track_task_progress as tracking
 from pro_tes.utils.db import DbDocumentConnector
-from tests.conftest import DB
+from tests.conftest import DB, USER, subject
 from tests.ga4gh.tes.conftest import (
     BASE_PATH,
     TASK,
@@ -31,6 +33,7 @@ from tests.ga4gh.tes.conftest import (
 )
 
 NEXT = {"next_stage": {"name": "normal", "task": TASK}}
+SIGNED_URL = "https://data.example.org/o?X-Amz-Signature=5ec2e7"
 
 
 class Stager(Plugin[Any, Any]):
@@ -213,3 +216,304 @@ def test_tracking_not_resumed_while_created(
     assert states == ["RUNNING", "COMPLETE"]
     assert Stager.events == [("first", "COMPLETE"), ("normal", "COMPLETE")]
     assert len(relayed(backend)) == 2
+
+
+class Marker(Plugin[Any, Any]):
+    """Changes each task sent to a TES instance, and keeps what it saw."""
+
+    seen: list[dict[str, Any]]
+    # what the first stage keeps in the plugin's state, and what the `forward`
+    # phase of later stages raises, if anything
+    state: Any = "first"
+    error: Exception | None = None
+
+    def on_forward(self, outbound: Any, ctx: Any) -> None:
+        """Tag the task and add a header, or fail in later stages."""
+        type(self).seen.append(
+            {
+                "stage": ctx.stage and (ctx.stage.name, ctx.stage.number),
+                "task_id": ctx.task_id,
+                "subject": ctx.principal.subject,
+                "token": ctx.principal.token,
+                "state": deepcopy(ctx.state),
+                "urls": [
+                    item.get("url") for item in outbound.payload.get("inputs", [])
+                ],
+            }
+        )
+        if ctx.stage is not None and self.error is not None:
+            raise self.error
+        ctx.state.setdefault("kept", self.state)
+        tags = outbound.payload.get("tags") or {}
+        outbound.payload["tags"] = {**tags, "marked": ctx.state["kept"]}
+        outbound.headers["X-Marked"] = "yes"
+
+
+@pytest.fixture
+def marked(
+    with_plugins: PluginClient,
+    backend: type[FakeBackend],
+    polls: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> FlaskClient:
+    """Client of an app that runs `Marker` and `Stager`, which wants a next stage."""
+    monkeypatch.setattr(Stager, "events", [], raising=False)
+    monkeypatch.setattr(Stager, "answer", NEXT)
+    monkeypatch.setattr(Marker, "seen", [], raising=False)
+    serve(monkeypatch, backend, "EXECUTOR_ERROR")
+    return with_plugins(
+        {"stager": Stager, "marker": Marker},
+        pipeline=[
+            {"id": "stage", "alternatives": [{"plugin": "stager"}]},
+            {"id": "mark", "alternatives": [{"plugin": "marker"}]},
+        ],
+    )
+
+
+def create(client: FlaskClient) -> str:
+    """Create a task.
+
+    Args:
+        client: Test client of the app.
+
+    Returns:
+        Its identifier.
+    """
+    return str(client.post(f"{BASE_PATH}/tasks", json=TASK).get_json()["id"])
+
+
+def snapshot_of(
+    mongo_client: MongoClient[dict[str, Any]], task_id: str
+) -> dict[str, Any] | None:
+    """Get the stored snapshot of the `forward` phase of a task.
+
+    Args:
+        mongo_client: Client of the test database.
+        task_id: Identifier of the task.
+
+    Returns:
+        The snapshot, or `None` if there is none.
+    """
+    text = stored(mongo_client, task_id)["stages"].get("forward")
+    return None if text is None else json.loads(text)
+
+
+def ends_as_first_stage(
+    client: FlaskClient,
+    backend: type[FakeBackend],
+    polls: list[dict[str, Any]],
+    task_id: str,
+) -> None:
+    """Check that the task finishes as its first stage did, the only one sent.
+
+    Args:
+        client: Test client of the app.
+        backend: The fake backend.
+        polls: Arguments of the scheduled polls.
+        task_id: Identifier of the task.
+    """
+    assert list(run_polls(client, polls, task_id)) == ["EXECUTOR_ERROR"]
+    assert len(relayed(backend)) == 1
+    assert [name for name, _ in Stager.events] == ["first"]
+
+
+def test_forward_phase_of_next_stage(
+    marked: FlaskClient,
+    backend: type[FakeBackend],
+    polls: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The next stage has the changes that `forward` plugins make (#635).
+
+    Their hooks get the stage, the task's identifier, their state of the
+    first stage and the caller, without token; credentials in URLs of the
+    plugin's answer are gone before.
+    """
+    url = "https://user:secret@data.example.org/in"
+    monkeypatch.setattr(
+        Stager,
+        "answer",
+        {
+            "next_stage": {
+                "name": "normal",
+                "task": {**TASK, "inputs": [{"url": url, "path": "/in"}]},
+            }
+        },
+    )
+    task_id = create(marked)
+    assert list(run_polls(marked, polls, task_id)) == ["RUNNING", "COMPLETE"]
+    assert [task.tags["marked"] for _, task in relayed(backend)] == ["first", "first"]
+    assert [outbound.headers["X-Marked"] for outbound in backend.outbound] == [
+        "yes"
+    ] * 2
+    first, second = Marker.seen
+    assert (first["stage"], first["state"]) == (None, {})
+    assert first["token"] is not None
+    assert second == {
+        "stage": ("normal", 1),
+        "task_id": task_id,
+        "subject": first["subject"],
+        "token": None,
+        "state": {"kept": "first"},
+        "urls": ["https://data.example.org/in"],
+    }
+
+
+@pytest.mark.parametrize(
+    "error", [Rejected("not for later stages"), RuntimeError(f"broken: {SIGNED_URL}")]
+)
+def test_next_stage_not_forwarded(
+    marked: FlaskClient,
+    backend: type[FakeBackend],
+    polls: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    """If the phase rejects or fails, the task finishes as its last stage did."""
+    monkeypatch.setattr(Marker, "error", error)
+    task_id = create(marked)
+    ends_as_first_stage(marked, backend, polls, task_id)
+    assert "Stage 'normal' not started" in caplog.text
+
+
+def test_snapshot_stored_for_the_worker_only(
+    marked: FlaskClient,
+    polls: list[dict[str, Any]],
+    mongo_client: MongoClient[dict[str, Any]],
+) -> None:
+    """The snapshot has no token, isn't served, and goes once the task ends."""
+    task_id = create(marked)
+    snapshot = snapshot_of(mongo_client, task_id)
+    assert snapshot is not None
+    assert [step["id"] for step in snapshot["pipeline"]["steps"]] == ["stage", "mark"]
+    assert snapshot["states"]["marker"] == {"kept": "first"}
+    assert snapshot["task_id"] == task_id
+    text = json.dumps(snapshot)
+    assert marked.environ_base["HTTP_AUTHORIZATION"].split()[1] not in text
+    assert TASK["executors"][0]["image"] not in text
+    for view in ("MINIMAL", "BASIC", "FULL"):
+        response = marked.get(f"{BASE_PATH}/tasks/{task_id}?view={view}")
+        assert "stages" not in response.get_json()
+        response = marked.get(f"{BASE_PATH}/tasks?view={view}")
+        assert '"stages"' not in response.text
+    list(run_polls(marked, polls, task_id))
+    assert snapshot_of(mongo_client, task_id) is None
+
+
+@pytest.mark.parametrize("max_stages", [1, 2])
+def test_no_snapshot_with_one_stage(
+    with_plugins: PluginClient,
+    polls: list[dict[str, Any]],
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    max_stages: int,
+) -> None:
+    """No snapshot is stored if `max_stages` allows no later stage."""
+    monkeypatch.setattr(Stager, "events", [], raising=False)
+    client = with_plugins(
+        {"stager": Stager},
+        pipeline=[{"id": "stage", "alternatives": [{"plugin": "stager"}]}],
+        config_overlay={"custom": {"task_stages": {"max_stages": max_stages}}},
+    )
+    task_id = create(client)
+    assert (snapshot_of(mongo_client, task_id) is None) is (max_stages == 1)
+
+
+def test_no_snapshot_without_stage_plugin(
+    with_plugins: PluginClient,
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No snapshot is stored if no plugin has the hook for finished stages."""
+    monkeypatch.setattr(Marker, "seen", [], raising=False)
+    client = with_plugins(
+        {"marker": Marker},
+        pipeline=[{"id": "mark", "alternatives": [{"plugin": "marker"}]}],
+    )
+    assert "stages" not in stored(mongo_client, create(client))
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        "the token",
+        SIGNED_URL,
+        "see s3://user:secret@bucket/o",
+        {"nested": [SIGNED_URL]},
+        ("no", "JSON"),
+        "x" * 70_000,
+    ],
+)
+def test_unfit_state_not_stored(
+    marked: FlaskClient,
+    backend: type[FakeBackend],
+    polls: list[dict[str, Any]],
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    state: Any,
+) -> None:
+    """States with tokens, signed URLs or credentials, or no JSON, aren't stored.
+
+    The task runs, but gets no later stage: it finishes as its first did.
+    """
+    token = marked.environ_base["HTTP_AUTHORIZATION"].split()[1]
+    monkeypatch.setattr(Marker, "state", token if state == "the token" else state)
+    # not in a tag, as the first stage's task is relayed
+    monkeypatch.setattr(Marker, "on_forward", _keep_state)
+    task_id = create(marked)
+    document = str(stored(mongo_client, task_id))
+    assert snapshot_of(mongo_client, task_id) is None
+    for secret in (token, "5ec2e7", "secret"):
+        assert secret not in document
+        assert secret not in caplog.text
+    assert "No later stages for the task" in caplog.text
+    assert "plugin" in caplog.text
+    ends_as_first_stage(marked, backend, polls, task_id)
+
+
+def _keep_state(self: Marker, outbound: Any, ctx: Any) -> None:
+    """Keep the plugin's `state` in its state, and change nothing."""
+    ctx.state["kept"] = self.state
+
+
+@pytest.mark.parametrize("snapshot", [None, "{}", "not JSON"])
+def test_no_or_invalid_snapshot(
+    marked: FlaskClient,
+    backend: type[FakeBackend],
+    polls: list[dict[str, Any]],
+    mongo_client: MongoClient[dict[str, Any]],
+    caplog: pytest.LogCaptureFixture,
+    snapshot: str | None,
+) -> None:
+    """Without a valid snapshot (e.g., created by 0.11.0), no stage is sent.
+
+    Sent without the `forward` phase, it would miss what plugins do there.
+    """
+    task_id = create(marked)
+    mongo_client[DB]["tasks"].update_one(
+        {"task.id": task_id},
+        {"$unset": {"stages.forward": ""}}
+        if snapshot is None
+        else {"$set": {"stages.forward": snapshot}},
+    )
+    ends_as_first_stage(marked, backend, polls, task_id)
+    assert "Stage 'normal' not started" in caplog.text
+
+
+def test_snapshot_keeps_user_and_roles(
+    marked: FlaskClient, mongo_client: MongoClient[dict[str, Any]]
+) -> None:
+    """The snapshot names the caller, for plugins that act per user."""
+    snapshot = snapshot_of(mongo_client, create(marked))
+    assert snapshot is not None
+    principal = snapshot["principal"]
+    assert principal["subject"] == subject(USER)
+    assert set(principal) == {
+        "subject",
+        "subject_type",
+        "acting_for",
+        "issuer",
+        "groups",
+    }
