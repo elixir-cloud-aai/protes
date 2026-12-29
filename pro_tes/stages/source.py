@@ -219,9 +219,13 @@ class Done:
 
     Attributes:
         response: The task, as it is stored.
+        note: System log of proTES to add to the task, if any; not one of the
+            logs of the backend, whose size is limited
+            (`post_task.max_log_size`).
     """
 
     response: Any
+    note: str | None = None
 
 
 @dataclass(frozen=True)
@@ -373,24 +377,6 @@ def _not_started(name: str) -> str:
         " prepared; the task finished with its previous stage, so its results"
         " may be incomplete"
     )
-
-
-def _with_system_log(response: Any, message: str) -> Any:
-    """Get a copy of a finished task with one more system log.
-
-    Args:
-        response: The task (`tes.Task`).
-        message: The system log, added to the last task log (a new one if the
-            task has none).
-
-    Returns:
-        The copy.
-    """
-    logs = list(response.logs or []) or [tes.TaskLog(logs=[], outputs=[])]
-    logs[-1] = attr.evolve(
-        logs[-1], system_logs=[*(logs[-1].system_logs or []), message]
-    )
-    return attr.evolve(response, logs=logs)
 
 
 def current_stage(
@@ -751,7 +737,7 @@ def _go_on(
         # requested while the plugins ran; checked in `_start` otherwise
         if _cancel_requested(collection, worker_id):
             return _canceled(response)
-        return Done(_with_system_log(response, _not_started(answer.name)))
+        return Done(response, note=_not_started(answer.name))
     outbound, task = relayed
     return _start(
         collection=collection,

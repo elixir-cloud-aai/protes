@@ -628,8 +628,25 @@ def _drop_logs(logs: list[TesTaskLog]) -> None:
         log.outputs = []
 
 
+def _add_note(task: TesTask, note: str | None) -> None:
+    """Add a system log of proTES to the last task log of a task.
+
+    Args:
+        task: Task; its logs are changed in place (a new one if it has none).
+        note: System log, if any.
+    """
+    if note is None:
+        return
+    task.logs = task.logs or [TesTaskLog(logs=[], outputs=[])]
+    log = task.logs[-1]
+    log.system_logs = [*(log.system_logs or []), note]
+
+
 def _store_within_limit(
-    db_client: DbDocumentConnector, worker_id: str, task: TesTask
+    db_client: DbDocumentConnector,
+    worker_id: str,
+    task: TesTask,
+    note: str | None = None,
 ) -> None:
     """Store the state and logs of a task, with less if they can't be stored.
 
@@ -644,13 +661,16 @@ def _store_within_limit(
         db_client: Database connector of the task.
         worker_id: Worker identifier of the task.
         task: Task with the state and logs to store; its logs may be changed.
+        note: System log of proTES, if any, added to whatever logs are kept.
 
     Raises:
         pymongo.errors.PyMongoError: MongoDB failed for another reason.
     """
     for reduce in (None, _drop_log_texts, _drop_logs):
         if reduce is not None:
+            # also the note, which is added again
             reduce(task.logs or [])
+        _add_note(task, note)
         try:
             # only the fields tracked, so that fields written meanwhile (e.g.,
             # the gateway tags of a task still being created) are kept
@@ -723,7 +743,12 @@ def _redact_system_logs(logs: list[TesTaskLog]) -> None:
             log.system_logs = [redact_urls(text) for text in log.system_logs]
 
 
-def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) -> None:
+def _store_final(
+    db_client: DbDocumentConnector,
+    worker_id: str,
+    response: Any,
+    note: str | None = None,
+) -> None:
     """Store the final state, logs and outputs of a finished task.
 
     Standard output and error of executors and system logs are limited to
@@ -738,11 +763,16 @@ def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) 
         db_client: Database connector of the task.
         worker_id: Worker identifier of the task.
         response: Task as served by its backend.
+        note: System log of proTES to add to the task, if any, whatever the
+            limit of the backend's logs, as for notes that end the tracking
+            (cf. :py:func:`_end_tracking`).
 
     Raises:
-        ValueError: The task has no logs.
+        ValueError: The task has no logs, and there is no note.
     """
     task_converted: TesTask = TaskModelConverter(task=response).convert_task()
+    if note is not None and task_converted.logs is None:
+        task_converted.logs = []
     limit = get_custom_config(CustomConfig).controllers.post_task.max_log_size
     # before the logs are cut, which may leave a URL without its scheme
     _redact_system_logs(task_converted.logs or [])
@@ -772,7 +802,7 @@ def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) 
         for output in logs.outputs or []:
             output.url = stored_output_url(output.url)
         document.task.logs[index].outputs = logs.outputs
-    _store_within_limit(db_client, worker_id, document.task)
+    _store_within_limit(db_client, worker_id, document.task, note)
 
 
 def _backend_gone(exc: Exception) -> bool:
@@ -1777,6 +1807,7 @@ def _finish(
         return
     # before a stage plugin hides executor logs (cf. :py:mod:`pro_tes.stages`)
     served = response
+    note = None
     if _stages(collection=collection, worker_id=worker_id):
         outcome = stages.finished(
             collection=collection,
@@ -1791,7 +1822,7 @@ def _finish(
                 collection=collection, kwargs=kwargs, claim=claim, outcome=outcome
             )
             return
-        response = outcome.response
+        response, note = outcome.response, outcome.note
     # a poll stores the final state of a recovered task (cf.
     # :py:func:`_unfinished_or_recovered`): kept from now on, also while it is
     # stored, so that no unfinished state replaces it meanwhile
@@ -1812,7 +1843,9 @@ def _finish(
         # also by a stale run of the poll (cf. :py:func:`_claim`): final
         # states don't change at the backend, and its logs may be fuller
         # (another delivery of the poll skips the view `FULL`)
-        _store_final(db_client=db_client, worker_id=worker_id, response=response)
+        _store_final(
+            db_client=db_client, worker_id=worker_id, response=response, note=note
+        )
     except Exception as exc:
         stored = _store_state(
             collection=collection,

@@ -768,7 +768,8 @@ custom:
   with `413 Content Too Large`, also if plugins added the contents;
 - `post_task.max_log_size`: the maximum size of the logs of a TES instance
   that are stored per task, i.e., of the standard output and error of executors
-  and the system logs together, in bytes of UTF-8 (default 1048576, i.e., 1 MiB;
+  and the system logs together (not of the system logs that proTES adds
+  itself, for example why it ended a task), in bytes of UTF-8 (default 1048576, i.e., 1 MiB;
   at most 8 MiB, as documents in MongoDB have at most 16 MB, with the task as
   received and as forwarded). Small logs are kept; what they leave is shared
   among the longer ones, which keep their end, where errors usually are. proTES

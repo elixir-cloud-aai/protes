@@ -392,8 +392,8 @@ Rules of the stages:
 - A next stage that can't be relayed (for example, a task that the TES
   version of the instance can't express), or that the `forward` phase
   rejects or fails for, isn't sent, nor tried again: the task finishes as
-  its last stage did, with a system log that says so (kept as the other
-  logs of the task, so not with `post_task.max_log_size: 0`). The logs of
+  its last stage did, with a system log that says so, which is kept
+  whatever `post_task.max_log_size` is. The logs of
   the worker name the step and the status of a rejection, or the error. They
   leave out what the plugin wrote (such as the message and title of a
   rejection), which may name data of the owner; only FOCA's plugin engine

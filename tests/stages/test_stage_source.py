@@ -17,6 +17,7 @@ from foca_plugins.tes.data.placement import (
     owner_segment,
 )
 from pymongo.collection import Collection
+from pymongo.errors import OperationFailure
 import pytest
 import requests
 import tes
@@ -27,6 +28,7 @@ from pro_tes.events import source as event_source
 from pro_tes.gateway import GATEWAY
 from pro_tes.stages import FIRST, StageFinished, history, hooks, source
 from pro_tes.tasks import track_task_progress as tracking
+from pro_tes.utils.db import DbDocumentConnector
 from tests.conftest import DB
 from tests.events.test_delivery import GOT, Recorder, WithoutHook, make_host
 from tests.stages.test_stage_event import ANSWERS, CALLS, Stager
@@ -746,6 +748,68 @@ def test_no_stage_sent_after_tracking_ended(
     track(scheduled)
     assert not forwarded.requests
     assert stored(tasks) == after[0]
+
+
+@pytest.mark.parametrize("reduced", [0, 1, 2])
+@pytest.mark.parametrize(
+    ("limit", "logs"),
+    [(1_000_000, True), (0, True), (4, True), (1_000_000, False), (1_000_000, None)],
+)
+def test_note_kept_whatever_the_limit(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    forwarder: type[Forwarder],
+    forwarded: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    limit: int,
+    logs: bool | None,
+    reduced: int,
+) -> None:
+    """A note of proTES is kept whole, whatever is kept of the backend's logs.
+
+    Also if MongoDB refuses the task with them, or the backend has none.
+    """
+    post_task = get_custom_config(CustomConfig).controllers.post_task
+    monkeypatch.setattr(post_task, "max_log_size", limit)
+    client_class.full_logs = {"system_logs": ["node failed"]}
+    if not logs:
+
+        def get_task(self: FakeClient, task_id: str, view: str = "BASIC") -> tes.Task:
+            """Get a finished task without task logs."""
+            return tes.Task(
+                id=task_id, state="COMPLETE", logs=logs if logs is None else []
+            )
+
+        monkeypatch.setattr(client_class, "get_task", get_task)
+
+    def reject() -> None:
+        """Reject the stage."""
+        raise Rejected("no")
+
+    staged(tasks)
+    ANSWERS["a.stager"] = NEXT
+    forwarder.during = reject
+    refused = [OperationFailure("too large", code=10334)] * reduced
+    upsert = DbDocumentConnector.upsert_fields_in_root_object
+
+    def refuse(self: DbDocumentConnector, **kwargs: Any) -> Any:
+        """Refuse the first tries to store the task, as too large."""
+        if refused:
+            raise refused.pop()
+        return upsert(self, **kwargs)
+
+    monkeypatch.setattr(DbDocumentConnector, "upsert_fields_in_root_object", refuse)
+    track(scheduled)
+    task = stored(tasks)["task"]
+    assert task["state"] == "COMPLETE"
+    *others, note = task["logs"][-1]["system_logs"]
+    assert "stage 'normal' was not started" in note
+    assert note.endswith("may be incomplete")
+    if limit == 1_000_000 and logs and not reduced:
+        assert others == ["node failed"]
+    elif limit != 4 or reduced:
+        assert not others
 
 
 def snapshot_run() -> Any:
