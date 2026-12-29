@@ -136,6 +136,11 @@ dependencies = [
     # (`tes.data.crypt4gh`, not in the image). Bumps of the train don't move
     # it: move it with them (checked by the tests)
     "foca-plugin-tes-data-placement==0.3.0",
+    # The energy label plugin of the train (`tes.metrics.energy-label`;
+    # installed, not enabled), pinned directly for the same reason: the
+    # train's extras `tes-metrics` and `tes` may also install plugins that
+    # aren't in the image
+    "foca-plugin-tes-metrics-energy-label==0.1.0",
     "gunicorn>=26.2.0,<28",
     # Used directly (`keyMatch2`, as the access control model matches paths,
     # cf. `check_provenance_rules`); FOCA bounds the minor

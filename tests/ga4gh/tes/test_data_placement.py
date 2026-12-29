@@ -161,7 +161,7 @@ def test_plugin_installed() -> None:
     assert names[PLUGIN].load().__name__ == "Placement"
 
 
-def _pin(requirements: list[str], name: str) -> Requirement:
+def pinned(requirements: list[str], name: str) -> Requirement:
     """Get the requirement of a distribution from a list of requirements.
 
     Args:
@@ -183,15 +183,15 @@ def test_plugin_pinned_as_in_train() -> None:
     train don't move it: this test fails until both move together.
     """
     project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
-    pin = _pin(project["dependencies"], DISTRIBUTION)
+    pin = pinned(project["dependencies"], DISTRIBUTION)
     assert str(pin.specifier) == f"=={version(DISTRIBUTION)}"
     train = [
         str(req)
         for req in map(Requirement, requires("foca-plugins") or [])
         if req.marker is not None and req.marker.evaluate({"extra": "tes-data"})
     ]
-    assert _pin(train, DISTRIBUTION).specifier == pin.specifier
-    train_extras = _pin(project["dependencies"], "foca-plugins").extras
+    assert pinned(train, DISTRIBUTION).specifier == pin.specifier
+    train_extras = pinned(project["dependencies"], "foca-plugins").extras
     assert not train_extras & {"tes", "tes-data", "experimental", "all"}
 
 

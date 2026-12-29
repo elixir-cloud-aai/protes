@@ -6,9 +6,11 @@ file system of the containers read-only. The published images of proTES
 have FOCA's built-in plugins, four routing plugins from foca-plugins
 (`generic.routing.random`, enabled by default, and `tes.routing.distance`,
 `generic.routing.carbon` and `tes.routing.carbon`, which admins enable
-explicitly, see [Plugins](plugins.md#pipelines)) and its data placement
+explicitly, see [Plugins](plugins.md#pipelines)), its data placement
 plugin (`tes.data.placement`, also not enabled, see [Data
-placement](plugins.md#data-placement-opt-in));
+placement](plugins.md#data-placement-opt-in)) and its energy label plugin
+(`tes.metrics.energy-label`, also not enabled, see [Energy
+labels](plugins.md#energy-labels-opt-in));
 there is no image with all plugins, as plugins come from several
 repositories, in many combinations. To deploy other plugins, or to add data
 that plugins need (e.g., the GeoIP database of the offline provider of
@@ -32,13 +34,13 @@ scan, sign and upgrade your image.
     the distribution `foca-plugins`, e.g., `foca-plugins[tes-routing]`). See
     its
     [documentation](https://foca-plugins.readthedocs.io/en/latest/installing/).
-    The images of proTES contain the four routing plugins and the data
-    placement plugin already (the release train `foca-plugins`, pinned in
-    `pyproject.toml`, and the data placement plugin, pinned there
-    directly, as the train's extras that contain it would also install its
-    Crypt4GH plugin; all with exact versions and hashes in the
-    repository's `uv.lock`, from which the image build installs them
-    hash-checked, as all dependencies of proTES, see
+    The images of proTES contain the four routing plugins, the data
+    placement plugin and the energy label plugin already (the release train
+    `foca-plugins`, pinned in `pyproject.toml`, and the last two, pinned
+    there directly, as the train's extras that contain them may also install
+    plugins that the image doesn't contain; all with exact versions and
+    hashes in the repository's `uv.lock`, from which the image build installs
+    them hash-checked, as all dependencies of proTES, see
     [Dependencies](development.md#dependencies)); don't list them in
     `plugins.in`. The recipe works the same for plugins of any repository, and CI
     tests it with a test plugin (see [Testing the

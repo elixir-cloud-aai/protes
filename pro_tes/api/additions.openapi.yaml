@@ -797,17 +797,25 @@ components:
             example, an energy label): JSON objects that the plugins
             answered the event of the finished task with, each of at most
             `custom.task_events.max_note_size` bytes as compact JSON. Their
-            content is defined by each plugin. Served to the task's owner
+            content is defined by each plugin; the grade `co2e` of the
+            energy label covers the emissions of operation only, not the
+            embodied emissions of the hardware. Served to the task's owner
             only, never in totals, anonymous totals or execution reports;
             empty if no plugin left a note (or recorded by an earlier
             version).
           example:
-            generic.metrics.energy-label:
+            tes.metrics.energy-label:
               basis: allocation-based estimate
+              class: https://bio.tools/bwa@0.7.18
+              scale: "A (lowest) to G (highest): ..."
               requested_energy:
                 grade: C
-                peers: 42
-                value_kwh: 0.017
+                peers: 40
+                value_kwh: 0.02549
+              co2e:
+                grade: B
+                peers: 40
+                value_g: 0.8987
     InputTransferEstimate:
       description: >-
         Estimate of the input data that a task moved between sites (proTES

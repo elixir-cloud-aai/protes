@@ -40,6 +40,24 @@ directory (see [Data placement](plugins.md#data-placement-opt-in)).
 Instances of 0.11.0 refuse this setting: add it only once none of them runs
 anymore.
 
+**Energy labels (new, opt-in):** the image now contains the plugin
+`tes.metrics.energy-label` 0.1.0, which grades the requested energy and the
+emissions of finished tasks for their owners (see [Energy
+labels](plugins.md#energy-labels-opt-in)). Nothing changes unless you enable
+it. If you do:
+
+- Set the key secret of the plugin store first (`FOCA_PLUGINS_STORE_KEY_SECRET`;
+  with the Helm chart, `pluginStore.existingSecret`): the app and the worker
+  don't start without it. If the store had none, plugins no longer find the
+  entries that they stored under keys derived from users (for example, the
+  location index of the data placement plugin).
+- The Celery worker then loads all plugins of `plugins.available` and needs
+  their files, for example the GeoIP database of routing by distance.
+- The image of 0.11.0 doesn't contain the plugin, and its instances don't
+  start with it in the config: add it only once none of them runs anymore.
+- Derived images that installed the plugin themselves: remove it from
+  `plugins.in`.
+
 **Helm chart on foca-common 0.8.0 (no action needed):** nothing changes in
 the rendered resources.
 
@@ -92,7 +110,8 @@ and handle tasks with them as their own: later stages are sent without the
 `forward` phase, and next stages with URLs that the data placement plugin
 would map are refused (`SYSTEM_ERROR`). Remove
 `plugins.defaults.refusal_retry_reasons` and the data placement plugin's
-`owner_qualified_urls` from the config if you set them, and rebuild derived
+`owner_qualified_urls` from the config if you set them, and the plugin
+`tes.metrics.energy-label` from `plugins.available`, and rebuild derived
 images against the image of 0.11.0. Snapshots of tasks that
 end on 0.11.0 stay in the database, not served by the API. Usage records that
 the workers haven't moved yet (`stages.usage`) wait in their tasks until a worker

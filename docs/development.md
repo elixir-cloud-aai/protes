@@ -372,7 +372,12 @@ both entries, but still proposes digest updates of the base image's tag.
 The routing plugins come from the release train `foca-plugins`
 (`foca-plugins[generic-routing,tes-routing]==<version>` in `pyproject.toml`),
 which pins each plugin to an exact version, locked with its hashes like all
-other dependencies. The data placement plugin of the train is pinned
+other dependencies. The energy label plugin of the train is pinned directly,
+too (`foca-plugin-tes-metrics-energy-label==<version>`), as the extras that
+contain it (`tes-metrics`, `tes`) may also install plugins that the image
+doesn't contain: move that pin with the train as well
+(`tests/ga4gh/tes/test_energy_label.py` fails until both match). The data
+placement plugin of the train is pinned
 directly (`foca-plugin-tes-data-placement==<version>`), as the extras that
 contain it (`tes-data`, `tes`) would also install the train's Crypt4GH
 plugin, which the image must not contain: when Dependabot bumps the train,

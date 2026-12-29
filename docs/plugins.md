@@ -193,8 +193,9 @@ getting the same event with the same guarantees.
 ### Notes for the owner
 
 A hook may answer with a note for the owner of the task (for example, an
-energy label): `None` (no note), or a JSON object (a `dict` of strings,
-numbers, booleans, `None`, lists and such objects) of at most
+[energy label](#energy-labels-opt-in)): `None` (no note), or a JSON object
+(a `dict` of strings, numbers, booleans, `None`, lists and such objects) of at
+most
 `custom.task_events.max_note_size` bytes as compact JSON (UTF-8; 2048 by
 default, see [Plugins](configuration.md#plugins)). With
 accounting on (`custom.accounting.enabled`) and a stored usage record of
@@ -832,6 +833,132 @@ credentials or task content; the plugin listing
     (`ctx.store.max_ttl`), so the app starts with such settings, and the
     first task fails: check both values when you change either.
 
+### Energy labels (opt-in)
+
+The image also contains the energy label plugin of foca-plugins,
+`tes.metrics.energy-label` (distribution
+`foca-plugin-tes-metrics-energy-label`; experimental), which is not enabled.
+It grades each completed task like an energy label, from A (lowest) to G
+(highest), against earlier tasks of the same tool, and leaves the grades as a
+[note](#notes-for-the-owner) in the task's usage record, which only the
+owner of the task gets.
+
+To enable it, turn on [accounting with estimates of energy and
+emissions](configuration.md#energy-and-emissions), which the grades are
+made from, and make the plugin available:
+
+```yaml
+custom:
+  accounting:
+    enabled: true
+    footprint:
+      enabled: true
+      # gCO2e/kWh per grid zone (label `carbon.zone` of the TES instances):
+      # examples, set current values; without, only the energy is graded
+      intensities:
+        SE: 22.6
+        DE: 333.77
+plugins:
+  available:
+    tes.metrics.energy-label:
+      distribution: foca-plugin-tes-metrics-energy-label
+      config:
+        # fewest earlier tasks of the same tool for a grade (the default)
+        min_peers: 20
+        # earlier tasks of a tool that are kept, the newest (the default)
+        window: 100
+```
+
+The plugin keeps data of several users, so the app and the Celery worker
+don't start without the key secret of the plugin store (see [Data of several
+users](#data-of-several-users)). It needs no pipeline step: proTES calls it
+for every finished task, so clients can't turn labels on or off for their
+tasks. Keep `custom.task_events.max_note_size` at 1024 or more (by default
+2048), or proTES drops the labels.
+
+!!! warning "The Celery worker then loads all plugins"
+
+    The worker calls the plugin, and for that it loads every plugin of
+    `plugins.available`, so it needs the files that they check, like the
+    app. For example, routing by distance with `provider: offline` needs its
+    GeoIP database in the worker, too (with the Helm chart, don't set
+    `worker.extraVolumes: []`). If a plugin can't be loaded there, tasks run
+    as usual, but none gets a label or counts as an earlier task: the log of
+    the worker then says `Plugins not told that the task finished`.
+
+Its main settings (for all of them, what the plugin stores and how to
+size its store, see the [plugin's
+README](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugin-tes-metrics-energy-label-v0.1.0/plugins/tes/metrics/energy-label)):
+
+- `min_peers` (by default 20, at least 5): fewest earlier tasks of a class
+  that a task is graded against; keep it at least
+  `custom.accounting.min_aggregate_tasks`.
+- `window` (by default 100, at least `min_peers`): how many earlier tasks of a
+  class are kept, the newest ones.
+- `min_owners` (by default 5): fewest other owners that these tasks come from.
+  Lower values let users learn more about the tasks of others.
+- `max_peers_per_owner` (by default 4): most earlier tasks of one owner that
+  count.
+- `max_grades_per_owner` (by default 20): most tasks per class and day that
+  one owner gets grades for.
+
+**What owners see:** in `GET /tasks/{id}/usage`, under
+`plugin_notes."tes.metrics.energy-label"`:
+
+```json
+{
+  "basis": "allocation-based estimate",
+  "class": "https://bio.tools/bwa@0.7.17",
+  "scale": "A (lowest) to G (highest): seven equal bands of the percentile among earlier tasks of the same class",
+  "requested_energy": {"grade": "C", "peers": 40, "value_kwh": 0.017},
+  "co2e": {"grade": "B", "peers": 40, "value_g": 1.4}
+}
+```
+
+- `requested_energy` grades the energy that the task requested, before PUE
+  and grid, so not where it ran; `co2e` grades the emissions that this became
+  where it ran (left out if the carbon intensity is unknown). It covers the
+  emissions of operation only, not the embodied emissions of the hardware
+  (manufacturing, transport, disposal).
+- `value_kwh` and `value_g` are the task's own values; `peers` is the number of
+  earlier tasks that it was graded against, rounded down to a multiple of 5.
+- There is no note if neither value could be graded.
+
+The totals of `GET /usage` and the execution reports hold nothing of the
+labels, and admins don't get those of other users' tasks.
+
+**Method:** a task's class is its tool and version: the bio.tools or RRID
+identifier from its tags (those listed in `custom.accounting.reports.tags`,
+by default both), else the repository of its image. Each value is
+compared with those of the last `window` completed tasks of the class, of
+other owners only. Its percentile among them is cut into seven equal bands,
+A to G. To keep values of other users' tasks private, values are compared in
+steps (a factor of about 1.4 for the energy).
+
+**Limits:**
+
+- **Requested, not used resources:** the grades rest on the allocation-based
+  estimate, which takes requested CPU cores and RAM as fully used. A task that
+  requests more than its peers gets a worse grade, whether or not it uses it.
+  [Measured usage](configuration.md#measured-usage) is never graded, as the
+  values that tasks report aren't verified.
+- **Only trusted images:** tasks whose image isn't in the namespaces of
+  `custom.accounting.reports.images` get no label, also with a tool tag, and
+  neither do tasks that didn't complete or have no estimate.
+- **Classes depend on the engine:** workflow engines that run all steps in one
+  image (for example, Snakemake) put them all into one class, so that the
+  grades compare different tools and say little. Tool tags on the tasks give
+  them classes of their own.
+- **Service clients count as one owner:** all users of a service that submits
+  tasks for them (for example, a WES) share its limits, and their tasks
+  aren't peers of each other. A gateway with few owners often gives no grades,
+  and neither does one that starts to collect peers.
+- **Inputs aren't known:** tasks of one tool may need different resources for
+  different inputs.
+- **Cooperating accounts:** a person with several accounts can find out the
+  steps of a few tasks of others (see "Privacy" in the README, also for how to
+  raise the limits).
+
 ## Installing and enabling plugins
 
 Plugins are Python packages that register their plugin classes as entry
@@ -848,8 +975,10 @@ The routing plugins are examples of plugins from
 foca-plugins; further ones need a derived image. To enable a plugin that the
 image contains, list it in `plugins.available` (installed is not enabled).
 The image also contains the carbon-aware routing plugins of the release
-train (`generic.routing.carbon` and `tes.routing.carbon`), and its data placement plugin (`tes.data.placement`, see [Data
-placement](#data-placement-opt-in)), which are not enabled either. The
+train (`generic.routing.carbon` and `tes.routing.carbon`), its data placement
+plugin (`tes.data.placement`, see [Data placement](#data-placement-opt-in))
+and its energy label plugin (`tes.metrics.energy-label`, see [Energy
+labels](#energy-labels-opt-in)), which are not enabled either. The
 image doesn't contain the train's Crypt4GH plugin (`tes.data.crypt4gh`).
 
 ## Choices of clients

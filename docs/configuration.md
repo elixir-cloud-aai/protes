@@ -568,6 +568,10 @@ with `provider: dbip`, at DB-IP and Nominatim, is an opt-in; see
 (`tes.data.placement`: a logical work dir and a location index, kept in
 the plugin store), whose `budget_window` must not exceed the store's
 `max_ttl` for it; see [Data placement](plugins.md#data-placement-opt-in).
+The energy label plugin (`tes.metrics.energy-label`: grades of the requested
+energy and emissions of finished tasks, for their owners) is an opt-in, too:
+it needs accounting with estimates and the key secret of the plugin store,
+but no pipeline step; see [Energy labels](plugins.md#energy-labels-opt-in).
 The former `custom.middlewares` is refused: the app stops with a hint to
 `plugins` (see [Upgrading](upgrading.md#plugins)).
 
@@ -1619,6 +1623,10 @@ custom:
       # most tasks that one request may cover (1 to 1000000)
       max_records: 10000
 ```
+
+`images` and `tags` also decide which tasks get [energy
+labels](plugins.md#energy-labels-opt-in), if you enable that plugin, and which
+tools they are compared by.
 
 - `infra`: providers (`infra_name`, at least one `infra_identifier`, an IRI
   such as a ROR identifier or an RRID, and `infra_version` for software),
