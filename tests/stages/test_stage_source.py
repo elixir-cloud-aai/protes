@@ -901,6 +901,33 @@ def test_snapshot_stored_while_tracked(
     assert "forward" in stored(tasks)["stages"]
 
 
+@pytest.mark.parametrize(
+    ("error", "logged"),
+    [
+        (requests.exceptions.InvalidHeader("value: alice-data"), "InvalidHeader"),
+        (RuntimeError("alice-data"), "RuntimeError"),
+        (requests.ConnectionError("refused"), "ConnectionError: refused"),
+    ],
+)
+def test_send_error_without_data_of_plugin(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    host: PluginHost,
+    forwarded: SimpleNamespace,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    logged: str,
+) -> None:
+    """Errors of sending a stage don't quote its request (e.g., its headers)."""
+    staged(tasks)
+    ANSWERS["a.stager"] = NEXT
+    forwarded.error = error
+    track(scheduled)
+    assert stored(tasks)["task"]["state"] == "SYSTEM_ERROR"
+    assert f"Stage 'normal' not sent: {logged}" in caplog.text
+    assert "alice-data" not in caplog.text
+
+
 def test_poll_of_finishing_stage_gets_no_notice(
     tasks: Collection[dict[str, Any]],
     scheduled: list[dict[str, Any]],
