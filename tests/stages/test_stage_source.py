@@ -1059,6 +1059,109 @@ def test_send_error_without_data_of_plugin(
     assert "alice-data" not in caplog.text
 
 
+@pytest.mark.parametrize(
+    "failing", ["_record_usage", "_store_final", "notify_finished"]
+)
+@pytest.mark.parametrize("logs", [1, 2, 3, None])
+@pytest.mark.parametrize("late", [False, True])
+def test_hidden_logs_stay_hidden(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    host: PluginHost,
+    monkeypatch: pytest.MonkeyPatch,
+    failing: str,
+    logs: int | None,
+    late: bool,
+) -> None:
+    """Executor logs that a plugin hid aren't shown if the poll runs again.
+
+    Also if the backend serves fewer or more logs then, or proTES ended the
+    tracking meanwhile. The plugin isn't asked again.
+    """
+    monkeypatch.setattr(get_custom_config(CustomConfig).accounting, "enabled", True)
+    staged(tasks)
+    hash_logs(client_class)
+    ANSWERS["a.stager"] = {"keep_executor_logs": [[1]]}
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        """Lose the connection to MongoDB."""
+        raise AutoReconnect("stepped down")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tracking, failing, fail)
+        with pytest.raises((AutoReconnect, Retry)):
+            run()
+    ANSWERS.pop("a.stager")
+    entries = [HASH_LINE, "user\n", "more\n"][:logs]
+
+    def get_task(self: FakeClient, task_id: str, view: str = "BASIC") -> tes.Task:
+        """Get the finished task, with its executor logs or another task log."""
+        log = tes.TaskLog(
+            logs=[tes.ExecutorLog(stdout=text, exit_code=0) for text in entries],
+            outputs=[],
+        )
+        return tes.Task(
+            id=task_id, state="COMPLETE", logs=[log] * (2 if logs is None else 1)
+        )
+
+    monkeypatch.setattr(client_class, "get_task", get_task)
+    if late:
+        # by a run that claimed the tracking before (cf. `_late`)
+        finished = source.finished
+
+        def end_first(**kwargs: Any) -> source.Outcome:
+            """End the tracking, then see what follows the stage."""
+            tasks.update_one(
+                {"worker_id": ARGS["worker_id"]}, {"$set": {"tracking.poll": "ended"}}
+            )
+            return finished(**kwargs)
+
+        monkeypatch.setattr(tracking.stages, "finished", end_first)
+    run()
+    task = stored(tasks)["task"]
+    shown = [log["stdout"] for entry in task["logs"] for log in entry["logs"]]
+    assert shown == (["user\n"] if logs in (2, 3) else [])
+    assert len(events()) == 1
+
+
+@pytest.mark.parametrize("logs", [None, []])
+def test_note_stored_once(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    forwarder: type[Forwarder],
+    forwarded: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    logs: list[Any] | None,
+) -> None:
+    """A poll that runs again doesn't add its note again."""
+
+    def get_task(self: FakeClient, task_id: str, view: str = "BASIC") -> tes.Task:
+        """Get a finished task without task logs."""
+        return tes.Task(id=task_id, state="COMPLETE", logs=logs)
+
+    def reject() -> None:
+        """Reject the stage."""
+        raise Rejected("no")
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        """Lose the connection to MongoDB."""
+        raise AutoReconnect("stepped down")
+
+    monkeypatch.setattr(client_class, "get_task", get_task)
+    staged(tasks)
+    ANSWERS["a.stager"] = NEXT
+    forwarder.during = reject
+    with monkeypatch.context() as patch:
+        patch.setattr(tracking, "notify_finished", fail)
+        with pytest.raises((AutoReconnect, Retry)):
+            run()
+    run()
+    (note,) = stored(tasks)["task"]["logs"][-1]["system_logs"]
+    assert "not started" in note
+
+
 def test_poll_of_finishing_stage_gets_no_notice(
     tasks: Collection[dict[str, Any]],
     scheduled: list[dict[str, Any]],

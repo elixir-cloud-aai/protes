@@ -16,8 +16,9 @@ stored document then has the field `stages`:
 - `finishing`: the remote identifier of the stage that a run of the poll
   decided to finish the task with: no run sends a next stage after it;
 - `end`: how that run decided to finish it, stored with `finishing` (whether
-  as `canceled`, and the `note` of proTES, if any): later runs of the poll
-  (e.g., as the first one was lost) finish the task the same way;
+  as `canceled`, the `note` of proTES and the executor logs to `keep`, if
+  any): later runs of the poll (e.g., as the first one was lost) finish the
+  task the same way, without asking the plugins again;
 - `sending`: present while the next stage is sent (name, number, time): if
   a poll of the same remote task finds it older than `SENDING_GRACE`
   seconds, the outcome of sending is unknown, and the task ends as
@@ -39,6 +40,7 @@ backend, and tracked by the same chain of polls. Each poll names the remote
 task that it polls: polls of an earlier stage change nothing.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 import json
 import logging
@@ -251,12 +253,15 @@ class Done:
             logs of the backend, whose size is limited
             (`post_task.max_log_size`).
         canceled: Whether `response` is `CANCELED` as a cancel was requested.
+        keep: Indexes of the executor logs that `response` has of those of the
+            backend, per task log; `None` for all.
     """
 
     response: Any
     unless_canceled: bool = False
     note: str | None = None
     canceled: bool = False
+    keep: Sequence[Sequence[int]] | None = None
 
 
 @dataclass(frozen=True)
@@ -376,8 +381,12 @@ def _owner_task(document: dict[str, Any]) -> dict[str, Any]:
     return task
 
 
-def _with_executor_logs(response: Any, keep: tuple[tuple[int, ...], ...]) -> Any:
+def _with_executor_logs(response: Any, keep: Sequence[Sequence[int]]) -> Any:
     """Get a copy of a finished task with fewer executor logs.
+
+    Another view of the task than the one that the plugin answered for (cf.
+    :py:func:`_decided`) may have other logs: then none that the plugin may
+    have hidden are kept.
 
     Args:
         response: The task (`tes.Task`).
@@ -386,9 +395,19 @@ def _with_executor_logs(response: Any, keep: tuple[tuple[int, ...], ...]) -> Any
     Returns:
         The copy.
     """
+    logs = response.logs or []
+    if len(logs) != len(keep):
+        keep = [()] * len(logs)
     logs = [
-        attr.evolve(log, logs=[(log.logs or [])[index] for index in indexes])
-        for log, indexes in zip(response.logs or [], keep, strict=True)
+        attr.evolve(
+            log,
+            logs=[
+                executor_log
+                for index, executor_log in enumerate(log.logs or [])
+                if index in indexes
+            ],
+        )
+        for log, indexes in zip(logs, keep, strict=True)
     ]
     return attr.evolve(response, logs=logs)
 
@@ -480,12 +499,13 @@ def _decided(
     """Get how an earlier run of the poll decided to finish the task, if any.
 
     That run may have been lost before it stored the end, or still store it: a
-    cancel requested since changes nothing, and its note isn't lost.
+    cancel requested since changes nothing, its note isn't lost, and executor
+    logs that a plugin hid stay hidden (also if the plugin would fail now).
 
     Args:
         document: Stored task.
         kwargs: Arguments of the poll.
-        response: The finished remote task, as it is stored.
+        response: The finished remote task.
 
     Returns:
         The decision (cf. :py:func:`_finishing`), or `None` if there is none.
@@ -496,7 +516,26 @@ def _decided(
         return None
     if end.get("canceled"):
         return _canceled(response)
-    return Done(response, note=end.get("note"))
+    return _done(response, keep=end.get("keep"), note=end.get("note"))
+
+
+def _done(
+    response: Any, keep: Sequence[Sequence[int]] | None, note: str | None = None
+) -> Done:
+    """Finish a task as its last stage did.
+
+    Args:
+        response: The finished remote task of the last stage.
+        keep: Per task log, the indexes of the executor logs to keep; `None`
+            for all.
+        note: System log of proTES to add to the task, if any.
+
+    Returns:
+        The outcome.
+    """
+    if keep is not None:
+        response = _with_executor_logs(response, keep)
+    return Done(response, note=note, keep=keep)
 
 
 def _late(
@@ -519,23 +558,11 @@ def _late(
     """
     if (document.get("tes_endpoint") or {}).get("task_id") != kwargs["remote_task_id"]:
         return Stale()
+    decided = _decided(document, kwargs, response)
+    if decided is not None:
+        return decided
     answer = _ask(document, kwargs, response, full)
-    response = _kept(response, answer)
-    return _decided(document, kwargs, response) or Done(response)
-
-
-def _kept(response: Any, answer: Finish | NextStage) -> Any:
-    """Get a finished task with the executor logs that a plugin keeps.
-
-    Args:
-        response: The finished remote task.
-        answer: The plugin's answer.
-
-    Returns:
-        The task, unchanged if the plugin keeps all or asks for another stage.
-    """
-    keep = answer.keep if isinstance(answer, Finish) else None
-    return response if keep is None else _with_executor_logs(response, keep)
+    return _done(response, answer.keep if isinstance(answer, Finish) else None)
 
 
 def finished(
@@ -576,21 +603,21 @@ def finished(
     blocked = _blocked(document, kwargs)
     if blocked is not None:
         return blocked
-    answer = _ask(document, kwargs, response, full)
-    kept = _kept(response, answer)
-    # as decided before, whatever the plugin answers now
-    outcome: Outcome | None = _decided(document, kwargs, kept)
-    if outcome is None and isinstance(answer, NextStage):
-        outcome = _go_on(
-            collection=collection,
-            cli=cli,
-            kwargs=kwargs,
-            claim=claim,
-            response=response,
-            document=document,
-            answer=answer,
-        )
-    outcome = outcome or Done(kept)
+    outcome: Outcome | None = _decided(document, kwargs, response)
+    if outcome is None:
+        answer = _ask(document, kwargs, response, full)
+        if isinstance(answer, Finish):
+            outcome = _done(response, answer.keep)
+        else:
+            outcome = _go_on(
+                collection=collection,
+                cli=cli,
+                kwargs=kwargs,
+                claim=claim,
+                response=response,
+                document=document,
+                answer=answer,
+            )
     if isinstance(outcome, Done):
         return _last(collection, kwargs, claim, outcome)
     return outcome
@@ -665,7 +692,11 @@ def _finishing(
         {
             "$set": {
                 FINISHING_FIELD: remote_id,
-                END_FIELD: {"canceled": outcome.canceled, "note": outcome.note},
+                END_FIELD: {
+                    "canceled": outcome.canceled,
+                    "note": outcome.note,
+                    "keep": outcome.keep,
+                },
             },
             "$unset": {FORWARD_FIELD: ""},
         },
@@ -833,7 +864,8 @@ def _go_on(
         return Done(response, unless_canceled=True)
     if stages.get("finishing") == kwargs["remote_task_id"]:
         # a lost run of an earlier version, which stored no `end` (cf.
-        # `_decided`), was finishing the task with this stage
+        # `_decided`), was finishing the task with this stage; it doesn't
+        # tell whether as `CANCELED`, so that a cancel request counts above
         return Done(response)
     relayed = _outbound(
         host=get_host(),

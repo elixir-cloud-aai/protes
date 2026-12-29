@@ -639,7 +639,10 @@ def _add_note(task: TesTask, note: str | None) -> None:
         return
     task.logs = task.logs or [TesTaskLog(logs=[], outputs=[])]
     log = task.logs[-1]
-    log.system_logs = [*(log.system_logs or []), note]
+    # kept if an earlier run of the poll stored it, and the backend has no
+    # system logs that replaced it
+    if note not in (log.system_logs or []):
+        log.system_logs = [*(log.system_logs or []), note]
 
 
 def _store_within_limit(
