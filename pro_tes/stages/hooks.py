@@ -91,6 +91,7 @@ def ask(
     plugin_ids: Iterable[str],
     event: StageFinished,
     timeout: float,
+    hooked: bool = False,
 ) -> Asked:
     """Ask the plugins that ran for a task what follows a finished stage.
 
@@ -100,13 +101,15 @@ def ask(
     until one answers something other than `None`. Errors, timeouts and
     invalid answers (cf. :py:func:`pro_tes.stages.event.parse_answer`) are
     logged, without the event, and count as `None`, but are told apart from it
-    (`Asked.failed`), as are plugins that aren't loaded.
+    (`Asked.failed`), as are plugins that aren't loaded, or lost the hook.
 
     Args:
         host: Plugin host of the process.
         plugin_ids: Identifiers of the plugins that ran for the task.
         event: The finished stage.
         timeout: Seconds that each call may take.
+        hooked: Whether all of the plugins defined the hook when the task was
+            created: one that no longer does may have hidden executor logs.
 
     Returns:
         The first answer other than `None`, checked, and whether a plugin
@@ -125,6 +128,15 @@ def ask(
             failed = asked = True
             continue
         if not has_hook(plugin.instance):
+            if hooked:
+                logger.warning(
+                    "Plugin %r no longer defines `%s`, for stage %r of task %r",
+                    plugin_id,
+                    HOOK,
+                    event.stage,
+                    event.task_id,
+                )
+                failed = asked = True
             continue
         asked = True
         hook = getattr(plugin.instance, HOOK)

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
 
+import bson
 from celery.exceptions import Retry
 from foca import get_collection, get_custom_config
 from foca.plugins import ForwardSnapshot, PluginHost, Rejected
@@ -18,6 +19,7 @@ from foca_plugins.tes.data.placement import (
     PlacementConfig,
     owner_segment,
 )
+import mongomock
 from pymongo.collection import Collection
 from pymongo.errors import AutoReconnect, OperationFailure
 import pytest
@@ -1436,31 +1438,92 @@ def test_usage_of_later_run_kept(
     assert "usage" not in stored(tasks)["stages"]
 
 
-@pytest.mark.parametrize(
-    ("name", "error"),
-    [
-        ("finished_usage", ValueError("bug")),
-        ("store_usage", OperationFailure("not allowed")),
-    ],
-)
-def test_usage_not_recorded(
+def test_usage_not_made(
     tasks: Collection[dict[str, Any]],
     two_logs: type[FakeClient],
     host: PluginHost,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    name: str,
-    error: Exception,
 ) -> None:
-    """A usage record that can't be made or stored doesn't keep a task unfinished."""
+    """A usage record that can't be made doesn't keep a task unfinished."""
     monkeypatch.setattr(get_custom_config(CustomConfig).accounting, "enabled", True)
     staged(tasks)
-    monkeypatch.setattr(tracking, name, Mock(side_effect=error))
+    monkeypatch.setattr(tracking, "finished_usage", Mock(side_effect=ValueError("bug")))
     run()
     document = stored(tasks)
     assert document["task"]["state"] == "COMPLETE"
     assert "usage" not in document["stages"]
     assert "Usage of the task not recorded" in caplog.text
+
+
+def test_usage_moved_once_accepted(
+    tasks: Collection[dict[str, Any]],
+    two_logs: type[FakeClient],
+    host: PluginHost,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A usage record that MongoDB refuses is kept, and tried again on each resume."""
+    monkeypatch.setattr(get_custom_config(CustomConfig).accounting, "enabled", True)
+    staged(tasks)
+    with monkeypatch.context() as patch:
+        refuse = Mock(side_effect=OperationFailure("time limit", code=50))
+        patch.setattr(tracking, "store_usage", refuse)
+        run()
+        assert stored(tasks)["task"]["state"] == "COMPLETE"
+        for _ in range(2):
+            caplog.clear()
+            tracking.task__resume_tracking.run()
+            (error,) = [r for r in caplog.records if r.levelname == "ERROR"]
+            assert TASK_ID in error.getMessage()
+    assert "usage" in stored(tasks)["stages"]
+    tracking.task__resume_tracking.run()
+    recorded_once(tasks, "COMPLETE")
+
+
+@pytest.mark.parametrize("error", [AutoReconnect("x"), OperationFailure("x")])
+def test_failing_usage_record_stops_no_other(
+    tasks: Collection[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    """The resume moves the other usage records, and resumes tasks, if one fails."""
+    template = stored(tasks)
+    tasks.delete_many({})
+    for name in ("a", "b", "c"):
+        record = {
+            "_id": name,
+            "task_id": name,
+            "timed": True,
+            "recorded_at": START,
+            "measured": None,
+        }
+        tasks.insert_one(
+            {
+                **template,
+                "_id": name,
+                "worker_id": name,
+                "task": {**template["task"], "id": name, "state": "COMPLETE"},
+                "stages": {"usage": {"record": record, "full": True}},
+            }
+        )
+    store_usage = tracking.store_usage
+
+    def fail_once(usage: Any, record: dict[str, Any], full: bool) -> None:
+        """Fail for one of the records."""
+        if record["_id"] == "b":
+            raise error
+        store_usage(usage, record, full=full)
+
+    monkeypatch.setattr(tracking, "store_usage", fail_once)
+    assert tracking.task__resume_tracking.run() == 0
+    moved = {record["_id"] for record in get_collection(DB, "usage").find({})}
+    assert moved == {"a", "c"}
+    (left,) = tasks.find({"stages.usage": {"$exists": True}})
+    assert left["worker_id"] == "b"
+    (logged,) = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert "'b'" in logged.getMessage()
 
 
 @pytest.mark.parametrize("name", ["finished_usage", "store_usage"])
@@ -1482,26 +1545,210 @@ def test_usage_recorded_once_mongodb_is_back(
     recorded_once(tasks, "COMPLETE")
 
 
+@pytest.mark.parametrize("refused", [{"task.logs"}, {"task.logs", "stages.usage"}])
+@pytest.mark.parametrize("failing", [None, "store_usage", "_move_usage"])
 def test_usage_of_task_too_large(
     tasks: Collection[dict[str, Any]],
     two_logs: type[FakeClient],
     host: PluginHost,
     monkeypatch: pytest.MonkeyPatch,
+    refused: set[str],
+    failing: str | None,
 ) -> None:
-    """The usage record is stored apart if MongoDB refuses the task with it."""
+    """The usage record isn't lost if MongoDB refuses the task with logs, or with it.
+
+    Also not if MongoDB can't be reached right after.
+    """
     monkeypatch.setattr(get_custom_config(CustomConfig).accounting, "enabled", True)
     staged(tasks)
     update_if = DbDocumentConnector.update_if
 
     def refuse(self: DbDocumentConnector, query: Any, update: Any) -> bool:
-        """Refuse the task with logs or a usage record."""
-        if {"task.logs", "stages.usage"} & set(update["$set"]):
+        """Refuse the task with some fields."""
+        if refused & set(update["$set"]):
             raise OperationFailure("too large", code=10334)
         return update_if(self, query, update)
 
     monkeypatch.setattr(DbDocumentConnector, "update_if", refuse)
+    if failing is not None:
+        with monkeypatch.context() as patch:
+            patch.setattr(tracking, failing, lose_mongodb)
+            with pytest.raises((AutoReconnect, Retry)):
+                run()
     run()
     recorded_once(tasks, "COMPLETE")
+
+
+def encode_updates(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Encode updates of documents as BSON, as PyMongo does and mongomock doesn't.
+
+    Args:
+        monkeypatch: Pytest's fixture.
+    """
+    for name in ("update_one", "find_one_and_update"):
+        update = getattr(mongomock.Collection, name)
+
+        def encoded(
+            self: Any, query: Any, change: Any, *args: Any, _to: Any = update, **kw: Any
+        ) -> Any:
+            """Encode the update, then run it."""
+            bson.encode({"query": query, "update": change})
+            return _to(self, query, change, *args, **kw)
+
+        monkeypatch.setattr(mongomock.Collection, name, encoded)
+
+
+@pytest.mark.parametrize("with_stages", [True, False])
+@pytest.mark.parametrize("accounting", [True, False])
+@pytest.mark.parametrize("bad", ["exit_code", "size_bytes", "surrogate", "url"])
+def test_logs_not_encodable(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    host: PluginHost,
+    monkeypatch: pytest.MonkeyPatch,
+    with_stages: bool,
+    accounting: bool,
+    bad: str,
+) -> None:
+    """Logs that BSON can't express don't keep a task from its final state."""
+    monkeypatch.setattr(
+        get_custom_config(CustomConfig).accounting, "enabled", accounting
+    )
+    if with_stages:
+        staged(tasks)
+    client_class.full_logs = {
+        "logs": [
+            tes.ExecutorLog(
+                stdout="\ud800" if bad == "surrogate" else "x",
+                exit_code=2**64 if bad == "exit_code" else 0,
+            )
+        ],
+        "system_logs": ["node 1"],
+    }
+    output = tes.OutputFileLog(
+        url="s3://b/\ud800" if bad == "url" else "s3://b/o",
+        path="/o",
+        size_bytes=2**70 if bad == "size_bytes" else 1,
+    )
+    monkeypatch.setattr(client_class, "outputs", [output])
+    encode_updates(monkeypatch)
+    run()
+    assert stored(tasks)["task"]["state"] == "COMPLETE"
+    assert not scheduled
+
+
+@pytest.mark.parametrize(
+    "error", [RecursionError("x"), ValueError("x"), TypeError("x")]
+)
+def test_logs_not_storable(
+    tasks: Collection[dict[str, Any]],
+    two_logs: type[FakeClient],
+    host: PluginHost,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    """Any other error of storing logs doesn't keep a task unfinished either."""
+    staged(tasks)
+    update_if = DbDocumentConnector.update_if
+
+    def fail(self: DbDocumentConnector, query: Any, update: Any) -> bool:
+        """Fail for logs."""
+        if "task.logs" in update["$set"]:
+            raise error
+        return update_if(self, query, update)
+
+    monkeypatch.setattr(DbDocumentConnector, "update_if", fail)
+    run()
+    assert stored(tasks)["task"]["state"] == "COMPLETE"
+
+
+def test_next_stage_after_huge_output(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    scheduled: list[dict[str, Any]],
+    host: PluginHost,
+    forwarded: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stage is tracked though the size of an earlier output isn't encodable."""
+    staged(tasks)
+    ANSWERS["a.stager"] = NEXT
+    output = tes.OutputFileLog(url="s3://b/o", path="/o", size_bytes=2**70)
+    monkeypatch.setattr(client_class, "outputs", [output])
+    encode_updates(monkeypatch)
+    run()
+    document = stored(tasks)
+    assert document["tes_endpoint"]["task_id"] == "remote-2"
+    (entry,) = document["stages"]["history"]
+    assert entry["logs"][0]["outputs"] == [{"size_bytes": None}]
+
+
+def test_mongodb_lost_before_end(
+    tasks: Collection[dict[str, Any]],
+    two_logs: type[FakeClient],
+    host: PluginHost,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If MongoDB is lost while the end is prepared, nothing is stored yet."""
+    staged(tasks)
+    ANSWERS["a.stager"] = {"keep_executor_logs": [[1]]}
+    with monkeypatch.context() as patch:
+        patch.setattr(tracking, "_final_task", lose_mongodb)
+        with pytest.raises((AutoReconnect, Retry)):
+            run()
+    assert "end" not in stored(tasks)["stages"]
+    run()
+    assert shown(tasks) == [20]
+
+
+def test_event_after_other_task_logs(
+    tasks: Collection[dict[str, Any]],
+    two_logs: type[FakeClient],
+    host: PluginHost,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A later run may get another number of task logs: the stored ones stay."""
+    staged(tasks)
+    ANSWERS["a.stager"] = {"keep_executor_logs": [[1]]}
+    failing_poll(monkeypatch, "full", "notify_finished")
+    monkeypatch.setattr(
+        two_logs,
+        "get_task",
+        lambda self, task_id, view="BASIC": tes.Task(
+            id=task_id, state="COMPLETE", logs=[tes.TaskLog(logs=[]) for _ in range(2)]
+        ),
+    )
+    run()
+    assert shown(tasks) == [20]
+
+
+def test_logs_filled_in_without_hook(
+    tasks: Collection[dict[str, Any]],
+    two_logs: type[FakeClient],
+    host: PluginHost,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A later run fills in the logs if no plugin with the hook ran, too."""
+    staged(tasks, plugins={"sha256:2": "none"})
+    failing_poll(monkeypatch, "no-full", "notify_finished")
+    assert shown(tasks) == [10, 20]
+    run()
+    logs = stored(tasks)["task"]["logs"][0]["logs"]
+    assert [log["stdout"] for log in logs] == [HASH_LINE, "user\n"]
+
+
+def test_plugin_lost_its_hook(
+    tasks: Collection[dict[str, Any]],
+    two_logs: type[FakeClient],
+    host: PluginHost,
+) -> None:
+    """If a plugin had the hook when the task was created, it counts as failed now."""
+    staged(tasks, plugins={"sha256:2": "none"})
+    tasks.update_one({}, {"$set": {"stages.plugins": ["none"]}})
+    run()
+    assert stored(tasks)["task"]["state"] == "COMPLETE"
+    assert not shown(tasks)
 
 
 @pytest.mark.parametrize("provenance", [{"error": "internal", "stored": False}, None])

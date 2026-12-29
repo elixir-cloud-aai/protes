@@ -36,7 +36,8 @@ from typing import Any, NamedTuple
 from uuid import uuid4
 
 import attr
-from bson.errors import InvalidDocument
+import bson
+from bson.errors import BSONError
 from bson.objectid import ObjectId
 from celery.exceptions import Reject
 from celery.signals import worker_ready
@@ -651,6 +652,22 @@ def _add_note(task: TesTask, note: str | None) -> None:
     log.system_logs = [*(log.system_logs or []), note]
 
 
+def _refused(exc: Exception) -> bool:
+    """Check whether a document can't be stored for its size or its values.
+
+    Args:
+        exc: Error of storing it.
+
+    Returns:
+        Whether it is too large, or has values that BSON can't express (e.g.,
+        integers of more than 64 bits, lone surrogates), so that trying again
+        doesn't help.
+    """
+    if isinstance(exc, OperationFailure):
+        return exc.code in TOO_LARGE_CODES
+    return isinstance(exc, BSONError | OverflowError | UnicodeEncodeError)
+
+
 def _store_within_limit(
     store: Callable[[dict[str, Any]], bool],
     worker_id: str,
@@ -687,8 +704,8 @@ def _store_within_limit(
             return store(
                 task.model_dump(mode="json", exclude_none=True, include={"logs"})
             )
-        except (InvalidDocument, UnicodeEncodeError, OperationFailure) as exc:
-            if isinstance(exc, OperationFailure) and exc.code not in TOO_LARGE_CODES:
+        except Exception as exc:
+            if not _refused(exc):
                 raise
             logger.error(
                 "[%s] Logs of the finished task can't be stored: %s",
@@ -888,17 +905,31 @@ def _store_end(
             Whether the task matched the query.
         """
         values = {f"task.{name}": value for name, value in fields.items()}
-        # the record isn't stored with a task whose logs can't be: it has values
-        # per task log, and may be too large as well
-        apart = done.logs and not fields
-        if pending is not None and not apart:
-            values[USAGE_FIELD] = pending
-        matched = db_client.update_if(
+        if pending is None:
+            return write(values)
+        try:
+            return write({**values, USAGE_FIELD: pending})
+        except Exception as exc:
+            if fields or not _refused(exc):
+                raise
+        # too large even without logs, as the record has values per task log:
+        # the record is stored before, as it would be lost if this run is lost
+        # after; if the task doesn't match, the run that finishes it replaces it
+        _store_usage(worker_id, pending)
+        return write(values)
+
+    def write(values: dict[str, Any]) -> bool:
+        """Store the end with these fields of the document, in one write.
+
+        Args:
+            values: Fields.
+
+        Returns:
+            Whether the task matched the query.
+        """
+        return db_client.update_if(
             query, {**update, "$set": {**update["$set"], **values}}
         )
-        if matched and pending is not None and apart:
-            _store_usage(worker_id, pending)
-        return matched
 
     if not done.logs:
         return store({})
@@ -906,6 +937,7 @@ def _store_end(
     for response in (done.response, attr.evolve(done.response, logs=[])):
         try:
             task = _final_task(db_client, worker_id, response, done.note)
+            return _store_within_limit(store, worker_id, task, done.note)
         except INFRASTRUCTURE_ERRORS:
             raise
         except Exception as exc:
@@ -914,8 +946,6 @@ def _store_end(
                 worker_id,
                 type(exc).__name__,
             )
-        else:
-            return _store_within_limit(store, worker_id, task, done.note)
     return store({})
 
 
@@ -1671,6 +1701,8 @@ def _pending_usage(
         record = finished_usage(
             **_usage_arguments(collection, kwargs, response, cli, served, full)
         )
+        # not with the task if it can't be stored, which would cost its logs
+        bson.encode(record or {})
     except ConnectionFailure:
         raise
     except Exception:
@@ -1679,49 +1711,56 @@ def _pending_usage(
     return None if record is None else {"record": record, "full": full}
 
 
-def _store_usage(worker_id: str, pending: dict[str, Any]) -> None:
+def _store_usage(worker_id: str, pending: dict[str, Any]) -> bool:
     """Store the usage record of a finished task with stages.
 
     Args:
         worker_id: Worker identifier of the task.
         pending: The record (cf. :py:func:`_pending_usage`).
 
+    Returns:
+        Whether it is stored; `False` if MongoDB refused it, which is logged.
+
     Raises:
-        pymongo.errors.ConnectionFailure: MongoDB can't be reached; other
-            errors are logged only (cf. :py:func:`_record_usage`).
+        pymongo.errors.ConnectionFailure: MongoDB can't be reached.
     """
+    record = pending["record"]
     try:
         store_usage(
-            get_collection(TASK_DB, USAGE_COLLECTION),
-            pending["record"],
-            full=pending["full"],
+            get_collection(TASK_DB, USAGE_COLLECTION), record, full=pending["full"]
         )
     except ConnectionFailure:
         raise
     except Exception:
-        logger.exception("[%s] Usage of the task not recorded", worker_id)
+        logger.exception(
+            "[%s] Usage of task %r not recorded", worker_id, record["task_id"]
+        )
+        return False
+    return True
 
 
 def _move_usage(collection: Collection[dict[str, Any]], worker_id: str) -> None:
     """Move the usage record stored with the end of a task to the records.
 
-    Any run of the poll may do so, or, if the last one was lost,
-    :py:func:`task__resume_tracking`; doing it twice changes nothing. It needs
-    no answer of the backend.
+    Any run of the poll may do so, or, if the last one was lost or MongoDB
+    refused the record, :py:func:`task__resume_tracking`; doing it twice changes
+    nothing. It needs no answer of the backend.
 
     Args:
         collection: Database collection of the tasks.
         worker_id: Worker identifier of the task.
 
     Raises:
-        pymongo.errors.ConnectionFailure: MongoDB can't be reached.
+        pymongo.errors.PyMongoError: MongoDB can't be reached, or doesn't
+            answer for the task.
     """
     query = {"worker_id": worker_id, USAGE_FULL_FIELD: {"$exists": True}}
     document = collection.find_one(query, projection={USAGE_FIELD: True})
     if document is None:
         return
     pending = document["stages"]["usage"]
-    _store_usage(worker_id, pending)
+    if not _store_usage(worker_id, pending):
+        return
     # not a later one, of a run that judged the logs again
     collection.update_one(
         {
@@ -1730,6 +1769,30 @@ def _move_usage(collection: Collection[dict[str, Any]], worker_id: str) -> None:
         },
         {"$unset": {USAGE_FIELD: ""}},
     )
+
+
+def _move_usages(collection: Collection[dict[str, Any]]) -> None:
+    """Move the usage records that are still stored with finished tasks.
+
+    Of tasks whose poll was lost before it did, or whose record MongoDB
+    refused; one that fails again is logged, kept and tried again next time.
+
+    Args:
+        collection: Database collection of the tasks.
+    """
+    waiting = collection.find(
+        {USAGE_FULL_FIELD: {"$exists": True}}, projection=["worker_id", "task.id"]
+    )
+    for document in list(waiting):
+        try:
+            _move_usage(collection=collection, worker_id=document["worker_id"])
+        except PyMongoError as exc:
+            logger.error(
+                "[%s] Usage of task %r not recorded: %s",
+                document["worker_id"],
+                (document.get("task") or {}).get("id"),
+                error_text(exc),
+            )
 
 
 def _poll(kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0) -> None:
@@ -2287,7 +2350,7 @@ def task__resume_tracking() -> int:
     :py:func:`_fail_cut_off`),
     as are unfinished tasks whose tracking ended (cf. :py:func:`_fail_ended`).
     Usage records still stored with their finished tasks are moved to the
-    others (cf. :py:func:`_move_usage`).
+    others (cf. :py:func:`_move_usages`).
 
     Returns:
         Number of tasks whose tracking is resumed.
@@ -2299,11 +2362,7 @@ def task__resume_tracking() -> int:
     _fail_cut_off(collection=collection, max_create_time=post_task.max_create_time)
     _stamp_earlier_cancels(collection=collection)
     _fail_ended(collection=collection)
-    for document in collection.find(
-        {USAGE_FULL_FIELD: {"$exists": True}}, projection=["worker_id"]
-    ):
-        # of finished tasks whose poll was lost before it moved them
-        _move_usage(collection=collection, worker_id=document["worker_id"])
+    _move_usages(collection=collection)
     query = {
         "task.state": {"$in": States.UNFINISHED},
         "tes_endpoint.host": {"$nin": ["", None]},

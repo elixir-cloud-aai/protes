@@ -414,7 +414,8 @@ shows none (the state, times, outputs and system logs of the task are
 shown), and a worker logs `Executor logs not shown to the owner`. This
 happens if a plugin that ran for the task and defines the hook
 
-- fails, times out, gives an invalid answer or isn't loaded anymore; or
+- fails, times out, gives an invalid answer, isn't loaded anymore or no longer
+  defines the hook; or
 - answers without `keep_executor_logs` for a task that proTES didn't get in
   the view `FULL`: `None`, or `next_stage` if that stage isn't started (for
   example, as the task is being canceled). To show executor logs then, name

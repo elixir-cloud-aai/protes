@@ -94,7 +94,9 @@ would map are refused (`SYSTEM_ERROR`). Remove
 `plugins.defaults.refusal_retry_reasons` and the data placement plugin's
 `owner_qualified_urls` from the config if you set them, and rebuild derived
 images against the image of 0.11.0. Snapshots of tasks that
-end on 0.11.0 stay in the database, not served by the API. To remove them:
+end on 0.11.0 stay in the database, not served by the API. Usage records that
+the workers haven't moved yet (`stages.usage`) wait in their tasks until a worker
+of the new version runs again. To remove the snapshots:
 
 ```javascript
 db.tasks.updateMany(

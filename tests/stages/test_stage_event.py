@@ -216,6 +216,18 @@ def test_ask_without_answer() -> None:
     host.close()
 
 
+def test_ask_plugin_without_hook(caplog: pytest.LogCaptureFixture) -> None:
+    """A plugin without the hook isn't asked; it fails if it had the hook before."""
+    host = make_host({"none": WithoutHook})
+    asked = hooks.ask(host, ["none"], make_event(), 5)
+    assert asked == hooks.Asked(Finish(), asked=False)
+    assert "no longer defines" not in caplog.text
+    asked = hooks.ask(host, ["none"], make_event(), 5, hooked=True)
+    assert asked == hooks.Asked(Finish(), failed=True)
+    assert "Plugin 'none' no longer defines" in caplog.text
+    host.close()
+
+
 def test_ask_plugin_not_loaded(caplog: pytest.LogCaptureFixture) -> None:
     """A plugin that isn't loaded counts as failed, as it can't answer."""
     host = make_host({"a.stager": Stager})

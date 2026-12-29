@@ -548,9 +548,9 @@ def _judge(worker_id: str, asked: Asked, response: Any, full: bool) -> Done:
             )
     if keep is not None:
         response = _with_executor_logs(response, keep)
-    return Done(
-        response, keep=keep, judged=not asked.asked or (full and not asked.failed)
-    )
+    # without `FULL` also if there was no plugin to ask: a later run may get the
+    # texts of the logs
+    return Done(response, keep=keep, judged=full and not asked.failed)
 
 
 def _replayed(response: Any, end: dict[str, Any]) -> Done:
@@ -889,7 +889,7 @@ def _ask(
         )
         return Asked(Finish(), failed=True)
     timeout = get_custom_config(CustomConfig).task_stages.timeout
-    return ask(host, ran, event, timeout)
+    return ask(host, ran, event, timeout, hooked=isinstance(hooked, list))
 
 
 @dataclass(frozen=True)

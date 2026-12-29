@@ -334,8 +334,10 @@ chain of polls. Their documents hold the field `stages`:
   record of the finished task, present only until a worker has moved it to the
   collection `usage`, right after it stored the task. If that worker was lost
   meanwhile, a poll delivered again moves it, or the periodic resume of the
-  tracking (which every worker also runs when it starts). Until then, `GET
-  /usage` doesn't count the task;
+  tracking (which every worker also runs when it starts). If MongoDB refuses
+  the record (for example, as rights are missing), each resume tries again, and
+  logs `Usage of task '…' not recorded`. Until it is moved, `GET /usage` doesn't
+  count the task;
 - `sending`: present only while a worker sends the next stage (name,
   number, time). If a worker was lost meanwhile, it is unknown whether the
   TES instance has that stage: after 300 seconds, the next poll ends the

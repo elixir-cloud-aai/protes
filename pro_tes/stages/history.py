@@ -49,6 +49,18 @@ def parsed_time(value: Any) -> datetime | None:
         return None
 
 
+def _stored_size(size: Any) -> Any:
+    """Get the size of an output as it can be stored.
+
+    Args:
+        size: Size, as reported by the backend.
+
+    Returns:
+        The size; `None` if it is beyond the integers of MongoDB (64 bits).
+    """
+    return None if isinstance(size, int) and abs(size) >= 2**63 else size
+
+
 def history_entry(
     stages: dict[str, Any], remote_id: str, response: Any
 ) -> dict[str, Any]:
@@ -73,7 +85,7 @@ def history_entry(
                 "start_time": stored_time(getattr(log, "start_time", None)),
                 "end_time": stored_time(getattr(log, "end_time", None)),
                 "outputs": [
-                    {"size_bytes": getattr(output, "size_bytes", None)}
+                    {"size_bytes": _stored_size(getattr(output, "size_bytes", None))}
                     for output in getattr(log, "outputs", None) or []
                 ],
             }
