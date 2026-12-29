@@ -378,7 +378,9 @@ Rules of the stages:
   until it ended. If that cancel fails, it isn't sent again, as for tasks
   that their owners canceled: the task stays `CANCELING` until the stage
   ends or `max_cancel_time` passes (see [Tasks](configuration.md#tasks)). Plugins that answer `None` or keep executor logs finish
-  the task in the stage's own final state, as without stages. A cancel
+  the task in the stage's own final state, as without stages. If a plugin
+  asked for a next stage that can't be sent (see below), a cancel counts
+  until proTES starts to store the end of the task. A cancel
   request is kept even if canceling the current stage at its TES instance
   failed (the owner gets an error): no further stage is sent for the task.
 - If sending the next stage fails (the TES instance refuses it, or its

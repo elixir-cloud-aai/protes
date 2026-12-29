@@ -106,6 +106,11 @@ SENDING_GRACE = 300
 # `_stuck_canceling` of the tracking, or by an API instance without stages):
 # no further stage is sent
 CANCEL_STATES = (TesState.CANCELING.value, TesState.CANCELED.value)
+# Conditions of tasks whose cancel wasn't requested (cf. `_cancel_requested`)
+NOT_CANCELED = {
+    CANCEL_REQUESTED_FIELD: {"$exists": False},
+    "task.state": {"$nin": list(CANCEL_STATES)},
+}
 # Errors of a stage that can't be sent whose messages (cf.
 # :py:func:`pro_tes.utils.misc.error_text`) have no values of the task: they
 # name the failed step, the field, sizes or types
@@ -219,12 +224,16 @@ class Done:
 
     Attributes:
         response: The task, as it is stored.
+        unless_canceled: Whether the task finishes as `CANCELED` instead if a
+            cancel is requested before it is marked as finishing (cf.
+            :py:func:`_finishing`), as a further stage was asked for.
         note: System log of proTES to add to the task, if any; not one of the
             logs of the backend, whose size is limited
             (`post_task.max_log_size`).
     """
 
     response: Any
+    unless_canceled: bool = False
     note: str | None = None
 
 
@@ -524,16 +533,49 @@ def finished(
             document=document,
             answer=answer,
         )
-    if isinstance(outcome, Done) and not _finishing(collection, kwargs, claim):
-        # another run took over while the plugins were asked, and may have
-        # sent the next stage: the end of this one is no longer the task's
-        logger.debug("[%s] Stage no longer current: not finished", kwargs["worker_id"])
-        return Stale()
+    if isinstance(outcome, Done):
+        return _last(collection, kwargs, claim, outcome)
     return outcome
 
 
+def _last(
+    collection: Collection[dict[str, Any]],
+    kwargs: dict[str, Any],
+    claim: str,
+    outcome: Done,
+) -> Done | Stale:
+    """Finish the task with the current stage, if the run may still do so.
+
+    Args:
+        collection: Database collection of the tasks.
+        kwargs: Arguments of the poll.
+        claim: Token of the run of the poll.
+        outcome: How to finish the task.
+
+    Returns:
+        The outcome, as `CANCELED` if a cancel was requested meanwhile and
+        counts (`Done.unless_canceled`); `Stale` if the stage is no longer
+        the task's.
+    """
+    if _finishing(collection, kwargs, claim, unless_canceled=outcome.unless_canceled):
+        return outcome
+    if (
+        outcome.unless_canceled
+        and _cancel_requested(collection, kwargs["worker_id"])
+        and _finishing(collection, kwargs, claim)
+    ):
+        return _canceled(outcome.response)
+    # another run took over while the plugins were asked, and may have sent
+    # the next stage: the end of this one is no longer the task's
+    logger.debug("[%s] Stage no longer current: not finished", kwargs["worker_id"])
+    return Stale()
+
+
 def _finishing(
-    collection: Collection[dict[str, Any]], kwargs: dict[str, Any], claim: str
+    collection: Collection[dict[str, Any]],
+    kwargs: dict[str, Any],
+    claim: str,
+    unless_canceled: bool = False,
 ) -> bool:
     """Mark the stage that a run of a poll polled as the task's last.
 
@@ -548,6 +590,8 @@ def _finishing(
         collection: Database collection of the tasks.
         kwargs: Arguments of the poll.
         claim: Token of the run of the poll.
+        unless_canceled: Whether to mark it only if no cancel was requested,
+            checked in the same write.
 
     Returns:
         Whether the stage is marked.
@@ -559,6 +603,7 @@ def _finishing(
             CLAIM_FIELD: claim,
             "tes_endpoint.task_id": remote_id,
             SENDING_FIELD: {"$exists": False},
+            **(NOT_CANCELED if unless_canceled else {}),
         },
         {"$set": {FINISHING_FIELD: remote_id}, "$unset": {FORWARD_FIELD: ""}},
     )
@@ -734,10 +779,8 @@ def _go_on(
         payload=answer.task,
     )
     if relayed is None:
-        # requested while the plugins ran; checked in `_start` otherwise
-        if _cancel_requested(collection, worker_id):
-            return _canceled(response)
-        return Done(response, note=_not_started(answer.name))
+        # a cancel may be requested until the task is marked as finishing
+        return Done(response, note=_not_started(answer.name), unless_canceled=True)
     outbound, task = relayed
     return _start(
         collection=collection,
@@ -883,8 +926,7 @@ def _start(
             SENDING_FIELD: {"$exists": False},
             # another run of the poll decided to finish the task with it
             FINISHING_FIELD: {"$ne": remote_id},
-            CANCEL_REQUESTED_FIELD: {"$exists": False},
-            "task.state": {"$nin": list(CANCEL_STATES)},
+            **NOT_CANCELED,
         },
         {"$set": {SENDING_FIELD: sending}},
     )

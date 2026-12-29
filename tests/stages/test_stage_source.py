@@ -726,6 +726,44 @@ def test_cancel_in_rejecting_forward_phase(
     assert stored(tasks)["task"]["state"] == "CANCELED"
 
 
+def test_cancel_before_task_marked(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    forwarder: type[Forwarder],
+    forwarded: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cancel counts until the task is marked as finishing (#635).
+
+    Here, it is requested after the rejected stage was found not canceled.
+    """
+    staged(tasks)
+    ANSWERS["a.stager"] = NEXT
+
+    def reject() -> None:
+        """Reject the stage."""
+        raise Rejected("no")
+
+    finishing = source._finishing
+
+    def cancel_first(*args: Any, **kwargs: Any) -> bool:
+        """Request the cancel right before the task is marked."""
+        tasks.update_one(
+            {"worker_id": ARGS["worker_id"]},
+            {"$set": {"tracking.cancel_requested": 1.0}},
+        )
+        return finishing(*args, **kwargs)
+
+    monkeypatch.setattr(source, "_finishing", cancel_first)
+    forwarder.during = reject
+    track(scheduled)
+    assert not forwarded.requests
+    document = stored(tasks)
+    assert document["task"]["state"] == "CANCELED"
+    assert "not started" not in str(document["task"]["logs"])
+    assert "forward" not in document["stages"]
+
+
 def test_no_stage_sent_after_tracking_ended(
     tasks: Collection[dict[str, Any]],
     scheduled: list[dict[str, Any]],
