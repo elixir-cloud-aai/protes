@@ -912,7 +912,7 @@ wheels = [
 
 [[package]]
 name = "foca"
-version = "0.24.0"
+version = "0.25.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "addict" },
@@ -935,87 +935,87 @@ dependencies = [
     { name = "urllib3" },
     { name = "werkzeug" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/25/a3/f167c3153235f8971f6b7bf61f38dc65f212bca670973a1a52465599c8ff/foca-0.24.0.tar.gz", hash = "sha256:35e2cd8832ac2e23ba14c7bbd8427df46c58d3f924b473feecd770990832d8c3", size = 850739, upload-time = "2026-12-20T22:29:35.787Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/91/7c/76b7a08c6c36ff3b959577ca2c298de9b2ac4392050bc1ce77883d0afbed/foca-0.25.0.tar.gz", hash = "sha256:3d8b573d833ec89f124ee71252778cb3cf43e1696b7f94b63c9b0be22eb1bbf7", size = 875373, upload-time = "2026-12-26T06:25:08.155Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/88/ac/0d83bdce794fd7f47096a893b066538d7539a3807675888c8b949a20a362/foca-0.24.0-py3-none-any.whl", hash = "sha256:230cf5d070f75459551befd3ee6975b6f4ab58d54f2e739ac163302364e8ed67", size = 440041, upload-time = "2026-12-20T22:29:34.381Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/66/df8d9ae8db607a145727e652e2d92ffeaa73026035bb4c573ccbf58d89bb/foca-0.25.0-py3-none-any.whl", hash = "sha256:9fdede50de03ea7feadc2d3cd6239c34263633a4014f4f2515c63e11c039113b", size = 451677, upload-time = "2026-12-26T06:25:06.793Z" },
 ]
 
 [[package]]
 name = "foca-plugin-generic-routing-carbon"
-version = "0.1.0"
+version = "0.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "foca" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/df/73/cecc6376d0f994597d3568fc0ba4a1608fcec8dc5db0c97203e77f04b447/foca_plugin_generic_routing_carbon-0.1.0.tar.gz", hash = "sha256:15afb94721059ffe407ee7b8169607fcfc39df91670a4be42da682eff8b64d1e", size = 54326, upload-time = "2026-12-22T15:35:53.863Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/df/2b/c1222be5aaf10027054e2510202844d644a30211a791f2a81f804cc88d3d/foca_plugin_generic_routing_carbon-0.1.1.tar.gz", hash = "sha256:a4b4334451f8a841c83857638c92390d565decd67d7bb522aa63eaec06e59b49", size = 54362, upload-time = "2026-12-29T07:50:39.057Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f1/53/db382c8bae639e0b1111eb61d5e5180eceec96f216cafb3c019c1cd15ffc/foca_plugin_generic_routing_carbon-0.1.0-py3-none-any.whl", hash = "sha256:50603b0ab6fb6b8a44c62ba4510ad868543af89fb0cc8e9b4d563bdeb2160abd", size = 31858, upload-time = "2026-12-22T15:35:52.947Z" },
+    { url = "https://files.pythonhosted.org/packages/2b/3a/660e988dced6a47784f25a38024965fac3e634bf7447e016329f9925a21b/foca_plugin_generic_routing_carbon-0.1.1-py3-none-any.whl", hash = "sha256:4ac6be960667a4dd18a42fab3499bed3437d1d89af46b33caddeef697644ab7e", size = 31862, upload-time = "2026-12-29T07:50:37.882Z" },
 ]
 
 [[package]]
 name = "foca-plugin-generic-routing-random"
-version = "0.3.0"
+version = "0.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "foca" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a3/a5/8c157d032a68c643cc1590405e1589db26d6c2893b4f5d4de7b060a11cbf/foca_plugin_generic_routing_random-0.3.0.tar.gz", hash = "sha256:eb6f75d8238fd874194e087194808f225b9dc6c9ab894fe4f1d219e41de5e460", size = 12096, upload-time = "2026-12-22T15:29:59.661Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/72/6a/7bd056605691d392c03a25169c50d0af7e7a53fbe3f6a6fd0c44d411921d/foca_plugin_generic_routing_random-0.3.1.tar.gz", hash = "sha256:1bd84dc3891ea1abb8fecba7dea3037b97932a8cbcf9627c1a5d8944fadf26fd", size = 12115, upload-time = "2026-12-29T07:50:39.795Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3c/37/07d0154321e72cb285dd4c62ef4d6fbf12c455b9cc079b43037324b12f37/foca_plugin_generic_routing_random-0.3.0-py3-none-any.whl", hash = "sha256:fb09fb62eb7c90c9b241127563e2847aa7566fa0af2db78211ff502620e1d23c", size = 9720, upload-time = "2026-12-22T15:29:58.478Z" },
+    { url = "https://files.pythonhosted.org/packages/b7/c2/fdd2c7c0aa2cf41228944e990aac10d773d4fd06ff37a1888072bda83d2f/foca_plugin_generic_routing_random-0.3.1-py3-none-any.whl", hash = "sha256:cbfd6a7bb8985a48f4a33bd509026cfe27165f2fc9a29fcf23a8194ff848996d", size = 9727, upload-time = "2026-12-29T07:50:38.865Z" },
 ]
 
 [[package]]
 name = "foca-plugin-tes-data-placement"
-version = "0.2.0"
+version = "0.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "foca" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/53/e7/84519e978594c2addbda48c936745abcc47c824f5c45c0c36b8168b35c50/foca_plugin_tes_data_placement-0.2.0.tar.gz", hash = "sha256:63358c2c333ae6da89df880bf9be2c621ac63cecd7e26a8db4e0e7ddd5a011a9", size = 57375, upload-time = "2026-12-26T06:23:24.899Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/74/62/fd2cdffabc645e0f536963f6144eaba2bb5d0d6386c50340433d22ad149a/foca_plugin_tes_data_placement-0.3.0.tar.gz", hash = "sha256:93b9c35a60872a182201e435bfcae3e8b3a0a1bc1ca52777a58cb6a99ed85e51", size = 74284, upload-time = "2026-12-29T07:50:02.723Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/55/df/743bf8fa9c8247539f755c9d5efee890083c243edbc2d499e30b7a70c2da/foca_plugin_tes_data_placement-0.2.0-py3-none-any.whl", hash = "sha256:62c88eefdc44c2d8ca6dc70268b4a4c0762874baab75953dee91bfbaead24265", size = 33161, upload-time = "2026-12-26T06:23:23.571Z" },
+    { url = "https://files.pythonhosted.org/packages/4f/77/5898c1a627b6d4fcc91ea6d6752ee6304361bcb0de4e4d89a0957f72365e/foca_plugin_tes_data_placement-0.3.0-py3-none-any.whl", hash = "sha256:aff252a251eda0d2f972c92bba0b1b98adf35d53232fb6559cce490cdab79d6d", size = 36155, upload-time = "2026-12-29T07:50:01.232Z" },
 ]
 
 [[package]]
 name = "foca-plugin-tes-routing-carbon"
-version = "0.1.0"
+version = "0.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "foca" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b7/2a/4cd63e4f191112695abd329212354713b1cb4da4e362ffa848b785ff7cb5/foca_plugin_tes_routing_carbon-0.1.0.tar.gz", hash = "sha256:94d8e10df84707142bb114b0208b119841ec4d55b2a8545a8d37117d0826dac1", size = 54954, upload-time = "2026-12-22T15:38:48.757Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/19/e6/7b7a525f4ec2a55dd3b87059d0832fe4c5aef9dc33c1dbe2383523478bd6/foca_plugin_tes_routing_carbon-0.1.1.tar.gz", hash = "sha256:8f7a9cc9a229162466dfe2bca05f4b8ae8872e846fe48d6fbeb99550038d3976", size = 54951, upload-time = "2026-12-29T07:50:36.344Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/54/61/155bfd068ec9764cc97b6e0e9fc0e2b47480c2781f5ac727864dd5ceced3/foca_plugin_tes_routing_carbon-0.1.0-py3-none-any.whl", hash = "sha256:73db9f1c480bb9fd08663c7976b56afa8cc7e4efb6d3476c2b247118a810010a", size = 32605, upload-time = "2026-12-22T15:38:47.804Z" },
+    { url = "https://files.pythonhosted.org/packages/09/2a/7d0148f9aee52da5654ffd6af218e2f4850f9217acc64d267e4556a60c39/foca_plugin_tes_routing_carbon-0.1.1-py3-none-any.whl", hash = "sha256:2f6c692131208f4a8f90b20021b98c74115309f2b9c2fcd5d209477815f80e15", size = 32610, upload-time = "2026-12-29T07:50:35.164Z" },
 ]
 
 [[package]]
 name = "foca-plugin-tes-routing-distance"
-version = "0.3.0"
+version = "0.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "foca" },
     { name = "maxminddb" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/46/6d/5931607b73052b1ebb78e40599f7b72bddf665a02df39e473680fde2d209/foca_plugin_tes_routing_distance-0.3.0.tar.gz", hash = "sha256:be034aff96e090d5356c75b02aeb19450edc7422eb2858a07c55c2821a6eee39", size = 69016, upload-time = "2026-12-22T15:30:03.461Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e2/ea/7bef7119b33a5af0c4a55566dc2bfc50bf1dacd1467e3dba15200147fd91/foca_plugin_tes_routing_distance-0.3.1.tar.gz", hash = "sha256:f00ee79c85db1e62858024e77223d5b93f5c61e0148d66ef4f2681a6c1e6e8cc", size = 69144, upload-time = "2026-12-29T07:50:21.61Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/95/63/4e5c5a03a3dc600bc213d2e092f1255996806380f006fe2b4e6a07dc6fed/foca_plugin_tes_routing_distance-0.3.0-py3-none-any.whl", hash = "sha256:a04f61c57a14dfcc9f6b7f329576fafdb485e4fc5a8d56105c247ad169b8d086", size = 39551, upload-time = "2026-12-22T15:30:02.264Z" },
+    { url = "https://files.pythonhosted.org/packages/41/7e/38aa1cb28e3b8393d169225c151baebf6e0853197a36be8b95c735e0debc/foca_plugin_tes_routing_distance-0.3.1-py3-none-any.whl", hash = "sha256:a2c16816165e1ddade363dec818c4f58e9e428d3c839ccfd9af1c72297b561a7", size = 39615, upload-time = "2026-12-29T07:50:20.676Z" },
 ]
 
 [[package]]
 name = "foca-plugins"
-version = "0.6.0"
+version = "0.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "foca" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/9d/90/324281933cc0a1955aed136306195609ddbd15db490f6f0a1d221294ebf0/foca_plugins-0.6.0.tar.gz", hash = "sha256:060cc2198c70fdde00c49a6004a51785012712255c7b310e15db344e0b3f5324", size = 6978, upload-time = "2026-12-26T06:44:23.38Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/03/76/44703f1af473217208f7b0f25813136b0f816c565b29c86b600d2c955622/foca_plugins-0.7.0.tar.gz", hash = "sha256:22952943b8095350c25d9da5b5ffc2d01171f3536e13d4ee23dc88476b887f66", size = 7093, upload-time = "2026-12-29T08:52:29.167Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/2a/36/ac8de00bba69a110e47d0d67844530669110ef8bfe1f9a096c45f7730233/foca_plugins-0.6.0-py3-none-any.whl", hash = "sha256:428e9354e4a5a06dbe4c5444c694385ccb0c22d37704cb44b11cb2c5194a5389", size = 6273, upload-time = "2026-12-26T06:44:22.431Z" },
+    { url = "https://files.pythonhosted.org/packages/84/45/e57a696ebda946b29b5512c5bb81c8bf119d6645ccc05f0dd3ec1a911dae/foca_plugins-0.7.0-py3-none-any.whl", hash = "sha256:8dcebde00772fe58bd16ae903fe60f805627e1ecfb5026f163590f89c7f5582b", size = 6328, upload-time = "2026-12-29T08:52:28.042Z" },
 ]
 
 [package.optional-dependencies]
@@ -1942,9 +1942,9 @@ requires-dist = [
     { name = "celery-types", marker = "extra == 'dev'", specifier = ">=0.20.0" },
     { name = "connexion", specifier = ">=2.15.1,<3.0.0" },
     { name = "coverage", marker = "extra == 'dev'", specifier = ">=7.16" },
-    { name = "foca", specifier = ">=0.24.0,<0.25" },
-    { name = "foca-plugin-tes-data-placement", specifier = "==0.2.0" },
-    { name = "foca-plugins", extras = ["generic-routing", "tes-routing"], specifier = "==0.6.0" },
+    { name = "foca", specifier = ">=0.25.0,<0.26" },
+    { name = "foca-plugin-tes-data-placement", specifier = "==0.3.0" },
+    { name = "foca-plugins", extras = ["generic-routing", "tes-routing"], specifier = "==0.7.0" },
     { name = "griffelib", marker = "extra == 'docs'", specifier = ">=2.4,<3" },
     { name = "gunicorn", specifier = ">=26.2.0,<28" },
     { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.6.1,<2" },

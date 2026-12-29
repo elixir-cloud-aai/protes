@@ -364,7 +364,7 @@ def test_kept_for_later_stages(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Tasks with stages keep the identity tags sent, for later stages."""
-    monkeypatch.setattr(stage_source, "enabled", lambda: True)
+    monkeypatch.setattr(stage_source, "stage_plugins", lambda: ["a.stager"])
     use_backends(app, True)
     client = app.app.test_client()
     headers = make_headers(claims={"client_id": PORTAL})

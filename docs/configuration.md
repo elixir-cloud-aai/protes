@@ -628,6 +628,20 @@ plugins:
       resolve_threads: 128
 ```
 
+A plugin can ask in its `forward` hook (`ctx.retry_on_refusal()`) that a
+task that the TES instance refuses is sent to the same instance once more,
+without the plugin's change (`ctx.refusal_retry` is then `True`). This
+happens only for the reason codes in
+`plugins.defaults.refusal_retry_reasons` (FOCA 0.25), by default the
+refusals of the request's content; `[]` turns such retries off. The retry
+counts as a forwarding attempt within `forward_timeout`:
+
+```yaml
+plugins:
+  defaults:
+    refusal_retry_reasons: [http_400, http_413, http_422]
+```
+
 Plugins that define the hook `on_task_finished` are told when tasks finish
 at their TES instances (see [Finished tasks](plugins.md#finished-tasks)).
 The Celery worker calls them in turn, each for at most
@@ -662,7 +676,8 @@ same TES instance (see [Finished stages](plugins.md#finished-stages)).
 included (`max_stages`, 1 to 10; 2 by default), and how long each call may
 take (`timeout`, more than 0, at most 60 seconds; 5 by default). Only tasks
 created while such a plugin is configured have stages; the settings are
-ignored otherwise:
+ignored otherwise. With `max_stages: 1`, tasks accepted meanwhile never get
+a further stage, also if you raise the setting later:
 
 ```yaml
 custom:
@@ -753,7 +768,8 @@ custom:
   with `413 Content Too Large`, also if plugins added the contents;
 - `post_task.max_log_size`: the maximum size of the logs of a TES instance
   that are stored per task, i.e., of the standard output and error of executors
-  and the system logs together, in bytes of UTF-8 (default 1048576, i.e., 1 MiB;
+  and the system logs together (not of the system logs that proTES adds
+  itself, for example why it ended a task), in bytes of UTF-8 (default 1048576, i.e., 1 MiB;
   at most 8 MiB, as documents in MongoDB have at most 16 MB, with the task as
   received and as forwarded). Small logs are kept; what they leave is shared
   among the longer ones, which keep their end, where errors usually are. proTES
@@ -1026,7 +1042,9 @@ custom:
 With `enabled: true`, the Celery workers record each task that finishes at
 its TES instance (any final state that the TES instance reports:
 `COMPLETE`, `EXECUTOR_ERROR`, `SYSTEM_ERROR`, `CANCELED` or `PREEMPTED`),
-right before they store its final state:
+right before they store its final state (for tasks with
+[stages](plugins.md#finished-stages), right after; see `usage` in [Task
+stages](operations.md#task-stages)):
 
 - **Run time:** the time between the start and the end of the task in the
   logs of its TES instance (`logs[].start_time` and `end_time`, or else the

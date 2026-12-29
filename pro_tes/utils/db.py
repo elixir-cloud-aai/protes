@@ -314,6 +314,21 @@ class DbDocumentConnector:
         logger.info("[%s] %s", self.worker_id, state)
         return True
 
+    def update_if(self, query: Mapping[str, Any], update: Mapping[str, Any]) -> bool:
+        """Update the document only if it matches a query, atomically.
+
+        Args:
+            query: Conditions of the document.
+            update: Update operators and their fields.
+
+        Returns:
+            Whether the document matched, and was updated.
+        """
+        result = self.collection.update_one(
+            {"worker_id": self.worker_id, **query}, update
+        )
+        return bool(result.matched_count)
+
     def upsert_fields_in_root_object(
         self,
         root: str,

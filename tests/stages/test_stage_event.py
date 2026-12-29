@@ -199,10 +199,10 @@ def test_ask_first_answer_wins() -> None:
     )
     ANSWERS["b.stager"] = {"keep_executor_logs": [[0], [0]]}
     ANSWERS["c.stager"] = {"keep_executor_logs": [[1], [0]]}
-    answer = hooks.ask(
-        host, ["c.stager", "b.stager", "a.stager", "none", "x"], make_event(), 5
+    asked = hooks.ask(
+        host, ["c.stager", "b.stager", "a.stager", "none"], make_event(), 5
     )
-    assert answer == Finish(keep=((0,), (0,)))
+    assert asked == hooks.Asked(Finish(keep=((0,), (0,))))
     assert [plugin_id for plugin_id, _, _ in CALLS] == ["a.stager", "b.stager"]
     assert CALLS[0][2] is not CALLS[1][2]
     host.close()
@@ -211,8 +211,29 @@ def test_ask_first_answer_wins() -> None:
 def test_ask_without_answer() -> None:
     """Without an answer other than `None`, the task finishes."""
     host = make_host({"a.stager": Stager})
-    assert hooks.ask(host, ["a.stager"], make_event(), 5) == Finish()
-    assert hooks.ask(host, [], make_event(), 5) == Finish()
+    assert hooks.ask(host, ["a.stager"], make_event(), 5) == hooks.Asked(Finish())
+    assert hooks.ask(host, [], make_event(), 5) == hooks.Asked(Finish(), asked=False)
+    host.close()
+
+
+def test_ask_plugin_without_hook(caplog: pytest.LogCaptureFixture) -> None:
+    """A plugin without the hook isn't asked; it fails if it had the hook before."""
+    host = make_host({"none": WithoutHook})
+    asked = hooks.ask(host, ["none"], make_event(), 5)
+    assert asked == hooks.Asked(Finish(), asked=False)
+    assert "no longer defines" not in caplog.text
+    asked = hooks.ask(host, ["none"], make_event(), 5, hooked=True)
+    assert asked == hooks.Asked(Finish(), failed=True)
+    assert "Plugin 'none' no longer defines" in caplog.text
+    host.close()
+
+
+def test_ask_plugin_not_loaded(caplog: pytest.LogCaptureFixture) -> None:
+    """A plugin that isn't loaded counts as failed, as it can't answer."""
+    host = make_host({"a.stager": Stager})
+    asked = hooks.ask(host, ["a.stager", "x"], make_event(), 5)
+    assert asked == hooks.Asked(Finish(), failed=True)
+    assert "Plugin 'x' not loaded" in caplog.text
     host.close()
 
 
@@ -226,7 +247,7 @@ def test_ask_errors_isolated(answer: Any, caplog: pytest.LogCaptureFixture) -> N
     ANSWERS["b.stager"] = {"next_stage": {"name": "normal", "task": {}}}
     with caplog.at_level(logging.WARNING, logger="pro_tes.stages.hooks"):
         result = hooks.ask(host, ["a.stager", "b.stager"], make_event(), 5)
-    assert result == NextStage(name="normal", task={})
+    assert result == hooks.Asked(NextStage(name="normal", task={}), failed=True)
     assert "'a.stager' failed on stage 'first'" in caplog.text
     assert "alice" not in caplog.text
     host.close()
@@ -236,23 +257,24 @@ def test_ask_timeout(caplog: pytest.LogCaptureFixture) -> None:
     """Calls are abandoned after the timeout; their late answer is ignored."""
     host = make_host({"a.slow": SlowStager, "b.stager": Stager})
     with caplog.at_level(logging.WARNING, logger="pro_tes.stages.hooks"):
-        assert hooks.ask(host, ["a.slow", "b.stager"], make_event(), 0.2) == Finish()
+        asked = hooks.ask(host, ["a.slow", "b.stager"], make_event(), 0.2)
+    assert asked == hooks.Asked(Finish(), failed=True)
     assert "'a.slow' failed" in caplog.text
     assert [plugin_id for plugin_id, _, _ in CALLS] == ["b.stager"]
     SlowStager.release.set()
     host.close()
 
 
-def test_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_stage_plugins(monkeypatch: pytest.MonkeyPatch) -> None:
     """Tasks get stages only if a plugin class defines the hook."""
     monkeypatch.setattr(hooks, "plugin_classes", lambda: (None, {"x": Stager}))
-    assert hooks.enabled()
+    assert hooks.stage_plugins() == ["x"]
     monkeypatch.setattr(hooks, "plugin_classes", lambda: (None, {"x": WithoutHook}))
-    assert not hooks.enabled()
+    assert not hooks.stage_plugins()
     assert hooks.has_hook(Stager) and HOOK == "on_stage_finished"
 
 
-def test_enabled_without_classes(
+def test_stage_plugins_without_classes(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Plugin classes that can't be read give no stages, logged."""
@@ -261,7 +283,7 @@ def test_enabled_without_classes(
         raise RuntimeError("bad config")
 
     monkeypatch.setattr(hooks, "plugin_classes", fail)
-    assert not hooks.enabled()
+    assert not hooks.stage_plugins()
     assert "tasks get no stages" in caplog.text
 
 

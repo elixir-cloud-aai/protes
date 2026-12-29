@@ -309,12 +309,36 @@ chain of polls. Their documents hold the field `stages`:
   current stage;
 - `identity`: the identity tags of the submitter that the first stage was
   sent with (if its TES instance gets them), added to later stages too;
+- `forward`: snapshot from which the `forward` phase of the pipeline runs
+  for the next stage (JSON text, see [Forward phase of later
+  stages](plugins.md#forward-phase-of-later-stages)). It names the task's
+  caller, with groups, but holds no token. It is removed when the task
+  ends, and missing if `max_stages` is 1 or it couldn't be stored
+  (`gets no later stages` in the logs of the app);
 - `history`: the finished earlier stages, with their name, number, remote
   identifier, final state, and per task log its start, end and the sizes of
   its outputs (for the usage record);
+- `plugins`: the plugins that defined the hook when the task was created
+  (missing in tasks of 0.11.0 and earlier);
 - `finishing`: the remote identifier of the stage that a worker decided
   to finish the task with, so that no other run of its poll sends a next
   stage after it;
+- `end`: how that worker decided to finish it: the final `state`, the `note`
+  of proTES that says that a stage wasn't started, the executor logs that the
+  owner sees (`keep`; `null` for all), and whether plugins `judged` them.
+  Stored in one write with `finishing`, `usage`, and the final state and logs
+  of the task, so that other runs of the poll only do what is left (move the
+  usage record and tell the plugins). See [Executor logs that no plugin could
+  judge](plugins.md#executor-logs-that-no-plugin-could-judge);
+- `usage`: with [accounting](configuration.md#accounting-of-resource-usage), the usage
+  record of the finished task, present only until a worker has moved it to the
+  collection `usage`, right after it stored the task. If that worker was lost
+  meanwhile, a poll delivered again moves it, or the periodic resume of the
+  tracking (which every worker also runs when it starts). If MongoDB refuses
+  the record (for example, as rights are missing), each resume tries again, and
+  logs `Usage of task '…' not recorded`. Until it is moved, `GET /usage` doesn't
+  count the task, and it is lost if the [retention](configuration.md#retention-of-finished-tasks)
+  deletes the task first;
 - `sending`: present only while a worker sends the next stage (name,
   number, time). If a worker was lost meanwhile, it is unknown whether the
   TES instance has that stage: after 300 seconds, the next poll ends the
@@ -325,8 +349,9 @@ A request to cancel such a task is stored first, as
 current stage is canceled. The provenance of the task lists the later
 stages (`provenance.stages`: name, number and remote identifier). The logs
 of a worker name each stage that it sends (`Stage 'normal' sent`), or why
-it didn't (`not started`, `not sent`, `not stored`), with the task's worker
-identifier. To find the tasks with stages:
+it didn't (`not started`, for example because a plugin rejected it, `not
+sent`, `not stored`), with the task's identifier or
+its worker identifier. To find the tasks with stages:
 
 ```javascript
 // tasks in a later stage, with their history

@@ -238,7 +238,7 @@ read the database or a backup can match against guessed users. Plugins
 whose store is turned off (`store.enabled: false` in their entry of
 `plugins.available`, or in `plugins.defaults.store`) need none.
 
-FOCA 0.24 can't tell whether a plugin keeps data of several users: proTES
+FOCA 0.25 can't tell whether a plugin keeps data of several users: proTES
 relies on `data_stored`, which FOCA lists for clients anyway. A plugin
 with either hook that keeps such data must declare it; one that declares none
 must keep nothing in its store.
@@ -272,7 +272,7 @@ class StepRemover(Plugin):
 
     def on_stage_finished(self, event, store: Store):
         if not event.full or not event.remote.get("logs"):
-            return None  # finish, as the TES instance reports it
+            return None  # finish; without `full`, no executor logs are shown
         if self.user_command_started(event.remote):
             # owners see all executor logs but the added one
             return {
@@ -305,7 +305,10 @@ one answers something other than `None`. The event
 
 Answers:
 
-- `None`: the task finishes as the TES instance reports it.
+- `None`: the task finishes as the TES instance reports it. Without the
+  view `FULL` (`event.full` is `False`), its owner sees no executor logs
+  (see [Executor logs that no plugin could
+  judge](#executor-logs-that-no-plugin-could-judge)).
 - `{"keep_executor_logs": [[0, 2], ...]}`: the task finishes, and its owner
   sees only these executor logs, one list of increasing indexes per task log
   of `remote`. proTES checks that the answer only removes executor logs;
@@ -313,14 +316,17 @@ Answers:
 - `{"next_stage": {"name": "<name>", "task": {...}}}`: proTES sends the
   task (a TES task as JSON) to the same TES instance, as a further stage of
   the same task. The name matches `[a-z][a-z0-9_-]{0,31}` and isn't
-  `first`. proTES relays it as it relays the first stage (in the TES
+  `first`. proTES runs the `forward` phase of the task's pipeline for it
+  (see [Forward phase of later stages](#forward-phase-of-later-stages)),
+  relays it as it relays the first stage (in the TES
   version of the instance, without reserved tags and credentials in URLs),
   adds the identity tags of the submitter that the first stage was sent
   with, and sends it with its own credentials for the instance: plugins
   never see them.
 
 Errors, timeouts and answers of another form are logged (without the event)
-and count as `None`. The hook may be called more than once for the same
+and count as `None`, but then the owner sees no executor logs (see
+[below](#executor-logs-that-no-plugin-could-judge)). The hook may be called more than once for the same
 stage (for example, if a worker is lost after the call, or a poll is
 delivered again), so plugins must be idempotent; once the next stage was
 sent, further calls for the earlier one are not made, and their answers
@@ -330,7 +336,7 @@ default, at most 60; see [Plugins](configuration.md#plugins)). A call
 that times out is abandoned, and the plugin is skipped while it still
 runs, for both hooks: as long as an abandoned call of `on_task_finished`
 or `on_stage_finished` runs, the worker calls neither hook of that plugin
-(a stage then finishes the task as its TES instance reports it). As for
+(which counts as an error). As for
 finished tasks, the worker then loads all plugins of `plugins.available`,
 so it needs the files that they check; if they can't be loaded, the stage
 finishes the task, logged.
@@ -368,8 +374,7 @@ Rules of the stages:
   delivered again, change nothing. If proTES ended the tracking of a task
   (for example, as `SYSTEM_ERROR` after a timeout), a late poll still
   stores the final state of the current stage, but starts no further
-  stage; not if a plugin asks for a next stage that proTES refuses (see
-  below): the task then stays `SYSTEM_ERROR`.
+  stage.
 - If the task is being canceled when a plugin asks for the next stage (its
   owner canceled it, or proTES did, for example after it was stuck), the
   next stage isn't sent, and the task ends as `CANCELED`; a stage sent
@@ -377,7 +382,9 @@ Rules of the stages:
   until it ended. If that cancel fails, it isn't sent again, as for tasks
   that their owners canceled: the task stays `CANCELING` until the stage
   ends or `max_cancel_time` passes (see [Tasks](configuration.md#tasks)). Plugins that answer `None` or keep executor logs finish
-  the task in the stage's own final state, as without stages. A cancel
+  the task in the stage's own final state, as without stages. If a plugin
+  asked for a next stage that can't be sent (see below), a cancel counts
+  until proTES starts to store the end of the task. A cancel
   request is kept even if canceling the current stage at its TES instance
   failed (the owner gets an error): no further stage is sent for the task.
 - If sending the next stage fails (the TES instance refuses it, or its
@@ -389,27 +396,98 @@ Rules of the stages:
   without being tracked, as a first stage may whose forwarding had an
   unknown outcome.
 - A next stage that can't be relayed (for example, a task that the TES
-  version of the instance can't express) is logged, and the task finishes
-  as its last stage did.
-- A next stage with an input or output URL that the [data placement
-  plugin](#data-placement-opt-in) would rewrite or reject, if that plugin
-  ran for the task, isn't sent, and the task ends as `SYSTEM_ERROR`, with
-  a system log saying why: the plugin runs in the pipeline, which doesn't
-  run for later stages, so it would neither resolve such URLs, nor map
-  them into the owner's directory, nor index the stage's outputs (until it
-  does, see [#617](https://github.com/elixir-cloud-aai/proTES/issues/617)).
-  These are URLs in the logical work dir (at or below its `prefix`); URLs
-  at a Node's storage (at or below a Node's `prefix`), unless its
-  `shared_work_dir` is `true`; other spellings of such URLs, and paths
-  there that the plugin rejects; and more URLs than its `max_task_urls`.
-  As when proTES ends a task itself, its earlier stages then get no usage
-  record and no `on_task_finished`. Other URLs are sent as they are.
+  version of the instance can't express), or that the `forward` phase
+  rejects or fails for, isn't sent, nor tried again: the task finishes as
+  its last stage did, with a system log that says so, which is kept
+  whatever `post_task.max_log_size` is. The logs of
+  the worker name the step and the status of a rejection, or the error. They
+  leave out what the plugin wrote (such as the message and title of a
+  rejection), which may name data of the owner; only FOCA's plugin engine
+  logs the message of a plugin that failed, as in the first stage (see
+  [Logs](operations.md#logs)).
 
-The next stage is not checked against task limits or access rules, as the
-pipeline isn't run again: plugins are trusted with it as with the changes
-that they make to tasks in the pipeline. Plugins must not serve what they
-learn from stages to anyone but the owner (see [Finished
+### Executor logs that no plugin could judge
+
+A plugin may hide executor logs from the owner, for example those of a step
+that it added. proTES can't tell which ones if the plugin can't, so it then
+shows none (the state, times, outputs and system logs of the task are
+shown), and a worker logs `Executor logs not shown to the owner`. This
+happens if a plugin that ran for the task and defines the hook
+
+- fails, times out, gives an invalid answer, isn't loaded anymore or no longer
+  defines the hook (the last one not for tasks created by 0.11.0); or
+- answers without `keep_executor_logs` for a task that proTES didn't get in
+  the view `FULL`: `None`, or `next_stage` if that stage isn't started (for
+  example, as the task is being canceled). To show executor logs then, name
+  them in `keep_executor_logs`; or
+- may have run, but proTES doesn't know which plugins did, as it couldn't build
+  the provenance of the task.
+
+If a plugin asks for a next stage in the view `FULL`, and that stage isn't
+started, the owner sees all executor logs of the finished one.
+
+proTES stores the final state and logs together with the decision that the
+task finishes. A poll that runs again (for example, as the worker lost MongoDB) doesn't change
+them if the plugins judged the view `FULL`. If they didn't, and the poll now
+gets that view, it asks them again, only for the executor logs: the state of
+the task stays, and a next stage that a plugin asks for is not started. With
+`post_task.max_log_size: 0`, proTES never gets the view `FULL`.
+
+Tasks for which no plugin with the hook ran aren't affected.
+
+### Forward phase of later stages
+
+Before proTES sends a further stage, it runs the `forward` phase of the
+task's pipeline for it: the steps and parameters that the task was created
+with, and in each step the plugin that `forward` chooses, as for the first
+stage. So the stage has the changes that plugins make there; for example,
+the [data placement plugin](#data-placement-opt-in) maps its URLs into the
+owner's directory. The phases `request`, `route` and `response` don't run:
+the TES instance stays the same, and a plugin that must act on every stage
+does so in `on_forward`. The hook finds in its context:
+
+- `ctx.stage`: name and number of the stage, for example `normal` and 1
+  (`None` for the first stage);
+- `ctx.principal`: the task's caller without token and claims
+  (`ctx.principal.token` is `None`);
+- `ctx.refusal_retry`: always `False`, as later stages aren't retried
+  after a refusal;
+- `ctx.state`: the plugin's state as it was when the TES instance accepted
+  the first stage. Changes made for a later stage aren't kept for the next
+  one.
+
+The phase uses the current configuration and plugins of the worker: a stage
+fails if a required step's plugins aren't loaded anymore, or if the caller
+may no longer use the task's pipeline. It may run more than once for the
+same stage (for example, if a poll is delivered again to another worker,
+although only one of them sends the stage), so `on_forward` must be
+idempotent. The next stage is not checked against task limits, as the
+`request` phase isn't run again: plugins are trusted with it as with the
+changes that they make to tasks in the pipeline. Plugins must not serve
+what they learn from stages to anyone but the owner (see [Finished
 tasks](#finished-tasks)).
+
+For this, proTES stores a snapshot with the task once a TES instance
+accepted it, if the task has stages and `max_stages` is more than 1: the
+resolved pipeline with its parameters, the caller (subject, type, issuer,
+groups, and the user that a service client acts for) and the plugins'
+states, never the token. It isn't served by the API, and is removed when
+the task ends.
+
+!!! warning "Keep no secrets in `ctx.state`"
+
+    proTES stores no snapshot if a plugin's state holds an HTTP(S) URL with
+    a query or user info, a parameter of a URL signature (for example
+    `X-Amz-Signature`), or another URL with a password. FOCA refuses
+    snapshots if a state or the parameters of a step hold the caller's token
+    or something that JSON can't express, or if the states are larger than
+    64 KiB together. Other secrets aren't recognized. Such a task runs normally,
+    but gets no further stage (the log says that the task `gets no
+    later stages`).
+
+A task without a snapshot gets no further stage and finishes as its last
+stage did, with a system log that says so, as proTES never sends a stage without the phase. This also holds
+for tasks created before the [upgrade that added it](upgrading.md).
 
 The event, the answers and the calls (`pro_tes.stages.event`,
 `pro_tes.stages.hooks`) depend only on FOCA and on the events of finished
@@ -573,7 +651,7 @@ work dir or a Node's storage (`403`), other spellings of URLs at the host
 of a prefix (`400`, for example `http://` for an `https://` prefix, or
 another number of slashes), and tasks with more than `max_task_urls`
 input and output URLs (`422`). See the [plugin's
-README](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugin-tes-data-placement-v0.2.0/plugins/tes/data/placement)
+README](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugin-tes-data-placement-v0.3.0/plugins/tes/data/placement)
 for all its settings, what it stores and its limits (for example, routing
 doesn't use the index yet, and the plugin passes no storage credentials).
 
@@ -636,6 +714,10 @@ Its main settings (all in the README):
   clients that name no user they act for get an index and a directory
   (shared by all users behind such a client); without, their tasks that
   use the work dir or a Node's storage are rejected (`403`).
+- `owner_qualified_urls` (by default `false`): whether URLs may name the
+  caller's own directory (see "Owner directories" below), which they then
+  keep, so that a workflow engine can use that directory as its work dir.
+  Not together with `shared_work_dir`.
 - `shared_work_dir` (by default `false`): whether all users share one
   layout below each Node's prefix, as with the plugin's 0.1.0. **Only for
   single-tenant deployments:** the tasks of any user can then read,
@@ -675,22 +757,22 @@ right after the TES instance accepted the task) stays unrecorded: its
 readers go to the default Node, or are rejected. Give each run a work dir
 of its own below the logical prefix (see "Limits" in the README).
 
-**Stages:** the plugin doesn't combine with plugins that start [further
-stages](#finished-stages) of tasks yet: the pipeline doesn't run for later
-stages, so the plugin would neither resolve their logical URLs, nor map
-URLs at a Node's storage into the owner's directory, nor index their
-outputs ([#617](https://github.com/elixir-cloud-aai/proTES/issues/617)).
-For a task that the plugin ran for, proTES refuses a next stage with an
-input or output URL that the plugin would rewrite or reject (the task
-ends as `SYSTEM_ERROR`): in the logical work dir, at a Node's storage
-(unless `shared_work_dir` is `true`), other spellings of such URLs, or
-more URLs than `max_task_urls`; this includes a stage that resubmits the
-task as its owner created it (`event.task`, which keeps its logical
-URLs). Refusing, rather than mapping such URLs into the owner's directory
-outside the pipeline, keeps the mapping in one place, the plugin, until
-it runs for later stages. A stage plugin that must combine with it sends
-URLs elsewhere only (or, with `shared_work_dir: true`, URLs of a Node's
-storage), and the outputs of later stages aren't indexed.
+**Stages:** the plugin also runs for [further stages](#finished-stages)
+of tasks, in the `forward` phase: it resolves their logical input URLs and
+maps URLs at a Node's storage into the owner's directory, also if a stage
+plugin resubmits the task as its owner created it (`event.task`, which
+keeps its logical URLs). If it rejects a stage, the task finishes as its
+last stage did. The outputs of the first stage are recorded in the index
+when the TES instance accepts it; those of later stages aren't, so a later
+stage should write the same outputs as the first. Two limits:
+
+- The plugin maps the URLs of tasks as their owners write them, so a next
+  stage must use those of `event.task`. The URLs of `event.remote` are
+  mapped already and would get the owner's directory twice (unless
+  `owner_qualified_urls` is `true`).
+- A later stage with outputs in the index counts against
+  `max_writes_per_owner` like a new task, although it records nothing: if
+  the owner's budget is used up, the stage is rejected.
 
 **Owner directories:** each user (the owner: issuer, subject type,
 subject, and the user a service client acts for) gets a directory below
@@ -701,7 +783,7 @@ storage is mapped into the caller's directory, so a task can't name the
 objects of another user: `s3://node-a-work/run/1/out.txt` is sent as
 `s3://node-a-work/<owner>/run/1/out.txt`. Clients name the logical URL or
 the plain URL at a Node, never the form with the directory (that would be
-mapped again). Tools that read or write a Node's storage outside proTES
+mapped again, unless `owner_qualified_urls` is `true`). Tools that read or write a Node's storage outside proTES
 (for example inputs staged at the `default_node`, an engine that reads
 its work dir directly, or clients that fetch outputs) must use
 `<Node prefix><owner>/...`. A user acting through a service client and
@@ -745,7 +827,7 @@ credentials or task content; the plugin listing
     its `max_ttl` for the plugin (`store.max_ttl` of the plugin's entry in
     `plugins.available`, else `plugins.defaults.store.max_ttl`; by default
     30 days). With a `budget_window` longer than that, the plugin fails
-    **every task** (`503`, logged with both values). FOCA 0.24 tells
+    **every task** (`503`, logged with both values). FOCA tells
     plugins the `max_ttl` only when they handle a request
     (`ctx.store.max_ttl`), so the app starts with such settings, and the
     first task fails: check both values when you change either.

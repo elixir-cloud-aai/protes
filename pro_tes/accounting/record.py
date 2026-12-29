@@ -314,9 +314,8 @@ def usage_record(
     return record
 
 
-def record_usage(
+def finished_usage(
     tasks: Collection[dict[str, Any]],
-    usage: Collection[dict[str, Any]],
     worker_id: str,
     response: Any,
     backend: str,
@@ -324,20 +323,11 @@ def record_usage(
     served: Any = None,
     full: bool = True,
     plugins: Sequence[MarkerPlugin] = (),
-) -> None:
-    """Record the resources that a task used, once it finished.
-
-    The record replaces an earlier one of the task (e.g., if the poll that
-    stores its final state is retried), unless it is untimed and the earlier
-    one is timed: a poll delivered again gets the task without its full logs,
-    which may lack the times. Likewise, a record made without the view
-    `FULL` keeps the measured usage of the earlier one, if it has none. The
-    notes of plugins of the earlier one (cf. :py:mod:`pro_tes.accounting.notes`)
-    are kept.
+) -> dict[str, Any] | None:
+    """Get the record of the resources that a stored task used, once it finished.
 
     Args:
         tasks: Database collection of the tasks.
-        usage: Database collection of the records.
         worker_id: Worker identifier of the task.
         response: The finished task, as served by its TES instance
             (`tes.Task`).
@@ -350,6 +340,10 @@ def record_usage(
         full: Whether the task was served in the view `FULL`.
         plugins: Settings of the plugins whose markers are read (cf.
             :py:func:`usage_record`).
+
+    Returns:
+        The record (cf. :py:func:`usage_record`); `None` if the task isn't
+        stored.
     """
     document = tasks.find_one(
         {"worker_id": worker_id},
@@ -372,8 +366,8 @@ def record_usage(
     )
     if document is None or not isinstance((document.get("task") or {}).get("id"), str):
         logger.warning("[%s] Usage not recorded: task not found", worker_id)
-        return
-    record = usage_record(
+        return None
+    return usage_record(
         document=document,
         logs=getattr(response, "logs", None) or [],
         backend=backend,
@@ -384,6 +378,26 @@ def record_usage(
         plugins=plugins,
         measure=full,
     )
+
+
+def store_usage(
+    usage: Collection[dict[str, Any]], record: dict[str, Any], full: bool = True
+) -> None:
+    """Store the usage record of a finished task.
+
+    The record replaces an earlier one of the task (e.g., if the poll that
+    stores its final state is retried), unless it is untimed and the earlier
+    one is timed: a poll delivered again gets the task without its full logs,
+    which may lack the times. Likewise, a record made without the view
+    `FULL` keeps the measured usage of the earlier one, if it has none. The
+    notes of plugins of the earlier one (cf. :py:mod:`pro_tes.accounting.notes`)
+    are kept.
+
+    Args:
+        usage: Database collection of the records.
+        record: The record (cf. :py:func:`finished_usage`).
+        full: Whether the task was served in the view `FULL`.
+    """
     # the logs of the view `FULL` had the measured usage, if any: that of an
     # earlier record is kept
     kept = (FIELD, CPU_FIELD) if record[FIELD] is None and not full else ()
@@ -405,3 +419,39 @@ def record_usage(
     except DuplicateKeyError:
         # the filter keeps a timed record: an untimed one is then dropped
         usage.update_one({"_id": record["_id"], "timed": {"$ne": True}}, update)
+
+
+def record_usage(
+    tasks: Collection[dict[str, Any]],
+    usage: Collection[dict[str, Any]],
+    worker_id: str,
+    response: Any,
+    backend: str,
+    footprint: FootprintParameters | None = None,
+    served: Any = None,
+    full: bool = True,
+    plugins: Sequence[MarkerPlugin] = (),
+) -> None:
+    """Record the resources that a task used, once it finished.
+
+    Args:
+        tasks: Database collection of the tasks.
+        usage: Database collection of the records.
+        worker_id: Worker identifier of the task.
+        response: The finished task, as served by its TES instance
+            (`tes.Task`).
+        backend: URL of the TES instance.
+        footprint: Values of the TES instance for the estimate of energy and
+            emissions, if estimated (cf. :py:func:`usage_record`).
+        served: The final stage of the task as served by its TES instance,
+            before a stage plugin hid executor logs (`tes.Task`); `response`
+            if `None`.
+        full: Whether the task was served in the view `FULL`.
+        plugins: Settings of the plugins whose markers are read (cf.
+            :py:func:`usage_record`).
+    """
+    record = finished_usage(
+        tasks, worker_id, response, backend, footprint, served, full, plugins
+    )
+    if record is not None:
+        store_usage(usage, record, full)

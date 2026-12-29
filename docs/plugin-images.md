@@ -186,7 +186,7 @@ wrong image fails at once, not with the first task.
 Rebuild the image for every release of proTES that you deploy (see
 [Upgrading](https://foca-plugins.readthedocs.io/en/latest/gateway-images/#upgrading)).
 Plugins declare the FOCA versions that they support (for example,
-`foca>=0.24.0,<0.25`), so resolving them against an image with another FOCA
+`foca>=0.25.0,<0.26`), so resolving them against an image with another FOCA
 version fails (see [Pinning plugins](#pinning-plugins)).
 
 ## Local builds
