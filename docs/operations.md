@@ -314,7 +314,7 @@ chain of polls. Their documents hold the field `stages`:
   stages](plugins.md#forward-phase-of-later-stages)). It names the task's
   caller, with groups, but holds no token. It is removed when the task
   ends, and missing if `max_stages` is 1 or it couldn't be stored
-  (`No later stages for the task` in the logs of the app);
+  (`gets no later stages` in the logs of the app);
 - `history`: the finished earlier stages, with their name, number, remote
   identifier, final state, and per task log its start, end and the sizes of
   its outputs (for the usage record);
@@ -332,8 +332,8 @@ current stage is canceled. The provenance of the task lists the later
 stages (`provenance.stages`: name, number and remote identifier). The logs
 of a worker name each stage that it sends (`Stage 'normal' sent`), or why
 it didn't (`not started`, for example because a plugin rejected it, `not
-sent`, `not stored`), with the task's worker
-identifier. To find the tasks with stages:
+sent`, `not stored`), with the task's identifier or
+its worker identifier. To find the tasks with stages:
 
 ```javascript
 // tasks in a later stage, with their history

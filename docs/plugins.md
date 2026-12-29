@@ -444,8 +444,8 @@ the task ends.
     snapshots if a state or the parameters of a step hold the caller's token
     or something that JSON can't express, or if the states are larger than
     64 KiB together. Other secrets aren't recognized. Such a task runs normally,
-    but gets no further stage (the log says `No later stages for the
-    task`).
+    but gets no further stage (the log says that the task `gets no
+    later stages`).
 
 A task without a snapshot gets no further stage and finishes as its last
 stage did, with a system log that says so, as proTES never sends a stage without the phase. This also holds

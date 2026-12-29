@@ -375,7 +375,7 @@ def test_next_stage_not_forwarded(
     monkeypatch.setattr(Marker, "error", error)
     task_id = create(marked)
     ends_as_first_stage(marked, backend, polls, task_id)
-    assert "Stage 'normal' not started" in caplog.text
+    assert f"Task '{task_id}': stage 'normal' not started" in caplog.text
 
 
 def test_snapshot_stored_for_the_worker_only(
@@ -469,7 +469,7 @@ def test_unfit_state_not_stored(
     for secret in (token, "5ec2e7", "secret"):
         assert secret not in document
         assert secret not in caplog.text
-    assert "No later stages for the task" in caplog.text
+    assert f"Task '{task_id}' gets no later stages" in caplog.text
     assert "plugin" in caplog.text
     ends_as_first_stage(marked, backend, polls, task_id)
 
@@ -500,7 +500,7 @@ def test_no_or_invalid_snapshot(
         else {"$set": {"stages.forward": snapshot}},
     )
     ends_as_first_stage(marked, backend, polls, task_id)
-    assert "Stage 'normal' not started" in caplog.text
+    assert f"Task '{task_id}': stage 'normal' not started" in caplog.text
 
 
 def test_snapshot_keeps_user_and_roles(

@@ -791,7 +791,10 @@ class TaskRuns:
         if stage_fields:
             # before the tracking starts, which may send the next stage
             store_snapshot(
-                collection=self.db_client, worker_id=db_document.worker_id, run=run
+                collection=self.db_client,
+                worker_id=db_document.worker_id,
+                task_id=str(db_document.task.id),
+                run=run,
             )
         # before the tracking starts, which writes the task back
         self._update_records(run=run, db_document=db_document)

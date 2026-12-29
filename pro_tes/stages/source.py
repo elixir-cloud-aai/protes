@@ -135,7 +135,10 @@ def start_fields(identity: dict[str, str]) -> dict[str, Any]:
 
 
 def store_snapshot(
-    collection: Collection[dict[str, Any]], worker_id: str, run: PipelineRun
+    collection: Collection[dict[str, Any]],
+    worker_id: str,
+    task_id: str,
+    run: PipelineRun,
 ) -> None:
     """Store what the `forward` phase needs to run for later stages of a task.
 
@@ -156,6 +159,7 @@ def store_snapshot(
     Args:
         collection: Database collection of the tasks.
         worker_id: Worker identifier of the task.
+        task_id: Identifier of the task, as its owner knows it, for the logs.
         run: Pipeline run of the request that created the task, with the
             accepted attempt.
     """
@@ -175,9 +179,8 @@ def store_snapshot(
         )
     except Exception as exc:
         logger.warning(
-            "[%s] No later stages for the task, its `forward` phase can't be"
-            " stored: %s",
-            worker_id,
+            "Task '%s' gets no later stages: its `forward` phase can't be stored: %s",
+            task_id,
             error_text(exc),
         )
 
@@ -715,7 +718,6 @@ def _go_on(
         document=document,
         stage=StageInfo(name=answer.name, number=number),
         payload=answer.task,
-        worker_id=worker_id,
     )
     if relayed is None:
         # requested while the plugins ran; checked in `_start` otherwise
@@ -741,7 +743,6 @@ def _outbound(
     document: dict[str, Any],
     stage: StageInfo,
     payload: dict[str, Any],
-    worker_id: str,
 ) -> tuple[OutboundRequest, tes.Task] | None:
     """Get the request and task of the next stage, as relayed to the backend.
 
@@ -762,7 +763,6 @@ def _outbound(
         document: Stored task.
         stage: Name and number of the stage.
         payload: Task of the plugin's answer; changed in place.
-        worker_id: Worker identifier of the task.
 
     Returns:
         The outbound request after the phase and the task, or `None` if the
@@ -770,11 +770,12 @@ def _outbound(
     """
     stages = document.get(STAGES_FIELD) or {}
     endpoint = document.get("tes_endpoint") or {}
+    task_id = (document.get("task") or {}).get("id")
     snapshot = stages.get("forward")
     if snapshot is None:
         logger.warning(
-            "[%s] Stage %r not started: no `forward` phase stored for the task",
-            worker_id,
+            "Task '%s': stage %r not started: no `forward` phase stored for it",
+            task_id,
             stage.name,
         )
         return None
@@ -794,8 +795,8 @@ def _outbound(
         )
     except Exception as exc:
         logger.warning(
-            "[%s] Stage %r not started, the task can't be sent: %s",
-            worker_id,
+            "Task '%s': stage %r not started, it can't be sent: %s",
+            task_id,
             stage.name,
             # without the plugin's message, which may name the owner's data
             f"rejected in step {exc.step!r}: {exc.code} {exc.title}"
