@@ -917,7 +917,9 @@ README](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugin-tes-me
 
 - `requested_energy` grades the energy that the task requested, before PUE
   and grid, so not where it ran; `co2e` grades the emissions that this became
-  where it ran (left out if the carbon intensity is unknown).
+  where it ran (left out if the carbon intensity is unknown). It covers the
+  emissions of operation only, not the embodied emissions of the hardware
+  (manufacturing, transport, disposal).
 - `value_kwh` and `value_g` are the task's own values; `peers` is the number of
   earlier tasks that it was graded against, rounded down to a multiple of 5.
 - There is no note if neither value could be graded.

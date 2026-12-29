@@ -797,7 +797,9 @@ components:
             example, an energy label): JSON objects that the plugins
             answered the event of the finished task with, each of at most
             `custom.task_events.max_note_size` bytes as compact JSON. Their
-            content is defined by each plugin. Served to the task's owner
+            content is defined by each plugin; the grade `co2e` of the
+            energy label covers the emissions of operation only, not the
+            embodied emissions of the hardware. Served to the task's owner
             only, never in totals, anonymous totals or execution reports;
             empty if no plugin left a note (or recorded by an earlier
             version).

@@ -564,7 +564,9 @@ billing, quotas or comparisons between users.
 task, by plugin ID (for example, an [energy
 label](plugins.md#energy-labels-opt-in)): JSON objects of at most
 `custom.task_events.max_note_size` bytes each, whose content each plugin
-defines (see [Notes for the owner](plugins.md#notes-for-the-owner)); empty
+defines (see [Notes for the owner](plugins.md#notes-for-the-owner)). The grade
+`co2e` of the energy label covers the emissions of operation only, not the
+embodied emissions of the hardware. The object is empty
 if no plugin left one, or if the record was made by an earlier version of
 proTES. Notes are served here, to
 the owner, only: never in `GET /usage`, in the anonymous totals of admins

@@ -273,7 +273,12 @@ def test_label_served_to_owner_only(
         "peers": 20,
         "value_kwh": pytest.approx(ENERGY, rel=0.1),
     }
-    assert note["co2e"]["grade"] == "A"
+    # emissions of operation, at the default PUE and the grid of the docs (SE)
+    assert note["co2e"] == {
+        "grade": "A",
+        "peers": 20,
+        "value_g": pytest.approx(ENERGY * 1.56 * 22.6, rel=0.001),
+    }
     for user in (OTHER_USER, OUTSIDER, ADMIN, ADMIN_USER):
         response = client.get(path, headers=make_headers(user))
         assert response.status_code == 403
