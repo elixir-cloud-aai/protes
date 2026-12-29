@@ -133,8 +133,10 @@ of the config:
   what is sent); `provider: offline` uses a GeoIP database that your image
   adds or that you mount (see [Volumes of your own](#volumes-of-your-own)),
   and sends nothing. 0.4.0 enabled the lookups by default; see the upgrade
-  notes. Data placement (`tes.data.placement`, also in the image) is an
-  opt-in, too: see [Data placement](#data-placement-opt-in).
+  notes. Data placement (`tes.data.placement`) and energy labels
+  (`tes.metrics.energy-label`), also in the image, are opt-ins, too: see [Data
+  placement](#data-placement-opt-in) and [Energy
+  labels](#energy-labels-opt-in).
 - Other settings of the app's `plugins` (e.g., `defaults`, with the
   defaults of the plugin store, `defaults.store`, and `gateway_id`) are
   set in `config.plugins`. The app's base config sets
@@ -147,8 +149,8 @@ of the config:
   `config.plugins`, and on `config.custom.middlewares`, which the plugins
   replaced.
 
-Plugins other than FOCA's built-in ones, the four routing plugins and the
-data placement plugin must be installed in the image: build an image
+Plugins other than FOCA's built-in ones, the four routing plugins, the data
+placement plugin and the energy label plugin must be installed in the image: build an image
 derived from that of proTES, with the plugins pinned by hash (see [Plugin
 images](https://protes.readthedocs.io/en/latest/plugin-images/)), and set
 it in `protes.image` (see [Image](#image)). For example:
@@ -304,6 +306,42 @@ plugins:
     - id: route
       alternatives:
         - plugin: generic.routing.random
+```
+
+### Energy labels (opt-in)
+
+The image contains the energy label plugin of foca-plugins
+(`tes.metrics.energy-label`: grades from A to G of the requested energy and
+the emissions of each completed task, against earlier tasks of the same tool,
+for the task's owner only), which is not enabled. To enable it, turn on
+accounting with estimates and list the plugin in `plugins.available`; it
+needs no pipeline step (see [Energy
+labels](https://protes.readthedocs.io/en/latest/plugins/#energy-labels-opt-in)
+for its settings, method and limits). `pluginStore.existingSecret` is required
+(see [Secrets](#secrets)): the app and the worker don't start without it. For
+example:
+
+```yaml
+pluginStore:
+  existingSecret: protes-plugin-store
+config:
+  custom:
+    accounting:
+      enabled: true
+      footprint:
+        enabled: true
+        # gCO2e/kWh per grid zone (label `carbon.zone` of the TES instances):
+        # examples, set current values; without, only the energy is graded
+        intensities:
+          SE: 22.6
+          DE: 333.77
+plugins:
+  available:
+    tes.metrics.energy-label:
+      distribution: foca-plugin-tes-metrics-energy-label
+      config:
+        min_peers: 20
+        window: 100
 ```
 
 ## Image

@@ -23,6 +23,8 @@ import yaml
 
 from pro_tes import celery_worker
 from tests.ga4gh.tes.test_data_placement import check_example, yaml_example
+from tests.ga4gh.tes.test_energy_label import HEADING as ENERGY_LABELS
+from tests.ga4gh.tes.test_energy_label import check_example as check_energy_labels
 from tests.helm import (
     APP,
     BROKER,
@@ -808,6 +810,24 @@ def test_data_placement_values(tmp_path: Path) -> None:
         ].items()
     }
     check_example(plugins)
+
+
+def test_energy_label_values(tmp_path: Path) -> None:
+    """The README's values enable the energy label plugin (#640).
+
+    They render a config that passes the checks of the example of the docs,
+    and pass the key secret of the plugin store, which the plugin needs, to
+    the app and the worker.
+
+    Args:
+        tmp_path: Directory for the values file.
+    """
+    values = tmp_path / "energy-label.yaml"
+    values.write_text(yaml.safe_dump(yaml_example(CHART / "README.md", ENERGY_LABELS)))
+    docs = _render("--values", str(values))
+    check_energy_labels(_overlay(docs))
+    for name in (APP, WORKER):
+        assert "FOCA_PLUGINS_STORE_KEY_SECRET" in _secret_refs(_container(docs, name))
 
 
 @pytest.mark.parametrize(

@@ -471,9 +471,12 @@ totals of `GET /usage`. Times are date-times of RFC 3339, in UTC:
     "local_input_bytes": 4100000000, "cross_site_input_bytes": 900000000
   },
   "plugin_notes": {
-    "generic.metrics.energy-label": {
+    "tes.metrics.energy-label": {
       "basis": "allocation-based estimate",
-      "requested_energy": {"grade": "C", "peers": 42, "value_kwh": 0.017}
+      "class": "https://bio.tools/bwa@0.7.18",
+      "scale": "A (lowest) to G (highest): ...",
+      "requested_energy": {"grade": "C", "peers": 40, "value_kwh": 0.02549},
+      "co2e": {"grade": "B", "peers": 40, "value_g": 0.8987}
     }
   }
 }
@@ -558,7 +561,8 @@ usage](configuration.md#measured-usage)): advice for the owner, never for
 billing, quotas or comparisons between users.
 
 `plugin_notes` holds the notes that gateway plugins left on the finished
-task, by plugin ID (for example, an energy label): JSON objects of at most
+task, by plugin ID (for example, an [energy
+label](plugins.md#energy-labels-opt-in)): JSON objects of at most
 `custom.task_events.max_note_size` bytes each, whose content each plugin
 defines (see [Notes for the owner](plugins.md#notes-for-the-owner)); empty
 if no plugin left one, or if the record was made by an earlier version of

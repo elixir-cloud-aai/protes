@@ -980,6 +980,19 @@ wheels = [
 ]
 
 [[package]]
+name = "foca-plugin-tes-metrics-energy-label"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "foca" },
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ef/5c/4a65dc91a0cbec4c26a64678a9fc47e87d47740ecf41dee926ef38475d58/foca_plugin_tes_metrics_energy_label-0.1.0.tar.gz", hash = "sha256:8a0cfc7b653ae2c98563256ebbb49c6d9a064f9ea4a257cb099fc110d59150ca", size = 51117, upload-time = "2026-12-29T07:58:51.17Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/40/4f/78f4c66dc5b855d0da642dac1806fb8d6cd7401e9e6e462e9e1cc8ba8dae/foca_plugin_tes_metrics_energy_label-0.1.0-py3-none-any.whl", hash = "sha256:175854c248e2abf713ce0c38e20a7743bc6c5ceb3e2aa18251fa0ea4026a5a84", size = 29386, upload-time = "2026-12-29T07:58:50.111Z" },
+]
+
+[[package]]
 name = "foca-plugin-tes-routing-carbon"
 version = "0.1.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1894,6 +1907,7 @@ dependencies = [
     { name = "connexion" },
     { name = "foca" },
     { name = "foca-plugin-tes-data-placement" },
+    { name = "foca-plugin-tes-metrics-energy-label" },
     { name = "foca-plugins", extra = ["generic-routing", "tes-routing"] },
     { name = "gunicorn" },
     { name = "py-tes" },
@@ -1944,6 +1958,7 @@ requires-dist = [
     { name = "coverage", marker = "extra == 'dev'", specifier = ">=7.16" },
     { name = "foca", specifier = ">=0.25.0,<0.26" },
     { name = "foca-plugin-tes-data-placement", specifier = "==0.3.0" },
+    { name = "foca-plugin-tes-metrics-energy-label", specifier = "==0.1.0" },
     { name = "foca-plugins", extras = ["generic-routing", "tes-routing"], specifier = "==0.7.0" },
     { name = "griffelib", marker = "extra == 'docs'", specifier = ">=2.4,<3" },
     { name = "gunicorn", specifier = ">=26.2.0,<28" },
