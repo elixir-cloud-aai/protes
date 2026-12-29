@@ -193,8 +193,9 @@ getting the same event with the same guarantees.
 ### Notes for the owner
 
 A hook may answer with a note for the owner of the task (for example, an
-[energy label](#energy-labels-opt-in)): `None` (no note), or a JSON object (a `dict` of strings,
-numbers, booleans, `None`, lists and such objects) of at most
+[energy label](#energy-labels-opt-in)): `None` (no note), or a JSON object
+(a `dict` of strings, numbers, booleans, `None`, lists and such objects) of at
+most
 `custom.task_events.max_note_size` bytes as compact JSON (UTF-8; 2048 by
 default, see [Plugins](configuration.md#plugins)). With
 accounting on (`custom.accounting.enabled`) and a stored usage record of
@@ -872,7 +873,20 @@ The plugin keeps data of several users, so the app and the Celery worker
 don't start without the key secret of the plugin store (see [Data of several
 users](#data-of-several-users)). It needs no pipeline step: proTES calls it
 for every finished task, so clients can't turn labels on or off for their
-tasks. Its main settings (for all of them, what the plugin stores and how to
+tasks. Keep `custom.task_events.max_note_size` at 1024 or more (by default
+2048), or proTES drops the labels.
+
+!!! warning "The Celery worker then loads all plugins"
+
+    The worker calls the plugin, and for that it loads every plugin of
+    `plugins.available`, so it needs the files that they check, like the
+    app. For example, routing by distance with `provider: offline` needs its
+    GeoIP database in the worker, too (with the Helm chart, don't set
+    `worker.extraVolumes: []`). If a plugin can't be loaded there, tasks run
+    as usual, but none gets a label or counts as an earlier task: the log of
+    the worker then says `Plugins not told that the task finished`.
+
+Its main settings (for all of them, what the plugin stores and how to
 size its store, see the [plugin's
 README](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugin-tes-metrics-energy-label-v0.1.0/plugins/tes/metrics/energy-label)):
 
@@ -912,7 +926,8 @@ The totals of `GET /usage` and the execution reports hold nothing of the
 labels, and admins don't get those of other users' tasks.
 
 **Method:** a task's class is its tool and version: the bio.tools or RRID
-identifier from its tags, else the repository of its image. Each value is
+identifier from its tags (those listed in `custom.accounting.reports.tags`,
+by default both), else the repository of its image. Each value is
 compared with those of the last `window` completed tasks of the class, of
 other owners only. Its percentile among them is cut into seven equal bands,
 A to G. To keep values of other users' tasks private, values are compared in

@@ -150,8 +150,8 @@ of the config:
   replaced.
 
 Plugins other than FOCA's built-in ones, the four routing plugins, the data
-placement plugin and the energy label plugin must be installed in the image: build an image
-derived from that of proTES, with the plugins pinned by hash (see [Plugin
+placement plugin and the energy label plugin must be installed in the image:
+build an image derived from that of proTES, with the plugins pinned by hash (see [Plugin
 images](https://protes.readthedocs.io/en/latest/plugin-images/)), and set
 it in `protes.image` (see [Image](#image)). For example:
 
@@ -318,8 +318,11 @@ accounting with estimates and list the plugin in `plugins.available`; it
 needs no pipeline step (see [Energy
 labels](https://protes.readthedocs.io/en/latest/plugins/#energy-labels-opt-in)
 for its settings, method and limits). `pluginStore.existingSecret` is required
-(see [Secrets](#secrets)): the app and the worker don't start without it. For
-example:
+(see [Secrets](#secrets)): the app and the worker don't start without it. The
+worker then loads all plugins of `plugins.available`, so it needs their files,
+too: with routing by distance and `provider: offline`, don't set
+`worker.extraVolumes: []` (see [Volumes of your own](#volumes-of-your-own)),
+else no task gets a label. For example:
 
 ```yaml
 pluginStore:

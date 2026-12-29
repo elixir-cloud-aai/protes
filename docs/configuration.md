@@ -1624,6 +1624,10 @@ custom:
       max_records: 10000
 ```
 
+`images` and `tags` also decide which tasks get [energy
+labels](plugins.md#energy-labels-opt-in), if you enable that plugin, and which
+tools they are compared by.
+
 - `infra`: providers (`infra_name`, at least one `infra_identifier`, an IRI
   such as a ROR identifier or an RRID, and `infra_version` for software),
   named in every report; none by default.

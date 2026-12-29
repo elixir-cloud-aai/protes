@@ -51,6 +51,8 @@ it. If you do:
   don't start without it. If the store had none, plugins no longer find the
   entries that they stored under keys derived from users (for example, the
   location index of the data placement plugin).
+- The Celery worker then loads all plugins of `plugins.available` and needs
+  their files, for example the GeoIP database of routing by distance.
 - The image of 0.11.0 doesn't contain the plugin, and its instances don't
   start with it in the config: add it only once none of them runs anymore.
 - Derived images that installed the plugin themselves: remove it from

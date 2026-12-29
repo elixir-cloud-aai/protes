@@ -38,9 +38,9 @@ scan, sign and upgrade your image.
     placement plugin and the energy label plugin already (the release train
     `foca-plugins`, pinned in `pyproject.toml`, and the last two, pinned
     there directly, as the train's extras that contain them may also install
-    plugins that the image doesn't contain; all with exact versions and hashes in the
-    repository's `uv.lock`, from which the image build installs them
-    hash-checked, as all dependencies of proTES, see
+    plugins that the image doesn't contain; all with exact versions and
+    hashes in the repository's `uv.lock`, from which the image build installs
+    them hash-checked, as all dependencies of proTES, see
     [Dependencies](development.md#dependencies)); don't list them in
     `plugins.in`. The recipe works the same for plugins of any repository, and CI
     tests it with a test plugin (see [Testing the
