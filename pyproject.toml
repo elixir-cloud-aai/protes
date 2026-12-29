@@ -121,7 +121,7 @@ dependencies = [
     "connexion>=2.15.1,<3.0.0",
     # FOCA minors are bumped by hand, together with the base image in the
     # `Dockerfile` (`.github/dependabot.yml`).
-    "foca>=0.24.0,<0.25",
+    "foca>=0.25.0,<0.26",
     # The routing plugins in the image: `generic.routing.random` (default
     # pipeline, `pro_tes/config.yaml`) and `tes.routing.distance` (opt-in,
     # as it needs a GeoIP database, or with `provider: dbip` looks up
@@ -192,6 +192,12 @@ docs = [
 # `push` job, which holds the Docker Hub credentials, installs them
 # hash-checked; Dependabot updates them with the other locked packages
 build-system = ["setuptools>=77", "setuptools-scm>=8"]
+
+[tool.uv]
+# Temporary: the released plugins of foca-plugins 0.6.0 require `foca<0.25`,
+# although FOCA 0.25 only adds to the plugin API that they use. Remove it
+# with the bump to a train that allows FOCA 0.25, and lock again
+override-dependencies = ["foca>=0.25.0,<0.26"]
 
 [project.readme]
 file = "README.md"

@@ -346,7 +346,7 @@ of the image build is hash-checked or offline. The only exception is the
 build argument `PLUGINS` for local builds, empty for the published images
 (see [Plugin images](plugin-images.md#local-builds)). This covers Python
 packages: system packages come with the base image, pinned by digest (the
-stage `base` upgrades none, as FOCA 0.24.0's image has the fixes it upgraded
+stage `base` upgrades none, as FOCA's image since 0.24.0 has the fixes it upgraded
 before). The image contains
 no pip and no uv: the FOCA base image has no pip, and uv is mounted from a
 stage pinned by digest into the steps that use it, which the smoke test of
@@ -384,6 +384,12 @@ of foca-plugins would fail the release pin check (see [Versioning and
 releases](#versioning-and-releases)). For tests of unreleased plugins,
 [#434](https://github.com/elixir-cloud-aai/protes/pull/434) shows how a
 commit pin is built into the image.
+
+Until a release of foca-plugins allows FOCA 0.25, `override-dependencies` in
+`[tool.uv]` of `pyproject.toml` lets the lock combine FOCA 0.25 with
+foca-plugins 0.6.0, whose packages require `foca<0.25`. The image build
+fails meanwhile, as its `uv pip check` reports the conflict, so proTES can't
+be released with the override: remove it when moving to that release.
 
 ## Helm chart
 
