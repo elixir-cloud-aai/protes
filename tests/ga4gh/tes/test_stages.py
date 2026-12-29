@@ -16,6 +16,7 @@ from flask.testing import FlaskClient
 from foca.plugins import Plugin, Rejected
 from pymongo import MongoClient
 import pytest
+import requests
 import tes
 
 from pro_tes.ga4gh.tes.states import States
@@ -517,3 +518,46 @@ def test_snapshot_keeps_user_and_roles(
         "issuer",
         "groups",
     }
+
+
+def test_snapshot_of_retried_attempt(
+    marked: FlaskClient,
+    backend: type[FakeBackend],
+    polls: list[dict[str, Any]],
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refused task is retried without a plugin's change, if it asks for that.
+
+    The snapshot then has the state of the accepted attempt.
+    """
+    response = requests.Response()
+    response.status_code = 400
+
+    def on_forward(self: Marker, outbound: Any, ctx: Any) -> None:
+        """Change the task, unless it was refused with the change."""
+        ctx.state["retried"] = ctx.refusal_retry
+        if not ctx.refusal_retry:
+            ctx.retry_on_refusal()
+            outbound.payload["tags"] = {"marked": "yes"}
+
+    monkeypatch.setattr(Marker, "on_forward", on_forward)
+    sent: list[Any] = []
+    forward = backend.forward
+
+    def refuse_first(self: Any, outbound: Any, task: Any, **kwargs: Any) -> Any:
+        """Refuse the first request, as the TES instance."""
+        sent.append((outbound.backend.url, dict(task.tags or {})))
+        if len(sent) == 1:
+            raise requests.HTTPError(response=response)
+        return forward(self, outbound, task=task, **kwargs)
+
+    monkeypatch.setattr(backend, "forward", refuse_first)
+    task_id = create(marked)
+    (first_url, first_tags), (second_url, second_tags) = sent
+    assert first_url == second_url
+    assert first_tags["marked"] == "yes"
+    assert "marked" not in second_tags
+    snapshot = snapshot_of(mongo_client, task_id)
+    assert snapshot is not None
+    assert snapshot["states"]["marker"] == {"retried": True}

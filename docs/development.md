@@ -395,7 +395,7 @@ be released with the override: remove it when moving to that release.
 
 The [Helm chart](deployment.md) in `deployment/` is a thin chart over FOCA's
 library chart `foca-common` (see the [library chart's
-documentation](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.7.0/docs/helm-chart.md)):
+documentation](https://github.com/elixir-cloud-aai/foca/blob/chart-v0.8.0/docs/helm-chart.md)):
 its templates are one-line includes of the library's templates, with the
 app's settings and checks in `templates/_helpers.tpl` (`protes.settings`,
 `protes.validate`), and templates of its own for Flower. `values.yaml` has

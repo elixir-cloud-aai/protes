@@ -51,6 +51,7 @@ from foca.plugins import (
     PipelineRun,
     StageInfo,
 )
+from foca.plugins.errors import PipelineRejected
 from foca.plugins.runtime import PluginHost, get_host
 from pymongo import ReturnDocument
 from pymongo.collection import Collection
@@ -323,6 +324,40 @@ def _with_executor_logs(response: Any, keep: tuple[tuple[int, ...], ...]) -> Any
         attr.evolve(log, logs=[(log.logs or [])[index] for index in indexes])
         for log, indexes in zip(response.logs or [], keep, strict=True)
     ]
+    return attr.evolve(response, logs=logs)
+
+
+def _not_started(name: str) -> str:
+    """Get the system log of a task whose next stage wasn't started.
+
+    Args:
+        name: Name of the stage.
+
+    Returns:
+        The message, without the reason, which is in the logs of the worker.
+    """
+    return (
+        f"proTES: stage {name!r} was not started, as its request couldn't be"
+        " prepared; the task finished with its previous stage, so its results"
+        " may be incomplete"
+    )
+
+
+def _with_system_log(response: Any, message: str) -> Any:
+    """Get a copy of a finished task with one more system log.
+
+    Args:
+        response: The task (`tes.Task`).
+        message: The system log, added to the last task log (a new one if the
+            task has none).
+
+    Returns:
+        The copy.
+    """
+    logs = list(response.logs or []) or [tes.TaskLog(logs=[], outputs=[])]
+    logs[-1] = attr.evolve(
+        logs[-1], system_logs=[*(logs[-1].system_logs or []), message]
+    )
     return attr.evolve(response, logs=logs)
 
 
@@ -652,8 +687,9 @@ def _go_on(
     Returns:
         What follows (cf. :py:func:`finished`): `Done` as the stage finished
         if the task has `max_stages` already or the next one can't be
-        relayed (e.g., a plugin rejects it in the `forward` phase); `Done` as
-        `CANCELED` if a cancel was requested.
+        relayed (e.g., a plugin rejects it in the `forward` phase), then with
+        a system log that says so; `Done` as `CANCELED` if a cancel was
+        requested.
     """
     worker_id = kwargs["worker_id"]
     stages = document.get(STAGES_FIELD) or {}
@@ -678,7 +714,10 @@ def _go_on(
         worker_id=worker_id,
     )
     if relayed is None:
-        return Done(response)
+        # requested while the plugins ran; checked in `_start` otherwise
+        if _cancel_requested(collection, worker_id):
+            return _canceled(response)
+        return Done(_with_system_log(response, _not_started(answer.name)))
     outbound, task = relayed
     return _start(
         collection=collection,
@@ -707,8 +746,8 @@ def _outbound(
     relayed (cf. :py:func:`pro_tes.gateway.relayed_task`), with the identity
     tags of the first stage. Never without the phase, which may isolate users
     (e.g., the data placement plugin maps URLs into the owner's directory):
-    tasks without a snapshot (e.g., created by proTES 0.11.0) get no further
-    stage.
+    tasks without a snapshot (e.g., created before proTES stored snapshots)
+    get no further stage.
 
     Nothing is marked in the database yet: if two runs of the poll get here,
     the phase runs in both, and :py:func:`_start` lets one send the stage.
@@ -754,7 +793,10 @@ def _outbound(
             "[%s] Stage %r not started, the task can't be sent: %s",
             worker_id,
             stage.name,
-            error_text(exc),
+            # without the plugin's message, which may name the owner's data
+            f"rejected in step {exc.step!r}"
+            if isinstance(exc, PipelineRejected)
+            else error_text(exc),
         )
         return None
     identity = stages.get("identity") or {}

@@ -628,6 +628,20 @@ plugins:
       resolve_threads: 128
 ```
 
+A plugin can ask in its `forward` hook (`ctx.retry_on_refusal()`) that a
+task that the TES instance refuses is sent to the same instance once more,
+without the plugin's change (`ctx.refusal_retry` is then `True`). This
+happens only for the reason codes in
+`plugins.defaults.refusal_retry_reasons` (FOCA 0.25), by default the
+refusals of the request's content; `[]` turns such retries off. The retry
+counts as a forwarding attempt within `forward_timeout`:
+
+```yaml
+plugins:
+  defaults:
+    refusal_retry_reasons: [http_400, http_413, http_422]
+```
+
 Plugins that define the hook `on_task_finished` are told when tasks finish
 at their TES instances (see [Finished tasks](plugins.md#finished-tasks)).
 The Celery worker calls them in turn, each for at most

@@ -24,8 +24,12 @@ images](plugin-images.md)). A plugin can now ask that a task
 that a TES instance refuses is sent to it once more, without the plugin's
 changes (`ctx.retry_on_refusal()`); none of the image's plugins does. The new
 setting `plugins.defaults.refusal_retry_reasons` names the refusals (by
-default `400`, `413` and `422`). Instances of 0.11.0 refuse this setting:
+default `http_400`, `http_413` and `http_422`; `[]` for none, see
+[Plugins](configuration.md#plugins)). Instances of 0.11.0 refuse this setting:
 add it to a config that they share only once none of them runs anymore.
+
+**Helm chart on foca-common 0.8.0 (no action needed):** nothing changes in
+the rendered resources.
 
 **Further stages run the `forward` phase (behaviour change):** if a plugin
 starts [further stages](plugins.md#finished-stages) of tasks, proTES now
@@ -37,7 +41,7 @@ such a plugin. With one:
 - `on_forward` of your plugins is called for later stages, too, with
   `ctx.stage` set and without a token in `ctx.principal`. Check that your
   plugins can handle that. If a plugin rejects or fails a stage, the task
-  finishes as its last stage did.
+  finishes as its last stage did, with a system log that says so.
 - The data placement plugin now combines with stages: it maps the URLs of
   later stages, which 0.11.0 refused with `SYSTEM_ERROR`. A stage that the
   plugin rejects no longer gives `SYSTEM_ERROR` either.

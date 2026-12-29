@@ -1366,7 +1366,8 @@ def _cancel_timed_out(
                         "task.state": TesState.SYSTEM_ERROR.value,
                         POLL_FIELD: TRACKING_ENDED,
                         FINISHED_AT_FIELD: time.time(),
-                    }
+                    },
+                    "$unset": {stages.FORWARD_FIELD: ""},
                 },
             ).modified_count
         )

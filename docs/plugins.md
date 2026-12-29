@@ -391,8 +391,9 @@ Rules of the stages:
   unknown outcome.
 - A next stage that can't be relayed (for example, a task that the TES
   version of the instance can't express), or that the `forward` phase
-  rejects or fails for, isn't sent: this is logged, and the task finishes
-  as its last stage did.
+  rejects or fails for, isn't sent, nor tried again: the task finishes as
+  its last stage did, with a system log that says so (the logs of the
+  worker give the reason).
 
 ### Forward phase of later stages
 
@@ -409,6 +410,8 @@ does so in `on_forward`. The hook finds in its context:
   (`None` for the first stage);
 - `ctx.principal`: the task's caller without token and claims
   (`ctx.principal.token` is `None`);
+- `ctx.refusal_retry`: always `False`, as later stages aren't retried
+  after a refusal;
 - `ctx.state`: the plugin's state as it was when the TES instance accepted
   the first stage. Changes made for a later stage aren't kept for the next
   one.
@@ -433,15 +436,17 @@ the task ends.
 
 !!! warning "Keep no secrets in `ctx.state`"
 
-    proTES stores no snapshot if a plugin's state holds the caller's token,
-    a URL with a query (as signed URLs have) or with credentials, or
-    something that isn't JSON, or if the states are larger than 64 KiB
-    together. It recognizes no other secrets. Such a task runs normally,
+    proTES stores no snapshot if a plugin's state holds an HTTP(S) URL with
+    a query or user info, a parameter of a URL signature (for example
+    `X-Amz-Signature`), or another URL with a password. FOCA refuses
+    snapshots if a state or the parameters of a step hold the caller's token
+    or something that JSON can't express, or if the states are larger than
+    64 KiB together. Other secrets aren't recognized. Such a task runs normally,
     but gets no further stage (the log says `No later stages for the
     task`).
 
 A task without a snapshot gets no further stage and finishes as its last
-stage did, as proTES never sends a stage without the phase. This also holds
+stage did, with a system log that says so, as proTES never sends a stage without the phase. This also holds
 for tasks created before the [upgrade that added it](upgrading.md).
 
 The event, the answers and the calls (`pro_tes.stages.event`,
@@ -715,7 +720,14 @@ plugin resubmits the task as its owner created it (`event.task`, which
 keeps its logical URLs). If it rejects a stage, the task finishes as its
 last stage did. The outputs of the first stage are recorded in the index
 when the TES instance accepts it; those of later stages aren't, so a later
-stage should write the same outputs as the first.
+stage should write the same outputs as the first. Two limits:
+
+- The plugin maps the URLs of tasks as their owners write them, so a next
+  stage must use those of `event.task`. The URLs of `event.remote` are
+  mapped already and would get the owner's directory twice.
+- A later stage with outputs in the index counts against
+  `max_writes_per_owner` like a new task, although it records nothing: if
+  the owner's budget is used up, the stage is rejected.
 
 **Owner directories:** each user (the owner: issuer, subject type,
 subject, and the user a service client acts for) gets a directory below
@@ -770,7 +782,7 @@ credentials or task content; the plugin listing
     its `max_ttl` for the plugin (`store.max_ttl` of the plugin's entry in
     `plugins.available`, else `plugins.defaults.store.max_ttl`; by default
     30 days). With a `budget_window` longer than that, the plugin fails
-    **every task** (`503`, logged with both values). FOCA 0.24 tells
+    **every task** (`503`, logged with both values). FOCA tells
     plugins the `max_ttl` only when they handle a request
     (`ctx.store.max_ttl`), so the app starts with such settings, and the
     first task fails: check both values when you change either.

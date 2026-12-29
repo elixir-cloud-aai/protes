@@ -544,15 +544,24 @@ def test_next_stage_rejected_by_placement(
     scheduled: list[dict[str, Any]],
     placement_host: PluginHost,
     forwarded: SimpleNamespace,
+    caplog: pytest.LogCaptureFixture,
     name: str,
     url: str,
 ) -> None:
-    """A next stage that the data placement plugin rejects isn't sent."""
+    """A next stage that the data placement plugin rejects isn't sent.
+
+    The task's system logs say so; neither they nor the logs of the worker
+    name the URL.
+    """
     staged(tasks, plugins=PLACEMENT_RAN)
     ANSWERS["a.stager"] = files(name, url)
     track(scheduled)
     assert not forwarded.requests
-    assert stored(tasks)["task"]["state"] == "COMPLETE"
+    task = stored(tasks)["task"]
+    assert task["state"] == "COMPLETE"
+    assert "stage 'normal' was not started" in task["logs"][-1]["system_logs"][-1]
+    assert "rejected in step 'step-1'" in caplog.text
+    assert "run1" not in caplog.text
 
 
 class Forwarder(Stager):
@@ -658,6 +667,52 @@ def test_cancel_in_forward_phase(
     track(scheduled)
     assert not forwarded.requests
     assert stored(tasks)["task"]["state"] == "CANCELED"
+
+
+def test_cancel_in_rejecting_forward_phase(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    forwarder: type[Forwarder],
+    forwarded: SimpleNamespace,
+) -> None:
+    """A cancel while the phase runs counts also if the phase then rejects."""
+    staged(tasks)
+    ANSWERS["a.stager"] = NEXT
+
+    def during() -> None:
+        """Request the cancel, then reject the stage."""
+        tasks.update_one(
+            {"worker_id": ARGS["worker_id"]},
+            {"$set": {"tracking.cancel_requested": time.time()}},
+        )
+        raise Rejected("no")
+
+    forwarder.during = during
+    track(scheduled)
+    assert not forwarded.requests
+    assert stored(tasks)["task"]["state"] == "CANCELED"
+
+
+def test_snapshot_removed_if_cancel_timed_out(
+    tasks: Collection[dict[str, Any]],
+) -> None:
+    """The snapshot goes when the cancel of an owner takes too long."""
+    staged(tasks)
+    tasks.update_one(
+        {"worker_id": ARGS["worker_id"]},
+        {
+            "$set": {
+                "task.state": "CANCELING",
+                "tracking.claim": "claim",
+                tracking.CANCELED_AT_FIELD: 0,
+            }
+        },
+    )
+    assert tracking._cancel_timed_out(
+        collection=tasks, worker_id=ARGS["worker_id"], claim="claim"
+    )
+    assert stored(tasks)["task"]["state"] == "SYSTEM_ERROR"
+    assert "forward" not in stored(tasks)["stages"]
 
 
 def test_snapshot_removed_with_tracking(tasks: Collection[dict[str, Any]]) -> None:
