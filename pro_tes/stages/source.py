@@ -15,6 +15,9 @@ stored document then has the field `stages`:
   final state, times of their task logs and sizes of their outputs);
 - `finishing`: the remote identifier of the stage that a run of the poll
   decided to finish the task with: no run sends a next stage after it;
+- `end`: how that run decided to finish it, stored with `finishing` (whether
+  as `canceled`, and the `note` of proTES, if any): later runs of the poll
+  (e.g., as the first one was lost) finish the task the same way;
 - `sending`: present while the next stage is sent (name, number, time): if
   a poll of the same remote task finds it older than `SENDING_GRACE`
   seconds, the outcome of sending is unknown, and the task ends as
@@ -89,6 +92,7 @@ logger = logging.getLogger(__name__)
 STAGES_FIELD = "stages"
 SENDING_FIELD = "stages.sending"
 FINISHING_FIELD = "stages.finishing"
+END_FIELD = "stages.end"
 FORWARD_FIELD = "stages.forward"
 CANCEL_REQUESTED_FIELD = "tracking.cancel_requested"
 # as in the tracking (cf. :py:mod:`pro_tes.tasks.track_task_progress`)
@@ -246,11 +250,13 @@ class Done:
         note: System log of proTES to add to the task, if any; not one of the
             logs of the backend, whose size is limited
             (`post_task.max_log_size`).
+        canceled: Whether `response` is `CANCELED` as a cancel was requested.
     """
 
     response: Any
     unless_canceled: bool = False
     note: str | None = None
+    canceled: bool = False
 
 
 @dataclass(frozen=True)
@@ -465,7 +471,32 @@ def _canceled(response: Any) -> Done:
     Returns:
         The outcome.
     """
-    return Done(attr.evolve(response, state=TesState.CANCELED.value))
+    return Done(attr.evolve(response, state=TesState.CANCELED.value), canceled=True)
+
+
+def _decided(
+    document: dict[str, Any], kwargs: dict[str, Any], response: Any
+) -> Done | None:
+    """Get how an earlier run of the poll decided to finish the task, if any.
+
+    That run may have been lost before it stored the end, or still store it: a
+    cancel requested since changes nothing, and its note isn't lost.
+
+    Args:
+        document: Stored task.
+        kwargs: Arguments of the poll.
+        response: The finished remote task, as it is stored.
+
+    Returns:
+        The decision (cf. :py:func:`_finishing`), or `None` if there is none.
+    """
+    stages = document.get(STAGES_FIELD) or {}
+    end = stages.get("end")
+    if stages.get("finishing") != kwargs["remote_task_id"] or end is None:
+        return None
+    if end.get("canceled"):
+        return _canceled(response)
+    return Done(response, note=end.get("note"))
 
 
 def _late(
@@ -489,8 +520,22 @@ def _late(
     if (document.get("tes_endpoint") or {}).get("task_id") != kwargs["remote_task_id"]:
         return Stale()
     answer = _ask(document, kwargs, response, full)
+    response = _kept(response, answer)
+    return _decided(document, kwargs, response) or Done(response)
+
+
+def _kept(response: Any, answer: Finish | NextStage) -> Any:
+    """Get a finished task with the executor logs that a plugin keeps.
+
+    Args:
+        response: The finished remote task.
+        answer: The plugin's answer.
+
+    Returns:
+        The task, unchanged if the plugin keeps all or asks for another stage.
+    """
     keep = answer.keep if isinstance(answer, Finish) else None
-    return Done(response if keep is None else _with_executor_logs(response, keep))
+    return response if keep is None else _with_executor_logs(response, keep)
 
 
 def finished(
@@ -532,14 +577,10 @@ def finished(
     if blocked is not None:
         return blocked
     answer = _ask(document, kwargs, response, full)
-    outcome: Outcome
-    if isinstance(answer, Finish):
-        outcome = Done(
-            response
-            if answer.keep is None
-            else _with_executor_logs(response, answer.keep)
-        )
-    else:
+    kept = _kept(response, answer)
+    # as decided before, whatever the plugin answers now
+    outcome: Outcome | None = _decided(document, kwargs, kept)
+    if outcome is None and isinstance(answer, NextStage):
         outcome = _go_on(
             collection=collection,
             cli=cli,
@@ -549,6 +590,7 @@ def finished(
             document=document,
             answer=answer,
         )
+    outcome = outcome or Done(kept)
     if isinstance(outcome, Done):
         return _last(collection, kwargs, claim, outcome)
     return outcome
@@ -573,14 +615,12 @@ def _last(
         counts (`Done.unless_canceled`); `Stale` if the stage is no longer
         the task's.
     """
-    if _finishing(collection, kwargs, claim, unless_canceled=outcome.unless_canceled):
+    if _finishing(collection, kwargs, claim, outcome):
         return outcome
-    if (
-        outcome.unless_canceled
-        and _cancel_requested(collection, kwargs["worker_id"])
-        and _finishing(collection, kwargs, claim)
-    ):
-        return _canceled(outcome.response)
+    if outcome.unless_canceled and _cancel_requested(collection, kwargs["worker_id"]):
+        canceled = _canceled(outcome.response)
+        if _finishing(collection, kwargs, claim, canceled):
+            return canceled
     # another run took over while the plugins were asked, and may have sent
     # the next stage: the end of this one is no longer the task's
     logger.debug("[%s] Stage no longer current: not finished", kwargs["worker_id"])
@@ -591,7 +631,7 @@ def _finishing(
     collection: Collection[dict[str, Any]],
     kwargs: dict[str, Any],
     claim: str,
-    unless_canceled: bool = False,
+    outcome: Done,
 ) -> bool:
     """Mark the stage that a run of a poll polled as the task's last.
 
@@ -599,15 +639,16 @@ def _finishing(
     stage is being sent; from then on, no run sends a next stage after it
     (cf. :py:func:`_start`), so that the end that the run stores stays the
     task's. Other runs may still finish the same stage (e.g., if this run is
-    lost before it stored the end). The snapshot of the `forward` phase is
+    lost before it stored the end), the same way, as how is stored in the same
+    write (cf. :py:func:`_decided`). The snapshot of the `forward` phase is
     no longer needed, and removed.
 
     Args:
         collection: Database collection of the tasks.
         kwargs: Arguments of the poll.
         claim: Token of the run of the poll.
-        unless_canceled: Whether to mark it only if no cancel was requested,
-            checked in the same write.
+        outcome: How to finish the task; if `unless_canceled`, the stage is
+            marked only if no cancel was requested, checked in the same write.
 
     Returns:
         Whether the stage is marked.
@@ -619,9 +660,15 @@ def _finishing(
             CLAIM_FIELD: claim,
             "tes_endpoint.task_id": remote_id,
             SENDING_FIELD: {"$exists": False},
-            **(NOT_CANCELED if unless_canceled else {}),
+            **(NOT_CANCELED if outcome.unless_canceled else {}),
         },
-        {"$set": {FINISHING_FIELD: remote_id}, "$unset": {FORWARD_FIELD: ""}},
+        {
+            "$set": {
+                FINISHING_FIELD: remote_id,
+                END_FIELD: {"canceled": outcome.canceled, "note": outcome.note},
+            },
+            "$unset": {FORWARD_FIELD: ""},
+        },
     )
     return bool(marked.matched_count)
 
@@ -768,12 +815,14 @@ def _go_on(
         if the task has `max_stages` already or the next one can't be
         relayed (e.g., a plugin rejects it in the `forward` phase), then with
         a system log that says so; `Done` as `CANCELED` if a cancel was
-        requested.
+        requested, also with `max_stages`.
     """
     worker_id = kwargs["worker_id"]
     stages = document.get(STAGES_FIELD) or {}
     number = stages.get("number", 0) + 1
     max_stages = get_custom_config(CustomConfig).task_stages.max_stages
+    if _cancel_in(document):
+        return _canceled(response)
     if number >= max_stages:
         logger.warning(
             "[%s] Stage %r not started: at most %d stages per task",
@@ -781,11 +830,10 @@ def _go_on(
             answer.name,
             max_stages,
         )
-        return Done(response)
-    if _cancel_in(document):
-        return _canceled(response)
+        return Done(response, unless_canceled=True)
     if stages.get("finishing") == kwargs["remote_task_id"]:
-        # a lost run was finishing the task with this stage (cf. `_finishing`)
+        # a lost run of an earlier version, which stored no `end` (cf.
+        # `_decided`), was finishing the task with this stage
         return Done(response)
     relayed = _outbound(
         host=get_host(),

@@ -771,14 +771,15 @@ def _store_final(
         ValueError: The task has no logs, and there is no note.
     """
     task_converted: TesTask = TaskModelConverter(task=response).convert_task()
-    if note is not None and task_converted.logs is None:
-        task_converted.logs = []
     limit = get_custom_config(CustomConfig).controllers.post_task.max_log_size
     # before the logs are cut, which may leave a URL without its scheme
     _redact_system_logs(task_converted.logs or [])
     _limit_logs(task_converted.logs or [], limit)
     document = db_client.get_document()
     document.task.state = task_converted.state
+    if note is not None:
+        task_converted.logs = task_converted.logs or []
+        document.task.logs = document.task.logs or []
     if task_converted.logs is None or document.task.logs is None:
         raise ValueError(f"[{worker_id}] Task has no logs")
     # entries the backend has no log for keep no times of proTES either

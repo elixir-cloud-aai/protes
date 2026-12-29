@@ -7,6 +7,7 @@ import time
 from types import SimpleNamespace
 from typing import Any
 
+from celery.exceptions import Retry
 from foca import get_collection, get_custom_config
 from foca.plugins import ForwardSnapshot, PluginHost, Rejected
 from foca.plugins.config import PluginsConfig
@@ -17,7 +18,7 @@ from foca_plugins.tes.data.placement import (
     owner_segment,
 )
 from pymongo.collection import Collection
-from pymongo.errors import OperationFailure
+from pymongo.errors import AutoReconnect, OperationFailure
 import pytest
 import requests
 import tes
@@ -899,6 +900,136 @@ def test_snapshot_stored_while_tracked(
     tasks.update_one(query, {"$set": fields, "$unset": {"stages.forward": ""}})
     source.store_snapshot(tasks, ARGS["worker_id"], TASK_ID, snapshot_run())
     assert "forward" in stored(tasks)["stages"]
+
+
+@pytest.mark.parametrize(
+    "failing", ["_record_usage", "_store_final", "notify_finished"]
+)
+@pytest.mark.parametrize("rerun", [run, redelivered])
+@pytest.mark.parametrize("canceled", [False, True])
+def test_end_kept_by_later_runs(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    forwarder: type[Forwarder],
+    forwarded: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    failing: str,
+    rerun: Any,
+    canceled: bool,
+) -> None:
+    """If the run that decided the end of the task fails, the next one stores it.
+
+    The note isn't lost, and a cancel requested after the decision doesn't
+    change it (one before does, whatever the plugin answers now).
+    """
+    monkeypatch.setattr(get_custom_config(CustomConfig).accounting, "enabled", True)
+    staged(tasks)
+    ANSWERS["a.stager"] = NEXT
+    query = {"worker_id": ARGS["worker_id"]}
+    cancel = {"$set": {"tracking.cancel_requested": 1.0}}
+
+    def reject() -> None:
+        """Reject the stage, canceled meanwhile or not."""
+        if canceled:
+            tasks.update_one(query, cancel)
+        raise Rejected("no")
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        """Lose the connection to MongoDB (retried), or the worker."""
+        raise AutoReconnect("stepped down") if rerun is run else KeyboardInterrupt
+
+    forwarder.during = reject
+    with monkeypatch.context() as patch:
+        patch.setattr(tracking, failing, fail)
+        with pytest.raises((AutoReconnect, Retry, KeyboardInterrupt)):
+            run()
+    if canceled:
+        ANSWERS.pop("a.stager")
+    else:
+        tasks.update_one(query, cancel)
+    rerun()
+    task = stored(tasks)["task"]
+    notes = [text for log in task["logs"] for text in log.get("system_logs") or []]
+    assert task["state"] == ("CANCELED" if canceled else "COMPLETE")
+    assert ["not started" in note for note in notes] == [True] * (not canceled)
+    assert not forwarded.requests
+
+
+def test_same_end_by_two_runs(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    forwarder: type[Forwarder],
+    forwarded: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two runs store the same end, also with a cancel between them."""
+    staged(tasks)
+    ANSWERS["a.stager"] = NEXT
+    states: list[str] = []
+    store_final = tracking._store_final
+
+    def reject() -> None:
+        """Reject the stage."""
+        raise Rejected("no")
+
+    def store_late(*args: Any, **kwargs: Any) -> None:
+        """Store the end once another run did, after a cancel."""
+        monkeypatch.setattr(tracking, "_store_final", store_final)
+        tasks.update_one(
+            {"worker_id": ARGS["worker_id"]},
+            {"$set": {"tracking.cancel_requested": 1.0}},
+        )
+        redelivered()
+        states.append(stored(tasks)["task"]["state"])
+        store_final(*args, **kwargs)
+
+    monkeypatch.setattr(tracking, "_store_final", store_late)
+    forwarder.during = reject
+    run()
+    assert [*states, stored(tasks)["task"]["state"]] == ["COMPLETE"] * 2
+
+
+def test_note_without_stored_logs(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    forwarder: type[Forwarder],
+    forwarded: SimpleNamespace,
+) -> None:
+    """The note is also stored for a task that has no task logs."""
+    staged(tasks)
+    ANSWERS["a.stager"] = NEXT
+
+    def reject() -> None:
+        """Reject the stage."""
+        raise Rejected("no")
+
+    forwarder.during = reject
+    tasks.update_one({"worker_id": ARGS["worker_id"]}, {"$unset": {"task.logs": ""}})
+    track(scheduled)
+    task = stored(tasks)["task"]
+    assert task["state"] == "COMPLETE"
+    assert "not started" in task["logs"][-1]["system_logs"][-1]
+
+
+def test_cancel_with_max_stages(
+    tasks: Collection[dict[str, Any]],
+    scheduled: list[dict[str, Any]],
+    host: PluginHost,
+    forwarded: SimpleNamespace,
+) -> None:
+    """A canceled task that a plugin wants to go on ends as `CANCELED`.
+
+    Also if it has as many stages as it may have.
+    """
+    staged(tasks)
+    ANSWERS["a.stager"] = NEXT
+    tasks.update_one(
+        {"worker_id": ARGS["worker_id"]},
+        {"$set": {"stages.number": 1, "tracking.cancel_requested": 1.0}},
+    )
+    track(scheduled)
+    assert not forwarded.requests
+    assert stored(tasks)["task"]["state"] == "CANCELED"
 
 
 @pytest.mark.parametrize(

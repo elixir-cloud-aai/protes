@@ -321,6 +321,9 @@ chain of polls. Their documents hold the field `stages`:
 - `finishing`: the remote identifier of the stage that a worker decided
   to finish the task with, so that no other run of its poll sends a next
   stage after it;
+- `end`: how that worker decided to finish it (whether as `CANCELED`, and
+  the system log of proTES that says why a stage wasn't started, if any), so
+  that other runs of the poll finish the task the same way;
 - `sending`: present only while a worker sends the next stage (name,
   number, time). If a worker was lost meanwhile, it is unknown whether the
   TES instance has that stage: after 300 seconds, the next poll ends the
