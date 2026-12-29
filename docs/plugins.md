@@ -555,8 +555,8 @@ plugins:
 ### Data placement (opt-in)
 
 The image also contains the data placement plugin of foca-plugins,
-`tes.data.placement` (distribution `foca-plugin-tes-data-placement`, since
-proTES 0.11.0; experimental), which is not enabled. It gives workflow
+`tes.data.placement` (distribution `foca-plugin-tes-data-placement`;
+experimental), which is not enabled. It gives workflow
 engines one **logical work dir** (a URL prefix, for example `s3://work/`)
 across the storage of several Nodes, and keeps a **location index**: it
 records at which Node's storage each output of a task was written (when a
@@ -766,8 +766,7 @@ The routing plugins are examples of plugins from
 foca-plugins; further ones need a derived image. To enable a plugin that the
 image contains, list it in `plugins.available` (installed is not enabled).
 The image also contains the carbon-aware routing plugins of the release
-train (`generic.routing.carbon` and `tes.routing.carbon`, since proTES
-0.11.0), and its data placement plugin (`tes.data.placement`, see [Data
+train (`generic.routing.carbon` and `tes.routing.carbon`), and its data placement plugin (`tes.data.placement`, see [Data
 placement](#data-placement-opt-in)), which are not enabled either. The
 image doesn't contain the train's Crypt4GH plugin (`tes.data.crypt4gh`).
 

@@ -1240,8 +1240,9 @@ label `carbon.intensity`, `settings` for `intensities`) and the time that
 it refers to (`carbon_intensity_time`: of a live value, the start of its
 15-minute interval, not when it was fetched; for `intensities`, their
 `intensities_time`; else `null`). Records of tasks that finished while
-estimates were off, or before proTES 0.11.0, have none, and count 0 in the
-sums (`energy_tasks` and `g_co2e_tasks` count the tasks with estimates).
+estimates were off, or before the upgrade [to version
+0.11.0](upgrading.md#to-version-0110), have none, and count 0 in the sums
+(`energy_tasks` and `g_co2e_tasks` count the tasks with estimates).
 
 #### Live carbon intensity
 
