@@ -158,6 +158,13 @@ db:
                 stages.usage.full: 1
               options:
                 "sparse": True
+            # Tasks in a final state whose logs and outputs, or whose event for
+            # plugins, are still missing (few, only for moments): the Celery
+            # workers find them to resume their tracking
+            - keys:
+                tracking.missing: 1
+              options:
+                "sparse": True
         # Provenance of tasks (see `docs/operations.md`): the builds of the
         # plugins and the default and preset pipelines that tasks ran
         # through, each stored once, by hash (`_id`); tasks refer to them

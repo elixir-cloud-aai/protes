@@ -23,6 +23,14 @@ later one stored (e.g., reopen a finished task). When a worker starts, and
 then periodically, the tracking of stored unfinished tasks that haven't
 been polled for long is resumed (:py:func:`task__resume_tracking`), e.g., of
 tasks whose polls the broker lost.
+
+A task in a final state may still miss its logs and outputs, or the event for
+plugins, if storing or sending them failed. The stored task says so
+(`MISSING_FIELD`, set in the same write as the state, and removed once nothing
+is missing): such a task is polled and resumed like an unfinished one, but its
+state never changes, and its backend is polled `MAX_LATE_POLLS` times at most.
+Tasks that earlier versions finished don't have the field, and aren't polled
+again.
 """
 
 from collections.abc import Callable
@@ -32,6 +40,7 @@ from http import HTTPStatus
 import logging
 from threading import Event, Thread
 import time
+from types import SimpleNamespace
 from typing import Any, NamedTuple
 from uuid import uuid4
 
@@ -59,12 +68,18 @@ from pro_tes.accounting import (
 )
 from pro_tes.celery_worker import celery
 from pro_tes.config_models import CustomConfig
-from pro_tes.events.source import notify_finished, pending
+from pro_tes.events.source import (
+    MISSING_EVENT,
+    MISSING_FIELD,
+    MISSING_RESULTS,
+    notify_finished,
+    pending,
+)
 from pro_tes.ga4gh.tes.backends import create_client
 from pro_tes.ga4gh.tes.models import TesState, TesTask, TesTaskLog
 from pro_tes.ga4gh.tes.states import States
 from pro_tes.stages import source as stages
-from pro_tes.stages.history import with_earlier_stages
+from pro_tes.stages.history import stored_logs, with_earlier_stages
 from pro_tes.utils.db import (
     TASK_COLLECTION,
     TASK_DB,
@@ -159,6 +174,13 @@ DISAGREED_POLL_FIELD = "tracking.disagreed_poll"
 # contradicts (so up to one more contradicted poll); then the final state of
 # the last poll is stored, so that the task still finishes
 MAX_DISAGREEMENTS = 5
+# Field of stored tasks with the number of runs of polls that found them in a
+# final state with something missing (`MISSING_FIELD`)
+LATE_POLLS_FIELD = "tracking.late_polls"
+# Number of these runs after which the backend isn't asked anymore; the intervals
+# between them double from `polling.wait` to `polling.max_wait` seconds (by
+# default, about an hour in total)
+MAX_LATE_POLLS = 12
 # Error codes of MongoDB for documents above its size limit
 TOO_LARGE_CODES = frozenset({10334, 17419})
 # Start of logs that were cut to the size limit, which keeps their end
@@ -208,10 +230,15 @@ class Claim(NamedTuple):
     Attributes:
         token: Token of the run.
         rerun: Whether a run of the same poll started before.
+        missing: What the task, in a final state, still misses, if anything
+            (cf. `MISSING_FIELD`).
+        late: Number of runs that found something missing, this one included.
     """
 
     token: str
     rerun: bool
+    missing: str | None = None
+    late: int = 0
 
 
 def _claim(
@@ -228,7 +255,9 @@ def _claim(
     the next poll (cf. :py:func:`_store_state`, :py:func:`_schedule`). The
     attempt of the poll is recorded as started (`STARTED_FIELD`), so that
     another delivery of it can tell whether it ran before; a retry of the poll
-    (cf. :py:func:`task__track_task_progress`) is another attempt.
+    (cf. :py:func:`task__track_task_progress`) is another attempt. A task whose
+    tracking ended is claimed only if a late poll finished it after all, and
+    something is still missing.
 
     Args:
         collection: Database collection of the tasks.
@@ -244,7 +273,13 @@ def _claim(
     token = uuid4().hex
     started = {"poll": poll, "attempt": attempt}
     before = collection.find_one_and_update(
-        {"worker_id": worker_id, POLL_FIELD: {"$in": [poll, previous]}},
+        {
+            "worker_id": worker_id,
+            "$or": [
+                {POLL_FIELD: {"$in": [poll, previous]}},
+                {POLL_FIELD: TRACKING_ENDED, MISSING_FIELD: {"$exists": True}},
+            ],
+        },
         {
             "$set": {
                 POLL_FIELD: poll,
@@ -253,14 +288,25 @@ def _claim(
                 STARTED_FIELD: started,
             }
         },
-        projection={STARTED_FIELD: True},
+        projection={STARTED_FIELD: True, MISSING_FIELD: True, LATE_POLLS_FIELD: True},
         return_document=ReturnDocument.BEFORE,
     )
     if before is None:
         return None
     # missing in tasks that no poll of this version claimed yet
-    rerun = (before.get("tracking") or {}).get("started") == started
-    return Claim(token=token, rerun=rerun)
+    tracking = before.get("tracking") or {}
+    rerun = tracking.get("started") == started
+    missing = tracking.get("missing")
+    if missing is None:
+        return Claim(token=token, rerun=rerun)
+    late = tracking.get("late_polls", 0) + 1
+    # counted before the backend is polled, so that the number of these polls is
+    # limited however they fail
+    collection.update_one(
+        {"worker_id": worker_id, CLAIM_FIELD: token},
+        {"$set": {LATE_POLLS_FIELD: late}},
+    )
+    return Claim(token=token, rerun=rerun, missing=missing, late=late)
 
 
 def _may_schedule(
@@ -280,7 +326,8 @@ def _may_schedule(
     Returns:
         Whether no other run claimed the tracking since, and the task is
         unfinished, recovered (cf. :py:func:`_unfinished_or_recovered`) or
-        `CANCELED` (stored so by earlier versions while the task still ran).
+        `CANCELED` (stored so by earlier versions while the task still ran),
+        or its logs and outputs are missing (`MISSING_RESULTS`).
     """
     document = collection.find_one(
         {
@@ -290,6 +337,7 @@ def _may_schedule(
             "$or": [
                 {"task.state": {"$nin": FINISHED_BY_POLLS}},
                 {FINISHED_AT_FIELD: {"$exists": True}},
+                {MISSING_FIELD: MISSING_RESULTS},
             ],
         },
         projection={"_id": True},
@@ -304,6 +352,7 @@ def _schedule(
     failures: int,
     unfinished: bool = False,
     gone: bool = False,
+    countdown: int | None = None,
 ) -> None:
     """Schedule the next poll of a task, and pass the tracking on to it.
 
@@ -326,6 +375,8 @@ def _schedule(
             contradicted (cf. :py:func:`_repoll_on_disagreement`).
         gone: Whether the backend answered that it no longer has the task
             (cf. :py:func:`_gone_timed_out`).
+        countdown: Seconds until the next poll; by default, those of
+            :py:func:`backoff`.
     """
     worker_id = kwargs["worker_id"]
     # not atomic with scheduling: a run that claims the tracking right after
@@ -342,7 +393,7 @@ def _schedule(
             "previous": kwargs["poll"],
             "failures": failures,
         },
-        countdown=backoff(failures),
+        countdown=backoff(failures) if countdown is None else countdown,
     )
     update: dict[str, Any] = {"$set": {POLL_FIELD: successor, FAILURES_FIELD: failures}}
     unset: dict[str, str] = {}
@@ -384,6 +435,7 @@ def _store_state(
     state: str,
     claim: str,
     keep_canceled: bool = True,
+    missing: str | None = None,
 ) -> bool:
     """Store the state of a task.
 
@@ -404,6 +456,9 @@ def _store_state(
             it is polled. Neither is a task whose tracking ended meanwhile
             (cf. :py:func:`_cancel_timed_out`), e.g., by another delivery of
             the poll.
+        missing: What the task still misses in this final state, if anything
+            (cf. `MISSING_FIELD`). With `MISSING_RESULTS`, nothing is stored
+            if the results are stored already.
 
     Returns:
         Whether the task has the state now; `False` if it was kept as it was.
@@ -416,11 +471,17 @@ def _store_state(
         query[POLL_FIELD] = {"$ne": TRACKING_ENDED}
     if state not in States.FINISHED:
         query["$or"] = _unfinished_or_recovered()
+    fields = {"task.state": state}
+    if missing is not None:
+        fields[MISSING_FIELD] = missing
+    if missing == MISSING_RESULTS:
+        # e.g., by a write whose answer was lost
+        query[MISSING_FIELD] = {"$ne": MISSING_EVENT}
     # a recovered task whose state a poll stored is no longer one, so the
     # final state that a poll stores is kept from then on
     result = collection.update_one(
         query,
-        {"$set": {"task.state": state}, "$unset": {FINISHED_AT_FIELD: ""}},
+        {"$set": fields, "$unset": {FINISHED_AT_FIELD: ""}},
     )
     if result.modified_count:
         logger.info("[%s] %s", worker_id, state)
@@ -834,7 +895,8 @@ def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) 
     """Store the final state, logs and outputs of a finished task without stages.
 
     All at once, as clients may read the logs once, right after the final
-    state.
+    state; with the mark that the event is still missing (cf. `MISSING_FIELD`).
+    A recovered task is no longer one (cf. :py:func:`_unfinished_or_recovered`).
 
     Args:
         db_client: Database connector of the task.
@@ -859,6 +921,8 @@ def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) 
         # the gateway tags of a task still being created) are kept
         db_client.upsert_fields_in_root_object(
             root="task",
+            fields={MISSING_FIELD: MISSING_EVENT},
+            unset=[FINISHED_AT_FIELD],
             state=str(task.state),
             **fields,
         )
@@ -1834,6 +1898,11 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0) -
         logger.debug("[%s] Tracked by another chain of polls", worker_id)
         return
     claim = claimed.token
+    if claimed.missing is not None and not _needs_backend(
+        collection=collection, worker_id=worker_id, claimed=claimed
+    ):
+        _finish_without_backend(collection=collection, kwargs=kwargs, claimed=claimed)
+        return
     if redelivered and not claimed.rerun:
         # e.g., reserved by a worker that returned it to the broker when it
         # shut down: nothing of it ran, so it is polled as if delivered first
@@ -1854,68 +1923,29 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0) -
         # retried by the Celery task; not a failed poll
         raise
     except Exception as exc:
-        gone = _backend_gone(exc)
-        if (
-            _deleted_after_cancel(
-                collection=collection, worker_id=worker_id, exc=exc, claim=claim
-            )
-            or _cancel_timed_out(
-                collection=collection, worker_id=worker_id, claim=claim
-            )
-            or (
-                gone
-                and _gone_timed_out(
-                    collection=collection,
-                    worker_id=worker_id,
-                    poll=kwargs["poll"],
-                    claim=claim,
-                )
-            )
-        ):
-            return
-        # also if the backend is no longer configured or discovered (for the
-        # time being), as the task may still run there
-        failures = kwargs["failures"] + 1
-        logger.warning(
-            "[%s] Poll %d of the task at its backend failed: %s",
-            worker_id,
-            failures,
-            error_text(exc),
-        )
-        attempts = get_custom_config(
-            CustomConfig
-        ).controllers.post_task.polling.attempts
-        if failures == attempts:
-            logger.error(
-                "[%s] %d consecutive polls failed; the state is unknown until"
-                " the backend answers again",
-                worker_id,
-                failures,
-            )
-        # also if `attempts` was lowered meanwhile
-        if failures >= attempts:
-            _store_state(
+        if claimed.missing is None:
+            _poll_failed(collection=collection, kwargs=kwargs, claim=claim, exc=exc)
+        else:
+            _finish_later(
                 collection=collection,
-                worker_id=worker_id,
-                state=TesState.UNKNOWN.value,
-                claim=claim,
+                kwargs=kwargs,
+                claimed=claimed,
+                reason=error_text(exc),
             )
-            # the time in a state starts again once the backend answers, so
-            # that an outage doesn't end the tracking of all its waiting tasks
-            collection.update_one(
-                {"worker_id": worker_id, CLAIM_FIELD: claim},
-                {"$unset": {STATE_FIELD: "", STATE_SINCE_FIELD: ""}},
-            )
-        _schedule(
-            collection=collection,
-            kwargs=kwargs,
-            claim=claim,
-            failures=failures,
-            gone=gone,
-        )
         return
 
     stored = db_client.get_document(projection={"_id": False, "task.state": True})
+    # the final state that the owner has seen never changes
+    if (claimed.missing is not None and response.state not in States.FINISHED) or (
+        claimed.missing == MISSING_RESULTS and response.state != stored.task.state
+    ):
+        _finish_later(
+            collection=collection,
+            kwargs=kwargs,
+            claimed=claimed,
+            reason=f"it reports the state {response.state}",
+        )
+        return
     if response.state not in States.FINISHED:
         _poll_unfinished(
             collection=collection,
@@ -1927,10 +1957,12 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0) -
         )
         return
     # the worker was lost after storing it, before the message was acknowledged:
-    # the view of this poll would replace the logs; not of a recovered task,
-    # whose state no poll stored (cf. :py:func:`_unfinished_or_recovered`)
+    # the view of this poll would replace the logs; not if they are missing, or of
+    # a recovered task, whose state no poll stored (cf.
+    # :py:func:`_unfinished_or_recovered`)
     if (
         redelivered
+        and claimed.missing != MISSING_RESULTS
         and response.state == stored.task.state
         and collection.find_one(
             {"worker_id": worker_id, FINISHED_AT_FIELD: {"$exists": True}},
@@ -1939,22 +1971,251 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0) -
         is None
     ):
         # the worker may have been lost before the plugins were told
-        if pending(collection=collection, worker_id=worker_id):
-            notify_finished(
-                collection=collection,
-                worker_id=worker_id,
-                response=response,
-                backend=kwargs["remote_host"],
-            )
+        _tell_finished(collection=collection, kwargs=kwargs, response=response)
         return
     _finish(
         collection=collection,
         db_client=db_client,
         cli=cli,
         kwargs=kwargs,
-        claim=claim,
+        claimed=claimed,
         response=response,
         redelivered=redelivered,
+    )
+
+
+def _poll_failed(
+    collection: Collection[dict[str, Any]],
+    kwargs: dict[str, Any],
+    claim: str,
+    exc: Exception,
+) -> None:
+    """Go on with an unfinished task whose backend didn't serve it.
+
+    The next poll is scheduled, unless the tracking of the task ends.
+
+    Args:
+        collection: Database collection of the tasks.
+        kwargs: Arguments of the poll (cf.
+            :py:func:`task__track_task_progress`).
+        claim: Token of the run of the poll (cf. :py:func:`_claim`).
+        exc: Error of the poll.
+    """
+    worker_id = kwargs["worker_id"]
+    gone = _backend_gone(exc)
+    if (
+        _deleted_after_cancel(
+            collection=collection, worker_id=worker_id, exc=exc, claim=claim
+        )
+        or _cancel_timed_out(collection=collection, worker_id=worker_id, claim=claim)
+        or (
+            gone
+            and _gone_timed_out(
+                collection=collection,
+                worker_id=worker_id,
+                poll=kwargs["poll"],
+                claim=claim,
+            )
+        )
+    ):
+        return
+    # also if the backend is no longer configured or discovered (for the
+    # time being), as the task may still run there
+    failures = kwargs["failures"] + 1
+    logger.warning(
+        "[%s] Poll %d of the task at its backend failed: %s",
+        worker_id,
+        failures,
+        error_text(exc),
+    )
+    attempts = get_custom_config(CustomConfig).controllers.post_task.polling.attempts
+    if failures == attempts:
+        logger.error(
+            "[%s] %d consecutive polls failed; the state is unknown until"
+            " the backend answers again",
+            worker_id,
+            failures,
+        )
+    # also if `attempts` was lowered meanwhile
+    if failures >= attempts:
+        _store_state(
+            collection=collection,
+            worker_id=worker_id,
+            state=TesState.UNKNOWN.value,
+            claim=claim,
+        )
+        # the time in a state starts again once the backend answers, so
+        # that an outage doesn't end the tracking of all its waiting tasks
+        collection.update_one(
+            {"worker_id": worker_id, CLAIM_FIELD: claim},
+            {"$unset": {STATE_FIELD: "", STATE_SINCE_FIELD: ""}},
+        )
+    _schedule(
+        collection=collection,
+        kwargs=kwargs,
+        claim=claim,
+        failures=failures,
+        gone=gone,
+    )
+
+
+def _tell_finished(
+    collection: Collection[dict[str, Any]],
+    kwargs: dict[str, Any],
+    response: Any,
+    last: bool = False,
+) -> None:
+    """Tell the plugins that a task finished, unless they were told already.
+
+    Once its final state is stored (cf. :py:mod:`pro_tes.events`). Then nothing
+    is missing anymore (`MISSING_FIELD`).
+
+    Args:
+        collection: Database collection of the tasks.
+        kwargs: Arguments of the poll (cf.
+            :py:func:`task__track_task_progress`).
+        response: The finished task, as served by its backend.
+        last: Whether to give up if MongoDB can be reached, but fails otherwise
+            (e.g., as rights are missing), rather than to have the poll retried.
+
+    Raises:
+        pymongo.errors.PyMongoError: MongoDB failed; the poll is retried.
+    """
+    worker_id = kwargs["worker_id"]
+    if pending(collection=collection, worker_id=worker_id):
+        try:
+            notify_finished(
+                collection=collection,
+                worker_id=worker_id,
+                response=response,
+                backend=kwargs["remote_host"],
+            )
+        except PyMongoError as exc:
+            if not last or isinstance(exc, ConnectionFailure):
+                raise
+            logger.exception("[%s] Plugins not told that the task finished", worker_id)
+    collection.update_one(
+        {"worker_id": worker_id, MISSING_FIELD: {"$exists": True}},
+        {"$unset": {MISSING_FIELD: "", LATE_POLLS_FIELD: ""}},
+    )
+
+
+def _needs_backend(
+    collection: Collection[dict[str, Any]], worker_id: str, claimed: Claim
+) -> bool:
+    """Check whether what a finished task still misses may need its backend.
+
+    Args:
+        collection: Database collection of the tasks.
+        worker_id: Worker identifier of the task.
+        claimed: Claim of the run of the poll, with what is missing.
+
+    Returns:
+        Whether its logs and outputs are missing, or a plugin may still judge the
+        logs of a task with stages (cf.
+        :py:func:`pro_tes.stages.source.finished`); not after `MAX_LATE_POLLS`
+        polls.
+    """
+    if claimed.late > MAX_LATE_POLLS:
+        return False
+    return claimed.missing == MISSING_RESULTS or (
+        collection.find_one(
+            {"worker_id": worker_id, f"{stages.END_FIELD}.judged": False},
+            projection={"_id": True},
+        )
+        is not None
+    )
+
+
+def _poll_for_results(
+    collection: Collection[dict[str, Any]], kwargs: dict[str, Any], claimed: Claim
+) -> bool:
+    """Poll a finished task again if its logs and outputs are still missing.
+
+    Args:
+        collection: Database collection of the tasks.
+        kwargs: Arguments of the poll (cf.
+            :py:func:`task__track_task_progress`).
+        claimed: Claim of the run of the poll.
+
+    Returns:
+        Whether it is polled again: not after `MAX_LATE_POLLS` polls, or if only
+        the event is missing.
+    """
+    if claimed.missing != MISSING_RESULTS or claimed.late >= MAX_LATE_POLLS:
+        return False
+    _schedule(
+        collection=collection,
+        kwargs=kwargs,
+        claim=claimed.token,
+        failures=kwargs["failures"],
+        countdown=interval(doublings=claimed.late),
+    )
+    return True
+
+
+def _finish_later(
+    collection: Collection[dict[str, Any]],
+    kwargs: dict[str, Any],
+    claimed: Claim,
+    reason: str,
+) -> None:
+    """Go on with a finished task that its backend doesn't serve as finished.
+
+    Args:
+        collection: Database collection of the tasks.
+        kwargs: Arguments of the poll (cf.
+            :py:func:`task__track_task_progress`).
+        claimed: Claim of the run of the poll, with what is missing.
+        reason: Why the answer of the backend can't be used.
+    """
+    logger.warning(
+        "[%s] Poll %d of the finished task, for its %s, failed: %s",
+        kwargs["worker_id"],
+        claimed.late,
+        claimed.missing,
+        reason,
+    )
+    if not _poll_for_results(collection=collection, kwargs=kwargs, claimed=claimed):
+        _finish_without_backend(collection=collection, kwargs=kwargs, claimed=claimed)
+
+
+def _finish_without_backend(
+    collection: Collection[dict[str, Any]], kwargs: dict[str, Any], claimed: Claim
+) -> None:
+    """Tell the plugins that a task finished, from what is stored of it.
+
+    Its logs and outputs are given up if they are still missing: the task keeps
+    its final state.
+
+    Args:
+        collection: Database collection of the tasks.
+        kwargs: Arguments of the poll (cf.
+            :py:func:`task__track_task_progress`).
+        claimed: Claim of the run of the poll, with what is missing.
+    """
+    worker_id = kwargs["worker_id"]
+    document = collection.find_one(
+        {"worker_id": worker_id}, projection={"task.state": True, "task.logs": True}
+    )
+    task = (document or {}).get("task") or {}
+    logs = task.get("logs")
+    if claimed.missing == MISSING_RESULTS:
+        # those stored have only the times of proTES, which aren't the task's
+        logs = None
+        logger.error(
+            "[%s] Logs and outputs of the finished task not stored: given up"
+            " after %d polls",
+            worker_id,
+            claimed.late,
+        )
+    # the event has the values of the record
+    _move_usage(collection=collection, worker_id=worker_id)
+    _tell_finished(
+        collection=collection,
+        kwargs=kwargs,
+        response=SimpleNamespace(state=task.get("state"), logs=stored_logs(logs)),
+        last=claimed.late >= MAX_LATE_POLLS,
     )
 
 
@@ -2072,7 +2333,7 @@ def _finish(
     db_client: DbDocumentConnector,
     cli: Any,
     kwargs: dict[str, Any],
-    claim: str,
+    claimed: Claim,
     response: Any,
     redelivered: bool,
 ) -> None:
@@ -2084,7 +2345,7 @@ def _finish(
         cli: Client of the backend.
         kwargs: Arguments of the poll (cf.
             :py:func:`task__track_task_progress`).
-        claim: Token of the run of the poll (cf. :py:func:`_claim`).
+        claimed: Claim of the run of the poll.
         response: Task as served in the view of the poll, in a final state.
         redelivered: Whether the broker delivers the poll again after a run of
             it started (cf. :py:func:`_claim`).
@@ -2093,10 +2354,12 @@ def _finish(
         ValueError: The task has no logs.
     """
     worker_id = kwargs["worker_id"]
+    claim = claimed.token
     # not if the poll started before: getting the logs may have cost its worker
-    # (e.g., out of memory), which must not keep the task from finishing
+    # (e.g., out of memory), which must not keep the task from finishing; but if
+    # an earlier run got past them, and only couldn't store them
     got_full = False
-    if redelivered:
+    if redelivered and claimed.missing != MISSING_RESULTS:
         # a poll that counted a contradicted final state, and was lost before
         # the next poll took over, is polled again, without the view `FULL`
         disagreed = _counted(collection=collection, kwargs=kwargs)
@@ -2113,8 +2376,12 @@ def _finish(
             # view `FULL`
             got_full = full is not response
             response = full
-    if disagreed and _repoll_on_disagreement(
-        collection=collection, kwargs=kwargs, claim=claim, state=response.state
+    if disagreed and (
+        _repoll_on_disagreement(
+            collection=collection, kwargs=kwargs, claim=claim, state=response.state
+        )
+        if claimed.missing is None
+        else _poll_for_results(collection=collection, kwargs=kwargs, claimed=claimed)
     ):
         return
     # before a stage plugin hides executor logs (cf. :py:mod:`pro_tes.stages`)
@@ -2153,13 +2420,7 @@ def _finish(
             full=got_full,
         )
     logger.info("[%s] %s", worker_id, response.state)
-    # once the final state is stored (cf. :py:mod:`pro_tes.events`)
-    notify_finished(
-        collection=collection,
-        worker_id=worker_id,
-        response=response,
-        backend=kwargs["remote_host"],
-    )
+    _tell_finished(collection=collection, kwargs=kwargs, response=response)
 
 
 def _store_without_stages(
@@ -2187,13 +2448,6 @@ def _store_without_stages(
         ValueError: The task has no logs.
     """
     worker_id = kwargs["worker_id"]
-    # a poll stores the final state of a recovered task (cf.
-    # :py:func:`_unfinished_or_recovered`): kept from now on, also while it is
-    # stored, so that no unfinished state replaces it meanwhile
-    collection.update_one(
-        {"worker_id": worker_id, FINISHED_AT_FIELD: {"$exists": True}},
-        {"$unset": {FINISHED_AT_FIELD: ""}},
-    )
     if get_custom_config(CustomConfig).accounting.enabled:
         _record_usage(
             collection=collection,
@@ -2208,22 +2462,21 @@ def _store_without_stages(
         # (another delivery of the poll skips the view `FULL`)
         _store_final(db_client=db_client, worker_id=worker_id, response=response)
     except Exception as exc:
+        # if MongoDB failed, a later poll stores the logs and outputs; after other
+        # errors (e.g., a task without logs), it couldn't either
+        retried = isinstance(exc, INFRASTRUCTURE_ERRORS)
         stored = _store_state(
             collection=collection,
             worker_id=worker_id,
             state=str(response.state),
             claim=claim,
             keep_canceled=False,
+            missing=MISSING_RESULTS if retried else MISSING_EVENT,
         )
-        # e.g., a task without logs; a retried poll tells the plugins itself,
-        # and so does the poll that took over from a stale one
-        if stored and not isinstance(exc, INFRASTRUCTURE_ERRORS):
-            notify_finished(
-                collection=collection,
-                worker_id=worker_id,
-                response=response,
-                backend=kwargs["remote_host"],
-            )
+        # a retried poll tells the plugins itself, and so does the poll that took
+        # over from a stale one
+        if stored and not retried:
+            _tell_finished(collection=collection, kwargs=kwargs, response=response)
         raise
 
 
@@ -2252,32 +2505,33 @@ def task__track_task_progress(
     `FULL`, unless the poll is delivered again after a run of it started.
     A poll delivered again that never started (e.g., returned unstarted by a
     worker that shut down) gets the view as usual. The final state, logs and
-    outputs are stored together, and tracking ends; if the view `FULL` has another
-    state, the task is polled again first (up to `MAX_DISAGREEMENTS` times,
-    see :py:func:`_repoll_on_disagreement`). Failed polls are retried, also if
-    the backend is not (or no longer) configured or discovered; after
-    `polling.attempts` consecutive failures, the state is set to `UNKNOWN`
-    (the task may still run at its backend), and polls back off (see
-    :py:func:`backoff`) until the backend answers again. A task being canceled
-    stays `CANCELING` meanwhile, unless its backend answers that it no longer
-    has the task (`404`): then it is `CANCELED`, and tracking ends; after
+    outputs are stored together, and tracking ends (if MongoDB fails meanwhile,
+    once later polls stored and sent what is missing, cf. `MISSING_FIELD`); if
+    the view `FULL` has another state, the task is polled again first (up to
+    `MAX_DISAGREEMENTS` times, see :py:func:`_repoll_on_disagreement`). Failed polls
+    are retried, also if the backend is not (or no longer) configured or
+    discovered; after `polling.attempts` consecutive failures, the state is set
+    to `UNKNOWN` (the task may still run at its backend), and polls back off
+    (see :py:func:`backoff`) until the backend answers again. A task being
+    canceled stays `CANCELING` meanwhile, unless its backend answers that it no
+    longer has the task (`404`): then it is `CANCELED`, and tracking ends; after
     `polling.max_cancel_time` seconds, it is `SYSTEM_ERROR`, and tracking ends
     too. Other unfinished tasks are `SYSTEM_ERROR`, and tracking ends, once
     their backend has answered for more than `polling.max_gone_time` seconds
-    that it no longer has them (`404`, `410`; any other answer resets the
-    time), and so are tasks that their backend has reported as `QUEUED` or
+    that it no longer has them (`404`, `410`; any other answer resets the time),
+    and so are tasks that their backend has reported as `QUEUED` or
     `INITIALIZING` for more than `polling.max_queued_time` or
-    `polling.max_initializing_time` seconds in a row, which are canceled
-    there too, or are `CANCELING` (as above) if that cancel fails (see
-    :py:func:`_stuck_timed_out`). Polls that fail because
-    MongoDB is unavailable are retried, with the same arguments, after up to
-    `polling.max_wait` seconds, until it is available again; polls that fail
-    because the broker is unavailable go back to it. Each run of a poll claims
-    the tracking with a token of its own, and
-    a stale run (e.g., delivered again after `consumer_timeout` while it still
-    ran) stores no unfinished state, ends no tracking and schedules no poll
-    once a later run has claimed it (see :py:func:`_claim`); it may still store
-    a final state with its logs, which don't change at the backend.
+    `polling.max_initializing_time` seconds in a row, which are canceled there
+    too, or are `CANCELING` (as above) if that cancel fails (see
+    :py:func:`_stuck_timed_out`). Polls that fail because MongoDB is unavailable
+    are retried, with the same arguments, after up to `polling.max_wait`
+    seconds, until it is available again; polls that fail because the broker is
+    unavailable go back to it. Each run of a poll claims the tracking with a
+    token of its own, and a stale run (e.g., delivered again after
+    `consumer_timeout` while it still ran) stores no unfinished state, ends no
+    tracking and schedules no poll once a later run has claimed it (see
+    :py:func:`_claim`); it may still store a final state with its logs, which
+    don't change at the backend.
 
     proTES authenticates at the TES service as configured for it (see
     :py:mod:`pro_tes.ga4gh.tes.backends`), with fresh credentials for each
@@ -2346,9 +2600,10 @@ def task__track_task_progress(
 
 @celery.task(name="tasks.resume_tracking", ignore_result=True, acks_late=True)
 def task__resume_tracking() -> int:
-    """Resume the tracking of stored unfinished tasks not polled for long.
+    """Resume the tracking of stored tasks not polled for long.
 
-    That is, of tasks with an unfinished state and a remote identifier
+    That is, of tasks with an unfinished state, or whose logs and outputs or
+    event are still missing (`MISSING_FIELD`), and with a remote identifier
     (`tes_endpoint.task_id`; tasks stored by earlier versions may not have
     one) that no poll claimed in the last `STALE_FACTOR` times
     `polling.max_wait` seconds, or ever; new tasks count as polled when their
@@ -2373,16 +2628,23 @@ def task__resume_tracking() -> int:
     _stamp_earlier_cancels(collection=collection)
     _fail_ended(collection=collection)
     _move_usages(collection=collection)
+    not_polled = [
+        {POLLED_AT_FIELD: {"$exists": False}},
+        {POLLED_AT_FIELD: {"$lt": stale}},
+    ]
     query = {
-        "task.state": {"$in": States.UNFINISHED},
         "tes_endpoint.host": {"$nin": ["", None]},
         "tes_endpoint.task_id": {"$type": "string"},
-        # also if a worker of an earlier version stored a state over the end
-        # since
-        POLL_FIELD: {"$ne": TRACKING_ENDED},
+        # each found by an index
         "$or": [
-            {POLLED_AT_FIELD: {"$exists": False}},
-            {POLLED_AT_FIELD: {"$lt": stale}},
+            {
+                "task.state": {"$in": States.UNFINISHED},
+                # also if a worker of an earlier version stored a state over the
+                # end since
+                POLL_FIELD: {"$ne": TRACKING_ENDED},
+                "$or": not_polled,
+            },
+            {MISSING_FIELD: {"$exists": True}, "$or": not_polled},
         ],
     }
     resumed = 0
@@ -2410,7 +2672,7 @@ def task__resume_tracking() -> int:
             {"$set": {POLL_FIELD: poll}},
         )
         resumed += 1
-    logger.info("Resumed the tracking of %d unfinished tasks", resumed)
+    logger.info("Resumed the tracking of %d tasks", resumed)
     return resumed
 
 

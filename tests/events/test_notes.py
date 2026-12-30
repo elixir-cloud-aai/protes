@@ -362,6 +362,8 @@ def test_notes_replaced_on_redelivery(
     run()
     Noting.ANSWER = {"grade": "D"}
     Other.ANSWER = [1]
+    # as if MongoDB failed right after the plugins were called
+    tasks.update_one({}, {"$unset": {source.NOTIFIED_FIELD: ""}})
     run()
     assert notes() == {
         "generic.metrics.label": {"grade": "D"},
@@ -374,6 +376,7 @@ def test_notes_replaced_on_redelivery(
         "other",
     ]
     Noting.ANSWER = None
+    tasks.update_one({}, {"$unset": {source.NOTIFIED_FIELD: ""}})
     run()
     assert notes() == {"other": {"other": True}}
 

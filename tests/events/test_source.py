@@ -360,17 +360,31 @@ def test_at_least_once_after_lost_worker(
     assert len(events(got)) == 1
 
 
-def test_retried_poll_delivers_again(
+def test_not_told_twice(
     tasks: Collection[dict[str, Any]],
     client_class: type[FakeClient],
     host: PluginHost,
     got: list[tuple[str, TaskFinished, Store]],
 ) -> None:
-    """A poll run again (e.g., retried) may deliver the event again.
+    """A poll run again once the plugins were told doesn't tell them again."""
+    run()
+    run()
+    assert [event.task_id for event in events(got)] == [TASK_ID]
 
-    Delivery is at least once: plugins must be idempotent.
+
+def test_told_again_if_not_marked(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    host: PluginHost,
+    got: list[tuple[str, TaskFinished, Store]],
+) -> None:
+    """A poll run again tells the plugins again if they weren't marked as told.
+
+    E.g., as MongoDB failed right after they were called. Delivery is at least
+    once: plugins must be idempotent.
     """
     run()
+    tasks.update_one({}, {"$unset": {source.NOTIFIED_FIELD: ""}})
     run()
     assert [event.task_id for event in events(got)] == [TASK_ID, TASK_ID]
 
