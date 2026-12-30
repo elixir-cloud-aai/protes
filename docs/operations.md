@@ -274,9 +274,10 @@ states, ends the tracking (after `max_gone_time` or `max_cancel_time`, or
 as the TES instance deleted a task being canceled) and
 schedules the next poll, so that a stale run doesn't write over the state
 that the later run stored (e.g., reopen a task that it finished). A stale
-run that gets the final state of the task still stores it with its logs
-(final states don't change at the TES instance); no poll is scheduled after
-that (except for tasks that versions before 0.6.0 stored as `CANCELED`, and
+run that gets the final state of the task still stores it with its logs,
+unless the later run finished the task: then it changes neither the state nor
+the usage record, and only replaces the logs if it got the same state, and
+its logs are those of the view `FULL`. No poll is scheduled after that (except for tasks that versions before 0.6.0 stored as `CANCELED`, and
 those whose [logs couldn't be stored](#unfinished-ends-of-tasks)). A
 stale run that checks its token just before the later run claims the
 tracking may still leave one more poll, which finds nothing new to store.
@@ -318,8 +319,12 @@ that, the worker gives up:
   are missing), it logs `Plugins not told that the task finished`. The logs and
   outputs are stored.
 
+These limits are counted in MongoDB. If it refuses all writes to the tasks (for
+example, as rights are missing), nothing can be counted: polls are then retried,
+with backoff up to `polling.max_wait` seconds, until it accepts them again.
+
 When nothing is missing anymore, `tracking.done` replaces both fields, and no
-poll changes the task again. To find the tasks whose end isn't complete yet:
+new poll changes the task again. To find the tasks whose end isn't complete yet:
 
 ```javascript
 db.tasks.find(

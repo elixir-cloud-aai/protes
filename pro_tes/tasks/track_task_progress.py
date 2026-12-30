@@ -301,17 +301,26 @@ def _claim(
     # missing in tasks that no poll of this version claimed yet
     tracking = before.get("tracking") or {}
     rerun = tracking.get("started") == started
-    missing = tracking.get("missing")
-    if missing is None:
+    if tracking.get("missing") is None:
         return Claim(token=token, rerun=rerun)
-    late = tracking.get("late_polls", 0) + 1
     # counted before the backend is polled, so that the number of these polls is
-    # limited however they fail
-    collection.update_one(
-        {"worker_id": worker_id, CLAIM_FIELD: token},
-        {"$set": {LATE_POLLS_FIELD: late}},
+    # limited however they fail; each run gets a number of its own
+    counted = collection.find_one_and_update(
+        {"worker_id": worker_id, MISSING_FIELD: {"$exists": True}},
+        {"$inc": {LATE_POLLS_FIELD: 1}},
+        projection={MISSING_FIELD: True, LATE_POLLS_FIELD: True},
+        return_document=ReturnDocument.AFTER,
     )
-    return Claim(token=token, rerun=rerun, missing=missing, late=late)
+    if counted is None:
+        # another run did the rest since
+        return None
+    tracking = counted["tracking"]
+    return Claim(
+        token=token,
+        rerun=rerun,
+        missing=tracking["missing"],
+        late=tracking["late_polls"],
+    )
 
 
 def _may_schedule(
@@ -901,7 +910,32 @@ def _final_task(
     return document.task
 
 
-def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) -> None:
+def _storable(state: str, full: bool) -> dict[str, Any]:
+    """Get the conditions under which a run may store a final state with its logs.
+
+    Another run may have stored one since this one started. Its owner may have
+    seen that state, so it never changes; its logs are only replaced by those of
+    the view `FULL`, which it may lack.
+
+    Args:
+        state: Final state to store.
+        full: Whether the task was served in the view `FULL`.
+
+    Returns:
+        Conditions of the stored task.
+    """
+    conditions: list[dict[str, Any]] = [
+        {MISSING_FIELD: {"$exists": False}, DONE_FIELD: {"$exists": False}},
+        {MISSING_FIELD: MISSING_RESULTS, "task.state": state},
+    ]
+    if full:
+        conditions.append({"task.state": state})
+    return {"$or": conditions}
+
+
+def _store_final(
+    db_client: DbDocumentConnector, worker_id: str, response: Any, full: bool
+) -> bool:
     """Store the final state, logs and outputs of a finished task without stages.
 
     All at once, as clients may read the logs once, right after the final
@@ -912,11 +946,17 @@ def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) 
         db_client: Database connector of the task.
         worker_id: Worker identifier of the task.
         response: Task as served by its backend.
+        full: Whether the task was served in the view `FULL`.
+
+    Returns:
+        Whether it is stored: not if another run stored the end of the task
+        since (cf. :py:func:`_storable`).
 
     Raises:
         ValueError: The task has no logs.
     """
     task = _final_task(db_client, worker_id, response)
+    state = str(task.state)
 
     def store(fields: dict[str, Any]) -> bool:
         """Store the state with these fields of the task.
@@ -925,24 +965,24 @@ def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) 
             fields: Fields.
 
         Returns:
-            `True`.
+            Whether the task matched the conditions.
         """
+        unset = [FINISHED_AT_FIELD, DONE_FIELD, *([] if fields else OWN_TIMES)]
         # only the fields tracked, so that fields written meanwhile (e.g.,
         # the gateway tags of a task still being created) are kept
-        db_client.upsert_fields_in_root_object(
-            root="task",
-            fields={MISSING_FIELD: MISSING_EVENT},
-            unset=[
-                FINISHED_AT_FIELD,
-                DONE_FIELD,
-                *([] if "logs" in fields else OWN_TIMES),
-            ],
-            state=str(task.state),
-            **fields,
+        return db_client.update_if(
+            _storable(state, full),
+            {
+                "$set": {
+                    "task.state": state,
+                    MISSING_FIELD: MISSING_EVENT,
+                    **{f"task.{name}": value for name, value in fields.items()},
+                },
+                "$unset": dict.fromkeys(unset, ""),
+            },
         )
-        return True
 
-    _store_within_limit(store, worker_id, task)
+    return _store_within_limit(store, worker_id, task)
 
 
 def _store_end(
@@ -1007,8 +1047,12 @@ def _store_end(
             Whether the task matched the query.
         """
         fields = {**update["$set"], **values}
+        unset = update["$unset"]
+        if done.logs and "task.logs" not in values:
+            # none could be stored, so those that proTES created stay
+            unset = {**unset, **dict.fromkeys(OWN_TIMES, "")}
         try:
-            return db_client.update_if(query, {**update, "$set": fields})
+            return db_client.update_if(query, {"$set": fields, "$unset": unset})
         except Exception as exc:
             end = fields[stages.END_FIELD]
             if values or not end["keep"] or not _refused(exc):
@@ -1017,7 +1061,7 @@ def _store_end(
         # to keep, the task ends, and later runs show none
         logger.error("[%s] Executor logs to keep not stored: too many", worker_id)
         fields[stages.END_FIELD] = {**end, "keep": []}
-        return db_client.update_if(query, {**update, "$set": fields})
+        return db_client.update_if(query, {"$set": fields, "$unset": unset})
 
     if not done.logs:
         return store({})
@@ -1901,7 +1945,14 @@ def _poll(kwargs: dict[str, Any], redelivered: bool = False, attempt: int = 0) -
     if redelivered or attempt:
         # an earlier run may have been lost right after it finished the task;
         # also if the tracking ended, or the backend doesn't answer now
-        _move_usage(collection=collection, worker_id=worker_id)
+        try:
+            _move_usage(collection=collection, worker_id=worker_id)
+        except ConnectionFailure:
+            raise
+        except PyMongoError:
+            # refused (e.g., as rights are missing): not retried forever here, as
+            # these runs aren't counted; the resume of the tracking tries again
+            logger.exception("[%s] Usage of the finished task not moved", worker_id)
     claimed = _claim(
         collection=collection,
         worker_id=worker_id,
@@ -2079,7 +2130,6 @@ def _tell_finished(
     kwargs: dict[str, Any],
     response: Any,
     missing: str = MISSING_EVENT,
-    last: bool = False,
 ) -> None:
     """Tell the plugins that a task finished, unless they were told already.
 
@@ -2094,25 +2144,29 @@ def _tell_finished(
         missing: What the task may still miss: the event, or also the results if
             they are given up. If it misses something else (e.g., another run
             couldn't store the results), it isn't done.
-        last: Whether to give up if MongoDB can be reached, but fails otherwise
-            (e.g., as rights are missing), rather than to have the poll retried.
 
     Raises:
         pymongo.errors.PyMongoError: MongoDB failed; the poll is retried.
     """
     worker_id = kwargs["worker_id"]
     if pending(collection=collection, worker_id=worker_id):
-        try:
-            notify_finished(
-                collection=collection,
-                worker_id=worker_id,
-                response=response,
-                backend=kwargs["remote_host"],
-            )
-        except PyMongoError as exc:
-            if not last or isinstance(exc, ConnectionFailure):
-                raise
-            logger.exception("[%s] Plugins not told that the task finished", worker_id)
+        notify_finished(
+            collection=collection,
+            worker_id=worker_id,
+            response=response,
+            backend=kwargs["remote_host"],
+        )
+    _end(collection=collection, worker_id=worker_id, missing=missing)
+
+
+def _end(collection: Collection[dict[str, Any]], worker_id: str, missing: str) -> None:
+    """Mark a finished task as done (`DONE_FIELD`), so that no poll claims it.
+
+    Args:
+        collection: Database collection of the tasks.
+        worker_id: Worker identifier of the task.
+        missing: What the task may still miss (cf. :py:func:`_tell_finished`).
+    """
     collection.update_one(
         {"worker_id": worker_id, MISSING_FIELD: missing},
         {
@@ -2208,37 +2262,72 @@ def _finish_without_backend(
     """Tell the plugins that a task finished, from what is stored of it.
 
     Its logs and outputs are given up if they are still missing: the task keeps
-    its final state.
+    its final state. So is the event after `MAX_LATE_POLLS` polls, if MongoDB can
+    be reached, but refuses what it needs (e.g., as rights are missing).
 
     Args:
         collection: Database collection of the tasks.
         kwargs: Arguments of the poll (cf.
             :py:func:`task__track_task_progress`).
         claimed: Claim of the run of the poll, with what is missing.
+
+    Raises:
+        pymongo.errors.PyMongoError: MongoDB failed; the poll is retried.
     """
     worker_id = kwargs["worker_id"]
+    try:
+        _tell_from_stored(collection=collection, kwargs=kwargs, late=claimed.late)
+    except ConnectionFailure:
+        raise
+    except PyMongoError:
+        if claimed.late < MAX_LATE_POLLS:
+            raise
+        logger.exception("[%s] Plugins not told that the task finished", worker_id)
+        _end(
+            collection=collection,
+            worker_id=worker_id,
+            missing=claimed.missing or MISSING_EVENT,
+        )
+
+
+def _tell_from_stored(
+    collection: Collection[dict[str, Any]], kwargs: dict[str, Any], late: int
+) -> None:
+    """Tell the plugins that a task finished (cf. `_finish_without_backend`).
+
+    Args:
+        collection: Database collection of the tasks.
+        kwargs: Arguments of the poll (cf.
+            :py:func:`task__track_task_progress`).
+        late: Number of runs that found something missing.
+    """
+    worker_id = kwargs["worker_id"]
+    # what is missing now: another run may have stored the results since
     document = collection.find_one(
-        {"worker_id": worker_id}, projection={"task.state": True, "task.logs": True}
+        {"worker_id": worker_id, MISSING_FIELD: {"$exists": True}},
+        projection={"task.state": True, "task.logs": True, MISSING_FIELD: True},
     )
-    task = (document or {}).get("task") or {}
+    if document is None:
+        return
+    task = document["task"]
+    missing = document["tracking"]["missing"]
     logs = task.get("logs")
-    if claimed.missing == MISSING_RESULTS:
+    if missing == MISSING_RESULTS:
         # those stored have only the times of proTES, which aren't the task's
         logs = None
         logger.error(
             "[%s] Logs and outputs of the finished task not stored: given up"
             " after %d polls",
             worker_id,
-            claimed.late,
+            late,
         )
     # the event has the values of the record
     _move_usage(collection=collection, worker_id=worker_id)
     _tell_finished(
         collection=collection,
         kwargs=kwargs,
-        response=SimpleNamespace(state=task.get("state"), logs=stored_logs(logs)),
-        missing=claimed.missing or MISSING_EVENT,
-        last=claimed.late >= MAX_LATE_POLLS,
+        response=SimpleNamespace(state=task["state"], logs=stored_logs(logs)),
+        missing=missing,
     )
 
 
@@ -2432,16 +2521,17 @@ def _finish(
         # stored already, all at once (cf. :py:func:`_store_end`)
         response = outcome.response
         _move_usage(collection=collection, worker_id=worker_id)
-    else:
-        _store_without_stages(
-            collection=collection,
-            db_client=db_client,
-            cli=cli,
-            kwargs=kwargs,
-            claim=claim,
-            response=response,
-            full=got_full,
-        )
+    elif not _store_without_stages(
+        collection=collection,
+        db_client=db_client,
+        cli=cli,
+        kwargs=kwargs,
+        claim=claim,
+        response=response,
+        full=got_full,
+    ):
+        logger.debug("[%s] Finished by another run of the poll", worker_id)
+        return
     logger.info("[%s] %s", worker_id, response.state)
     _tell_finished(collection=collection, kwargs=kwargs, response=response)
 
@@ -2454,7 +2544,7 @@ def _store_without_stages(
     claim: str,
     response: Any,
     full: bool,
-) -> None:
+) -> bool:
     """Store a finished task that has no stages, and its usage record before.
 
     Args:
@@ -2467,10 +2557,18 @@ def _store_without_stages(
         response: Task as served by its backend, in a final state.
         full: Whether the task was served in the view `FULL`.
 
+    Returns:
+        Whether it is stored: not if another run stored the end of the task
+        since (cf. :py:func:`_storable`); then nothing is.
+
     Raises:
         ValueError: The task has no logs.
     """
     worker_id = kwargs["worker_id"]
+    # checked again when it is stored; here, for its usage record
+    query = {"worker_id": worker_id, **_storable(str(response.state), full)}
+    if collection.find_one(query, projection={"_id": True}) is None:
+        return False
     if get_custom_config(CustomConfig).accounting.enabled:
         _record_usage(
             collection=collection,
@@ -2480,10 +2578,11 @@ def _store_without_stages(
             full=full,
         )
     try:
-        # also by a stale run of the poll (cf. :py:func:`_claim`): final
-        # states don't change at the backend, and its logs may be fuller
-        # (another delivery of the poll skips the view `FULL`)
-        _store_final(db_client=db_client, worker_id=worker_id, response=response)
+        # also by a stale run of the poll (cf. :py:func:`_claim`): its logs may
+        # be fuller (another delivery of the poll skips the view `FULL`)
+        return _store_final(
+            db_client=db_client, worker_id=worker_id, response=response, full=full
+        )
     except Exception as exc:
         # if MongoDB failed, a later poll stores the logs and outputs; after other
         # errors (e.g., a task without logs), it couldn't either

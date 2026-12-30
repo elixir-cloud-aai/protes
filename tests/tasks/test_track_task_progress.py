@@ -391,19 +391,20 @@ def test_full_logs_with_final_state(
     Clients that wait for it may read the logs once, right after it.
     """
     seen: list[str] = []
-    upsert = DbDocumentConnector.upsert_fields_in_root_object
+    update_if = DbDocumentConnector.update_if
 
-    def writes(self: DbDocumentConnector, **kwargs: Any) -> Any:
+    def writes(self: DbDocumentConnector, query: Any, update: Any) -> bool:
         """Check the state before the write, which has it and the logs."""
         document = tasks.find_one({"worker_id": ARGS["worker_id"]})
         assert document is not None
         assert document["task"]["state"] == "QUEUED"
-        assert kwargs["state"] == "COMPLETE"
-        assert kwargs["logs"][0]["logs"][0]["stdout"] == "out"
-        assert kwargs["logs"][0]["system_logs"] == ["node failed"]
-        return upsert(self, **kwargs)
+        fields = update["$set"]
+        assert fields["task.state"] == "COMPLETE"
+        assert fields["task.logs"][0]["logs"][0]["stdout"] == "out"
+        assert fields["task.logs"][0]["system_logs"] == ["node failed"]
+        return update_if(self, query, update)
 
-    monkeypatch.setattr(DbDocumentConnector, "upsert_fields_in_root_object", writes)
+    monkeypatch.setattr(DbDocumentConnector, "update_if", writes)
 
     def record() -> None:
         """Record the stored state when the logs are requested."""
@@ -440,19 +441,19 @@ def too_large(monkeypatch: pytest.MonkeyPatch) -> Callable[[Exception, int], Non
     Returns:
         Function to set the error, and the number of attempts that fail.
     """
-    upsert = DbDocumentConnector.upsert_fields_in_root_object
+    update_if = DbDocumentConnector.update_if
 
     def setup(error: Exception, failures: int) -> None:
         """Set the error, and the number of attempts that fail."""
         left = [error] * failures
 
-        def fail(self: DbDocumentConnector, **kwargs: Any) -> Any:
+        def fail(self: DbDocumentConnector, query: Any, update: Any) -> bool:
             """Fail while errors are left, otherwise store."""
             if left:
                 raise left.pop()
-            return upsert(self, **kwargs)
+            return update_if(self, query, update)
 
-        monkeypatch.setattr(DbDocumentConnector, "upsert_fields_in_root_object", fail)
+        monkeypatch.setattr(DbDocumentConnector, "update_if", fail)
 
     return setup
 
@@ -674,7 +675,10 @@ def test_other_database_errors_not_too_large(
     response = tes.Task(id="remote-1", state="COMPLETE", logs=[tes.TaskLog(logs=[])])
     with pytest.raises(OperationFailure):
         track_task_progress._store_final(
-            db_client=db_client, worker_id=ARGS["worker_id"], response=response
+            db_client=db_client,
+            worker_id=ARGS["worker_id"],
+            response=response,
+            full=True,
         )
 
 
@@ -785,6 +789,7 @@ def test_backend_without_task_logs(tasks: Collection[dict[str, Any]]) -> None:
         db_client=db_client,
         worker_id=str(ARGS["worker_id"]),
         response=tes.Task(id="remote-1", state="COMPLETE", logs=[]),
+        full=True,
     )
     log = stored_log(tasks)
     assert "start_time" not in log
@@ -813,7 +818,10 @@ def test_more_logs_than_stored(tasks: Collection[dict[str, Any]]) -> None:
         ],
     )
     track_task_progress._store_final(
-        db_client=db_client, worker_id=str(ARGS["worker_id"]), response=response
+        db_client=db_client,
+        worker_id=str(ARGS["worker_id"]),
+        response=response,
+        full=True,
     )
     document = tasks.find_one({"worker_id": ARGS["worker_id"]})
     assert document is not None

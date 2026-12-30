@@ -432,7 +432,7 @@ def without_results(
             """Fail as while MongoDB elects another primary."""
             raise AutoReconnect("stepped down")
 
-        patch.setattr(DbDocumentConnector, "upsert_fields_in_root_object", fail)
+        patch.setattr(DbDocumentConnector, "update_if", fail)
         broker.step()
     assert stored(tasks)["task"]["state"] == "COMPLETE"
     assert not stored(tasks)["task"]["logs"][0]["outputs"]
@@ -646,19 +646,43 @@ def test_event_refused_forever(
     stages: bool,
 ) -> None:
     """If MongoDB always refuses what the event needs, polls give up."""
+    refused = []
 
     def refuse(*args: Any, **kwargs: Any) -> None:
         """Fail as if rights are missing."""
+        refused.append(args)
         raise OperationFailure("not authorized", code=13)
 
     monkeypatch.setattr(event_source, "_record", refuse)
     create(tasks, broker, stages)
     broker.drain()
+    # by the poll that finished the task, and by each late one
+    assert len(refused) == 1 + tracking.MAX_LATE_POLLS
     assert "Plugins not told that the task finished" in caplog.text
     assert stored(tasks)["task"]["logs"][0]["outputs"]
     assert not GOT
     assert missing(tasks) is None
     assert resume(tasks) == 0
+
+
+def test_event_kept_during_long_outage(
+    tasks: Tasks, broker: Broker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While MongoDB can't be reached, the event isn't given up."""
+    tell = tracking.notify_finished
+    down = [AutoReconnect("down")] * (tracking.MAX_LATE_POLLS + 3)
+
+    def fail(**kwargs: Any) -> None:
+        """Fail until MongoDB can be reached again."""
+        if down:
+            raise down.pop()
+        tell(**kwargs)
+
+    monkeypatch.setattr(tracking, "notify_finished", fail)
+    create(tasks, broker)
+    broker.drain()
+    assert len(GOT) == 1
+    assert missing(tasks) is None
 
 
 @pytest.mark.parametrize("applied", [False, True], ids=["refused", "answer-lost"])
@@ -673,15 +697,15 @@ def test_results_refused_forever(
 
     Results that were stored although MongoDB didn't say so are kept.
     """
-    upsert = DbDocumentConnector.upsert_fields_in_root_object
+    update_if = DbDocumentConnector.update_if
 
     def fail(*args: Any, **kwargs: Any) -> None:
         """Fail, before or after the write."""
         if applied:
-            upsert(*args, **kwargs)
+            update_if(*args, **kwargs)
         raise AutoReconnect("down")
 
-    monkeypatch.setattr(DbDocumentConnector, "upsert_fields_in_root_object", fail)
+    monkeypatch.setattr(DbDocumentConnector, "update_if", fail)
     FakeClient.requested.clear()
     broker.drain()
     expected = 1 if applied else tracking.MAX_LATE_POLLS
@@ -753,7 +777,7 @@ def test_results_missing_since_other_run(
     """A slow run doesn't end a task whose results another run couldn't store."""
     create(tasks, broker)
     message = (broker.messages[0][0], 0, True)
-    upsert = DbDocumentConnector.upsert_fields_in_root_object
+    update_if = DbDocumentConnector.update_if
     get_task = FakeClient.get_task
 
     def fail(*args: Any, **kwargs: Any) -> None:
@@ -764,7 +788,7 @@ def test_results_missing_since_other_run(
         """Get the task, after another run of the poll finished it in part."""
         monkeypatch.setattr(FakeClient, "get_task", get_task)
         with monkeypatch.context() as patch:
-            patch.setattr(DbDocumentConnector, "upsert_fields_in_root_object", fail)
+            patch.setattr(DbDocumentConnector, "update_if", fail)
             broker.messages.insert(0, message)
             broker.step()
         assert missing(tasks) == tracking.MISSING_RESULTS
@@ -776,11 +800,263 @@ def test_results_missing_since_other_run(
     broker.messages = [message]
     monkeypatch.setattr(FakeClient, "get_task", slow)
     broker.step()
-    assert DbDocumentConnector.upsert_fields_in_root_object is upsert
+    assert DbDocumentConnector.update_if is update_if
     broker.drain()
     assert stored(tasks)["task"]["logs"][0]["outputs"]
     assert stored(tasks)["tracking"]["done"]
     assert len(GOT) == 1
+
+
+def test_overlapping_late_polls_counted(
+    tasks: Tasks, without_results: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Runs of a late poll at the same time get numbers of their own.
+
+    So they can't ask the backend more often than allowed together.
+    """
+    claims = []
+    find = type(tasks).find_one_and_update
+    poll = stored(tasks)["tracking"]["poll"]
+
+    def claim() -> None:
+        """Claim the tracking of the task."""
+        claims.append(
+            tracking._claim(tasks, str(ARGS["worker_id"]), poll, None, attempt=1)
+        )
+
+    def overlapping(self: Tasks, *args: Any, **kwargs: Any) -> Any:
+        """Let another run claim it right after the first write of this one."""
+        monkeypatch.setattr(type(tasks), "find_one_and_update", find)
+        before = find(self, *args, **kwargs)
+        claim()
+        return before
+
+    monkeypatch.setattr(type(tasks), "find_one_and_update", overlapping)
+    claim()
+    assert [item.late for item in claims if item is not None] == [1, 2]
+
+
+def test_done_while_claimed(
+    tasks: Tasks, without_results: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run gets no claim if another one finishes the task meanwhile."""
+    find = type(tasks).find_one_and_update
+
+    def finished(self: Tasks, *args: Any, **kwargs: Any) -> Any:
+        """Finish the task right after the first write."""
+        monkeypatch.setattr(type(tasks), "find_one_and_update", find)
+        before = find(self, *args, **kwargs)
+        tasks.update_one(
+            {}, {"$set": {"tracking.done": True}, "$unset": {"tracking.missing": ""}}
+        )
+        return before
+
+    monkeypatch.setattr(type(tasks), "find_one_and_update", finished)
+    poll = stored(tasks)["tracking"]["poll"]
+    assert tracking._claim(tasks, str(ARGS["worker_id"]), poll, None, 1) is None
+    assert "late_polls" not in stored(tasks)["tracking"]
+
+
+@pytest.mark.parametrize("told", [False, True], ids=["event-missing", "done"])
+@pytest.mark.parametrize("answer", ["SYSTEM_ERROR", "fewer-logs"])
+def test_stale_run_keeps_finished_task(
+    tasks: Tasks,
+    accounting: Accounting,
+    broker: Broker,
+    monkeypatch: pytest.MonkeyPatch,
+    told: bool,
+    answer: str,
+) -> None:
+    """A slow run replaces neither the state nor the logs that another run stored.
+
+    Also not its usage record; fuller logs of the same state are still stored
+    (cf. `test_stale_run_stores_final_logs`).
+    """
+    create(tasks, broker)
+    message = broker.messages[0]
+    ends: list[Any] = []
+
+    def end() -> list[Any]:
+        """Get what the owner sees of the end of the task."""
+        return [stored(tasks)["task"], list(get_collection(DB, "usage").find())]
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        """Fail as if MongoDB can't be reached."""
+        raise AutoReconnect("down")
+
+    def other() -> None:
+        """Finish the task in another run of the poll."""
+        FakeClient.on_full = None
+        with monkeypatch.context() as patch:
+            if not told:
+                patch.setattr(tracking, "notify_finished", fail)
+            broker.messages.append(message)
+            broker.step()
+        TRACK.push_request(delivery_info={"redelivered": False}, retries=0)
+        ends.append(end())
+        if answer == "fewer-logs":
+            monkeypatch.setattr(FakeClient, "full_error", requests.HTTPError("503"))
+        else:
+            FakeClient.full_state = answer
+
+    get_task = FakeClient.get_task
+
+    def slow(self: FakeClient, task_id: str, view: str = "BASIC") -> tes.Task:
+        """Get the task, after another run of the poll finished it."""
+        monkeypatch.setattr(FakeClient, "get_task", get_task)
+        other()
+        if answer != "fewer-logs":
+            FakeClient.states = [answer]
+        return get_task(self, task_id, view)
+
+    monkeypatch.setattr(FakeClient, "get_task", slow)
+    broker.step()
+    FakeClient.states = ["COMPLETE"]
+    FakeClient.full_state = None
+    broker.drain()
+    assert ends == [end()]
+    assert ends[0][0]["state"] == "COMPLETE"
+    assert ends[0][0]["logs"][0]["logs"][1]["stdout"] == "out"
+    assert len(GOT) == 1
+    assert stored(tasks)["tracking"]["done"]
+
+
+@pytest.mark.parametrize(
+    "refused", ["_move_usage", "_tell_from_stored", "pending", "notify_finished"]
+)
+def test_giving_up_refused_forever(
+    tasks: Tasks,
+    without_results: None,
+    broker: Broker,
+    monkeypatch: pytest.MonkeyPatch,
+    refused: str,
+) -> None:
+    """Giving up ends also if MongoDB always refuses something of it."""
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        """Fail as if rights are missing."""
+        raise OperationFailure("not authorized", code=13)
+
+    monkeypatch.setattr(tracking, refused, refuse)
+    FakeClient.states = [None]
+    broker.drain()
+    assert stored(tasks)["tracking"]["done"]
+    assert stored(tasks)["task"]["state"] == "COMPLETE"
+    assert resume(tasks) == 0
+
+
+def test_results_stored_while_giving_up(
+    tasks: Tasks,
+    without_results: None,
+    broker: Broker,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The event has the run time if another run stored the results just before."""
+    tasks.update_one({}, {"$set": {"tracking.late_polls": tracking.MAX_LATE_POLLS - 1}})
+
+    def stored_since(self: FakeClient, task_id: str, view: str = "BASIC") -> tes.Task:
+        """Fail, after another run stored the results."""
+        times = {key: value.isoformat() for key, value in FINISHED.items()}
+        fields = {f"task.logs.0.{key}": value for key, value in times.items()}
+        tasks.update_one(
+            {}, {"$set": {**fields, "tracking.missing": tracking.MISSING_EVENT}}
+        )
+        raise requests.HTTPError("503")
+
+    monkeypatch.setattr(FakeClient, "get_task", stored_since)
+    broker.drain()
+    ((_, event, _),) = GOT
+    assert event.run_seconds == 3600
+    assert "given up" not in caplog.text
+    assert stored(tasks)["tracking"]["done"]
+
+
+def test_finished_by_other_run_while_giving_up(
+    tasks: Tasks,
+    without_results: None,
+    broker: Broker,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nothing is left to do if another run finished the task just before."""
+    tasks.update_one({}, {"$set": {"tracking.late_polls": tracking.MAX_LATE_POLLS - 1}})
+
+    def done_since(self: FakeClient, task_id: str, view: str = "BASIC") -> tes.Task:
+        """Fail, after another run finished the task."""
+        tasks.update_one(
+            {}, {"$set": {"tracking.done": True}, "$unset": {"tracking.missing": ""}}
+        )
+        raise requests.HTTPError("503")
+
+    monkeypatch.setattr(FakeClient, "get_task", done_since)
+    assert broker.drain() == 1
+    assert not GOT
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["no-failure", "event-failed"])
+def test_unjudged_stage_ends_alike(
+    tasks: Tasks, broker: Broker, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    """Logs that no plugin could judge aren't waited for, with or without failure.
+
+    Without one, the end is final at once. After one, a late poll may have them
+    judged, but the event doesn't wait for a backend that doesn't answer.
+    """
+    ANSWERS["a.stager"] = RuntimeError("plugin bug")
+    create(tasks, broker, stages=True)
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        """Fail as if MongoDB can't be reached."""
+        raise AutoReconnect("down")
+
+    with monkeypatch.context() as patch:
+        if fails:
+            patch.setattr(tracking, "notify_finished", fail)
+        broker.step()
+    assert stored(tasks)["stages"]["end"]["judged"] is False
+    FakeClient.states = [None]
+    assert broker.drain() == int(fails)
+    assert stored(tasks)["task"]["logs"][0]["logs"] == []
+    assert stored(tasks)["tracking"]["done"]
+    assert len(GOT) == 1
+
+
+@pytest.mark.parametrize("unusable", ["none", "refused"])
+def test_late_event_of_stage_without_logs(
+    tasks: Tasks, broker: Broker, monkeypatch: pytest.MonkeyPatch, unusable: str
+) -> None:
+    """A late event of a task with stages never has the times of proTES."""
+    create(tasks, broker, stages=True)
+    times = {"start_time": START.isoformat(), "end_time": START.isoformat()}
+    tasks.update_one({}, {"$set": {f"task.logs.0.{k}": v for k, v in times.items()}})
+    update_if = DbDocumentConnector.update_if
+
+    def refuse(self: DbDocumentConnector, query: Any, update: Any) -> bool:
+        """Refuse any task logs, as if they were too large."""
+        if "task.logs" in update["$set"]:
+            raise OperationFailure("too large", code=17419)
+        return update_if(self, query, update)
+
+    def get_task(self: FakeClient, task_id: str, view: str = "BASIC") -> tes.Task:
+        """Get the task without logs."""
+        return tes.Task(id=task_id, state="COMPLETE", logs=None)
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        """Fail as if MongoDB can't be reached."""
+        raise AutoReconnect("down")
+
+    if unusable == "none":
+        monkeypatch.setattr(FakeClient, "get_task", get_task)
+    else:
+        monkeypatch.setattr(DbDocumentConnector, "update_if", refuse)
+    with monkeypatch.context() as patch:
+        patch.setattr(tracking, "notify_finished", fail)
+        broker.step()
+    # the event is sent from what is stored
+    tasks.update_one({}, {"$set": {"stages.end.judged": True}})
+    broker.drain()
+    ((_, event, _),) = GOT
+    assert (event.run_seconds, event.start_time) == (None, None)
 
 
 def test_deleted_canceled_task_run_again(
@@ -798,7 +1074,9 @@ def test_deleted_canceled_task_run_again(
     assert stored(tasks)["task"]["state"] == "CANCELED"
     broker.messages = [(message[0], 1, False)]
     FakeClient.states = [None]
+    FakeClient.requested.clear()
     assert broker.drain() == 1
+    assert not FakeClient.requested
 
 
 @pytest.mark.parametrize("fails", [False, True])
@@ -905,7 +1183,7 @@ def test_connection_lost(  # pragma: no cover
         monkeypatch.setattr(DbDocumentConnector, name, wrapped)
 
     create(tasks, broker, stages)
-    cut("update_if" if stages else "upsert_fields_in_root_object")
+    cut("update_if")
     broker.step()
     (error,) = errors
     assert isinstance(error, AutoReconnect)

@@ -334,7 +334,6 @@ class DbDocumentConnector:
         root: str,
         projection: Mapping[str, Any] | None = None,
         fields: Mapping[str, Any] | None = None,
-        unset: Sequence[str] = (),
         **kwargs: object,
     ) -> DbDocument:
         """Insert or update fields in(to) the same root (object) field.
@@ -346,8 +345,6 @@ class DbDocumentConnector:
                 identifier `_id` and the provenance are returned.
             fields: Other fields of the document to set in the same write (by
                 dotted path).
-            unset: Fields of the document to remove in the same write (by
-                dotted path).
             **kwargs: Key-value pairs of fields to insert/update.
 
         Returns:
@@ -355,17 +352,14 @@ class DbDocumentConnector:
         """
         if projection is None:
             projection = TASK_PROJECTION
-        update: dict[str, Any] = {
-            "$set": {
-                **(fields or {}),
-                **{f"{root}.{key}": value for key, value in kwargs.items()},
-            }
-        }
-        if unset:
-            update["$unset"] = dict.fromkeys(unset, "")
         document_unvalidated = self.collection.find_one_and_update(
             {"worker_id": self.worker_id},
-            update,
+            {
+                "$set": {
+                    **(fields or {}),
+                    **{f"{root}.{key}": value for key, value in kwargs.items()},
+                }
+            },
             projection=projection,
             return_document=ReturnDocument.AFTER,
         )
