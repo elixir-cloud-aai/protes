@@ -49,7 +49,7 @@ from tests.events.test_delivery import (
     make_event,
     make_host,
 )
-from tests.events.test_source import TASK_ID, finished_task, use_host
+from tests.events.test_source import TASK_ID, finished_task, forget_told, use_host
 from tests.tasks.test_track_task_progress import ARGS, FakeClient, run
 
 # Marker in notes that must never be logged
@@ -363,7 +363,7 @@ def test_notes_replaced_on_redelivery(
     Noting.ANSWER = {"grade": "D"}
     Other.ANSWER = [1]
     # as if MongoDB failed right after the plugins were called
-    tasks.update_one({}, {"$unset": {source.NOTIFIED_FIELD: ""}})
+    forget_told(tasks)
     run()
     assert notes() == {
         "generic.metrics.label": {"grade": "D"},
@@ -376,7 +376,7 @@ def test_notes_replaced_on_redelivery(
         "other",
     ]
     Noting.ANSWER = None
-    tasks.update_one({}, {"$unset": {source.NOTIFIED_FIELD: ""}})
+    forget_told(tasks)
     run()
     assert notes() == {"other": {"other": True}}
 
@@ -392,6 +392,14 @@ def test_notes_kept_when_record_replaced(
     finished_task(tasks, client_class)
     run()
     monkeypatch.setattr(source, "deliver", lambda *args, **kwargs: 0)
+    # as if the results still had to be stored
+    tasks.update_one(
+        {},
+        {
+            "$set": {source.MISSING_FIELD: source.MISSING_RESULTS},
+            "$unset": {source.DONE_FIELD: ""},
+        },
+    )
     run()
     assert notes() == {"generic.metrics.label": Noting.ANSWER, "other": Other.ANSWER}
 
