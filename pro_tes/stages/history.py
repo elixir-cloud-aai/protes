@@ -94,6 +94,38 @@ def history_entry(
     }
 
 
+def stored_logs(logs: Any) -> list[SimpleNamespace]:
+    """Get the task logs of a stored task, or of a stage of the history.
+
+    With what usage records and events need: their times, those of their
+    executor logs, and the sizes of their outputs.
+
+    Args:
+        logs: Task logs, as stored.
+
+    Returns:
+        The logs, with attributes as those of py-tes.
+    """
+    return [
+        SimpleNamespace(
+            start_time=parsed_time(log.get("start_time")),
+            end_time=parsed_time(log.get("end_time")),
+            logs=[
+                SimpleNamespace(
+                    start_time=parsed_time(item.get("start_time")),
+                    end_time=parsed_time(item.get("end_time")),
+                )
+                for item in log.get("logs") or []
+            ],
+            outputs=[
+                SimpleNamespace(size_bytes=output.get("size_bytes"))
+                for output in log.get("outputs") or []
+            ],
+        )
+        for log in logs or []
+    ]
+
+
 def with_earlier_stages(
     collection: Collection[dict[str, Any]], worker_id: str, response: Any
 ) -> Any:
@@ -118,16 +150,7 @@ def with_earlier_stages(
     history = ((document or {}).get("stages") or {}).get("history") or []
     if not history:
         return response
-    earlier = [
-        SimpleNamespace(
-            start_time=parsed_time(log.get("start_time")),
-            end_time=parsed_time(log.get("end_time")),
-            logs=[],
-            outputs=[SimpleNamespace(**output) for output in log.get("outputs") or []],
-        )
-        for stage in history
-        for log in stage.get("logs") or []
-    ]
+    earlier = [log for stage in history for log in stored_logs(stage.get("logs"))]
     return SimpleNamespace(
         state=response.state, logs=[*earlier, *(response.logs or [])]
     )

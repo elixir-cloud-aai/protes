@@ -36,7 +36,10 @@ has none, and if that one request fails (also for responses over
 `custom.tes.max_response_size`, 10 MiB by default), the task
 stays without them. The final state appears together with them, once the
 TES instance reports it in both views (see [Task
-tracking](operations.md#task-tracking)). proTES
+tracking](operations.md#task-tracking)). Only if proTES' database failed right
+when the task finished, logs and outputs may follow later, or be missing if the
+TES instance no longer serves them (see [Unfinished ends of
+tasks](operations.md#unfinished-ends-of-tasks)). proTES
 stores at most `max_log_size` of them per task, and keeps the end of longer ones
 (see [Tasks](configuration.md#tasks)). Times are in UTC, in RFC 3339 format.
 `creation_time` is when proTES received the task. Once proTES has stored the
@@ -107,8 +110,8 @@ For `POST /tasks`, proTES:
    Once a TES instance accepted the task, proTES stores the task with
    its TES instance and the remote identifier, and then with the state that
    the TES instance reports for it (it stays `UNKNOWN` if the state can't
-   be got, or if a task with [stages](plugins.md#finished-stages) has
-   finished already, until the first poll);
+   be got, or if the task has finished already, until the first poll, which
+   stores its final state with its logs and outputs);
 4. tracks the task at the TES instance in the background (a Celery worker
    polls its state until it has finished; see [Tasks](configuration.md#tasks)),
    and updates its state and logs; it gets the finished task once in the view

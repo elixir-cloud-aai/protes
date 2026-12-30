@@ -61,7 +61,9 @@ at its TES instance every `polling.wait` seconds (see
 schedules the next one, so no worker process is held for the runtime of a
 task, and long tasks don't keep the others from being tracked. Once a task has
 finished, its state, logs and outputs are stored (tracking writes no other
-fields of a task, so its tags are kept), and tracking ends. proTES gets the
+fields of a task, so its tags are kept), and tracking ends (for failures of
+MongoDB meanwhile, see [Unfinished ends of tasks](#unfinished-ends-of-tasks)).
+proTES gets the
 logs in the view `FULL`; if the TES instance reports another state there than
 in the poll (e.g., a TESK that briefly answers `SYSTEM_ERROR` while the Job of
 a task is finishing), proTES stores neither the state nor the logs yet. It
@@ -244,7 +246,8 @@ broker when it shuts down. A poll delivered again that had started before
 `tracking.started`)
 doesn't get the view `FULL` of a finished task, as getting the logs may have
 cost its worker (e.g., out of memory): it stores the final state with the
-logs of its own view. A poll delivered again that never started (e.g., one
+logs of its own view (unless the earlier run got the logs, but [couldn't store
+them](#unfinished-ends-of-tasks)). A poll delivered again that never started (e.g., one
 returned by a worker that shut down, also a retry of a poll that failed
 because MongoDB was unavailable) gets the view `FULL` as usual, so the task
 is stored with its logs. Polls that fail because MongoDB is unavailable
@@ -253,7 +256,8 @@ fail because RabbitMQ is go back to it. Each
 task is tracked by one chain of polls (the stored task holds the identifier
 of its current poll and when it ran, `tracking`). When a worker starts, and
 then every `polling.max_wait` seconds, it resumes the tracking of stored
-unfinished tasks that were forwarded to a TES instance but haven't been
+unfinished tasks (and of finished ones with an [unfinished
+end](#unfinished-ends-of-tasks)) that were forwarded to a TES instance but haven't been
 polled for three times `polling.max_wait` seconds (or ever; for new tasks,
 the time counts from when their TES instance was stored), e.g., because
 RabbitMQ lost its data. Upgrades and restarts of the workers therefore don't
@@ -270,13 +274,22 @@ states, ends the tracking (after `max_gone_time` or `max_cancel_time`, or
 as the TES instance deleted a task being canceled) and
 schedules the next poll, so that a stale run doesn't write over the state
 that the later run stored (e.g., reopen a task that it finished). A stale
-run that gets the final state of the task still stores it with its logs
-(final states don't change at the TES instance); no poll is scheduled after
-that (except for tasks that versions before 0.6.0 stored as `CANCELED`). A
-stale run that checks its token just before the later run claims the
-tracking may still leave one more poll, which finds nothing new to store.
-Workers of earlier versions don't check the token: their runs can still
-write over the state of upgraded workers until all workers are upgraded.
+run that gets the final state of the task still stores it with its logs,
+unless the later run finished the task: then it never changes the state, and
+only replaces the logs if it got the same state, and either its logs are those
+of the view `FULL`, or the task ended without any (`tracking.no_results`). No
+poll is scheduled after that (except for tasks that versions before 0.6.0
+stored as `CANCELED`, and those whose [logs couldn't be
+stored](#unfinished-ends-of-tasks)). A stale run that checks its token just
+before the later run claims the tracking may still leave one more poll, which
+finds nothing new to store. Workers of earlier versions don't check the token:
+their runs can still write over the state of upgraded workers until all workers
+are upgraded.
+
+Two limits remain if the same poll runs twice at once. If the runs get different
+final states at the same moment, the usage record can have the state that wasn't
+stored. If one run finds the task deleted, or gives up, while MongoDB fails for
+the run that holds the logs and outputs, these are lost.
 
 Unfinished states never replace a final state that a poll stored; they do
 replace one that the workers stored without a poll (`tracking.finished_at`),
@@ -285,6 +298,47 @@ tracking started after all. Its tracking then goes on as for any other task:
 a poll that gets the same final state stores its logs (also a poll delivered
 again), and `tracking.finished_at` is removed as soon as a poll stores a
 state, so that the final state that a poll stores is kept.
+
+### Unfinished ends of tasks
+
+When a task finishes, a worker stores its final state, logs and outputs in one
+write, and then tells the plugins that define the hook `on_task_finished`. If
+that write fails, the worker tries to store at least the final state. Until all
+is done, the stored task says what is missing, in `tracking.missing`:
+
+- `results`: MongoDB failed to store the logs and outputs. The task
+  is polled again to get them. It keeps the final state that its owner sees;
+  if the TES instance now reports another state, that counts as a failed poll.
+- `event`: only the plugins may not know yet. They are told from the stored
+  task; the TES instance is polled again only if a plugin still has to judge
+  the logs of a task with [stages](#task-stages).
+
+Such tasks are resumed like unfinished ones if their polls get lost. They get
+at most 12 more polls that ask the TES instance, also if it has forgotten the
+task or can't be reached, counted in `tracking.late_polls`. With the default
+[`polling`](configuration.md#tasks) settings, these take about an hour. After
+that, the worker gives up:
+
+- `results`: it logs the error `Logs and outputs of the finished task not
+  stored`, and tells the plugins what is known. The task keeps its final state,
+  without logs and outputs (`tracking.no_results`).
+- `event`: if MongoDB still refuses what the event needs (for example, as rights
+  are missing), it logs `Plugins not told that the task finished`. The logs and
+  outputs are stored.
+
+These limits are counted in MongoDB. If it refuses all writes to the tasks (for
+example, as rights are missing), nothing can be counted: polls are then retried,
+with backoff up to `polling.max_wait` seconds, until it accepts them again.
+
+When nothing is missing anymore, `tracking.done` replaces both fields, and no
+new poll changes the task again. To find the tasks whose end isn't complete yet:
+
+```javascript
+db.tasks.find(
+  { "tracking.missing": { $exists: true } },
+  { "task.id": 1, "task.state": 1, tracking: 1 },
+)
+```
 
 Tasks whose creation was cut off (e.g., if a Gunicorn worker was stopped
 while it forwarded them, during an upgrade) stay in state `UNKNOWN`

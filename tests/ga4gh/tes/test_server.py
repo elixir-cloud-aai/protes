@@ -428,6 +428,50 @@ def test_task_original_unchanged(
     assert document["task_original"] == expected
 
 
+def test_finished_while_created(
+    app: FlaskApp,
+    client: FlaskClient,
+    backend: type[FakeBackend],
+    tracked: list[dict[str, Any]],
+    mongo_client: MongoClient[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A task that finishes at once keeps its results if its first poll fails.
+
+    Its creation leaves the final state to the polls, which store it with the
+    outputs.
+    """
+    available = True
+    output = tes.OutputFileLog(url="s3://bucket/out", path="/out", size_bytes=1)
+
+    def complete(self: FakeBackend, task_id: str, **kwargs: Any) -> tes.Task:
+        """Get a complete task, unless the TES instance is unavailable."""
+        if not available:
+            raise requests.ConnectionError("unavailable")
+        log = tes.TaskLog(logs=[], outputs=[output])
+        return tes.Task(id=task_id, state="COMPLETE", logs=[log])
+
+    monkeypatch.setattr(backend, "get_task", complete)
+    assert client.post(f"{BASE_PATH}/tasks", json=TASK_FILES).status_code == 200
+    (document,) = mongo_client[DB]["tasks"].find()
+    assert document["task"]["state"] == "UNKNOWN"
+    polls: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        track_task_progress.task__track_task_progress,
+        "apply_async",
+        lambda kwargs, **_: polls.append(kwargs),
+    )
+    with app.app.app_context():
+        available = False
+        track_task_progress.task__track_task_progress.run(**tracked[0])
+        available = True
+        track_task_progress.task__track_task_progress.run(**polls.pop())
+    assert not polls
+    (document,) = mongo_client[DB]["tasks"].find()
+    assert document["task"]["state"] == "COMPLETE"
+    assert document["task"]["logs"][0]["outputs"][0]["url"] == "s3://bucket/out"
+
+
 def test_list_tasks(client: FlaskClient, task_id: str) -> None:
     """Tasks are listed."""
     response = client.get(f"{BASE_PATH}/tasks", query_string={"view": "MINIMAL"})

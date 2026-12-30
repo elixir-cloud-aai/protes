@@ -71,7 +71,13 @@ import requests
 import tes
 
 from pro_tes.config_models import CustomConfig
-from pro_tes.events.source import _plugins
+from pro_tes.events.source import (
+    DONE_FIELD,
+    MISSING_EVENT,
+    MISSING_FIELD,
+    NO_RESULTS_FIELD,
+    _plugins,
+)
 from pro_tes.exceptions import (
     BackendAuthError,
     BackendOutcomeUnknown,
@@ -722,12 +728,15 @@ def _finishing(
 ) -> bool:
     """Mark the stage that a run of a poll polled as the task's last.
 
-    Only while the run holds the tracking (or the tracking ended), the stage
-    is current and no next stage is being sent; from then on, no run sends a
-    next stage after it (cf. :py:func:`_start`). The final state and logs of the
-    task are stored in the same write, so that a run that is lost, or fails
-    later, leaves nothing to decide again; so is how it ends, for later runs.
-    The snapshot of the `forward` phase is no longer needed, and removed.
+    Only while the run holds the tracking (or the tracking ended, or another
+    run ended the task in the same state without results), the stage is current
+    and no next stage is being sent; from then on, no run sends a next stage
+    after it (cf. :py:func:`_start`). The final state and logs of the task are
+    stored in the same write, so that a run that is lost, or fails later,
+    leaves nothing to decide again; so is how it ends, for later runs. The
+    snapshot of the `forward` phase is no longer needed, and removed.
+    `MISSING_FIELD` says that the plugins still have to be told, by a later
+    poll if this one can't.
 
     Args:
         kwargs: Arguments of the poll.
@@ -740,6 +749,7 @@ def _finishing(
         Whether the stage is marked.
     """
     remote_id = kwargs["remote_task_id"]
+    state = str(outcome.response.state)
     query = {
         "tes_endpoint.task_id": remote_id,
         # not once a run stored logs that a plugin judged
@@ -747,13 +757,19 @@ def _finishing(
         **(
             {POLL_FIELD: TRACKING_ENDED}
             if claim is None
-            else {CLAIM_FIELD: claim, SENDING_FIELD: {"$exists": False}}
+            else {
+                SENDING_FIELD: {"$exists": False},
+                "$or": [
+                    {CLAIM_FIELD: claim},
+                    {NO_RESULTS_FIELD: True, "task.state": state},
+                ],
+            }
         ),
         **(NOT_CANCELED if outcome.unless_canceled else {}),
     }
-    state = str(outcome.response.state)
     fields = {
         "task.state": state,
+        MISSING_FIELD: MISSING_EVENT,
         FINISHING_FIELD: remote_id,
         END_FIELD: {
             "state": state,
@@ -762,7 +778,19 @@ def _finishing(
             "judged": outcome.judged,
         },
     }
-    unset = {FORWARD_FIELD: "", FINISHED_AT_FIELD: ""}
+    # a stage is still marked as being sent only if the tracking ended meanwhile:
+    # `_start` cancels it, and later polls must not take it as lost (cf.
+    # `_blocked`)
+    unset = dict.fromkeys(
+        [
+            FORWARD_FIELD,
+            FINISHED_AT_FIELD,
+            SENDING_FIELD,
+            DONE_FIELD,
+            NO_RESULTS_FIELD,
+        ],
+        "",
+    )
     return store(outcome, query, {"$set": fields, "$unset": unset})
 
 

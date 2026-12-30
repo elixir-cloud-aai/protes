@@ -2979,3 +2979,15 @@ def test_without_credentials() -> None:
             "not a log",
         ],
     }
+
+
+def test_replayed_end_with_other_logs() -> None:
+    """Another run of the poll that gets other task logs shows no executor logs.
+
+    E.g., one that ran at the same time: which logs the plugin hides is unknown.
+    """
+    log = tes.TaskLog(logs=[tes.ExecutorLog(stdout="hidden", exit_code=0)])
+    response = tes.Task(state="COMPLETE", logs=[log, log])
+    end = {"state": "COMPLETE", "keep": [[0]], "judged": True, "note": None}
+    done = source._replayed(response, end)
+    assert [item.logs for item in done.response.logs] == [[], []]

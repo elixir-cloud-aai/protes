@@ -49,7 +49,7 @@ from tests.events.test_delivery import (
     make_event,
     make_host,
 )
-from tests.events.test_source import TASK_ID, finished_task, use_host
+from tests.events.test_source import TASK_ID, finished_task, forget_told, use_host
 from tests.tasks.test_track_task_progress import ARGS, FakeClient, run
 
 # Marker in notes that must never be logged
@@ -362,6 +362,8 @@ def test_notes_replaced_on_redelivery(
     run()
     Noting.ANSWER = {"grade": "D"}
     Other.ANSWER = [1]
+    # as if MongoDB failed right after the plugins were called
+    forget_told(tasks)
     run()
     assert notes() == {
         "generic.metrics.label": {"grade": "D"},
@@ -374,6 +376,7 @@ def test_notes_replaced_on_redelivery(
         "other",
     ]
     Noting.ANSWER = None
+    forget_told(tasks)
     run()
     assert notes() == {"other": {"other": True}}
 
@@ -389,7 +392,19 @@ def test_notes_kept_when_record_replaced(
     finished_task(tasks, client_class)
     run()
     monkeypatch.setattr(source, "deliver", lambda *args, **kwargs: 0)
+    # as if the results still had to be stored
+    tasks.update_one(
+        {},
+        {
+            "$set": {source.MISSING_FIELD: source.MISSING_RESULTS},
+            "$unset": {source.DONE_FIELD: ""},
+        },
+    )
+    usage().update_one({}, {"$set": {"state": "replaced"}})
     run()
+    record = usage().find_one({"_id": TASK_ID})
+    assert record is not None
+    assert record["state"] == "COMPLETE"
     assert notes() == {"generic.metrics.label": Noting.ANSWER, "other": Other.ANSWER}
 
 
@@ -440,7 +455,7 @@ def test_notes_not_kept_without_record(
     """With accounting, but no record (e.g., it failed), notes aren't kept."""
     finished_task(tasks, client_class)
     monkeypatch.setattr(
-        "pro_tes.tasks.track_task_progress.record_usage", lambda **kwargs: None
+        "pro_tes.tasks.track_task_progress.finished_usage", lambda **kwargs: None
     )
     store: list[Any] = []
     monkeypatch.setattr(source, "store_notes", lambda *args: store.append(args))
@@ -488,6 +503,7 @@ def test_notes_unreachable_database(
         raise ServerSelectionTimeoutError("unreachable")
 
     run()
+    tasks.update_one({}, {"$unset": {source.NOTIFIED_FIELD: ""}})
     monkeypatch.setattr(source, "store_notes", fail)
     with pytest.raises(ServerSelectionTimeoutError):
         source.notify_finished(

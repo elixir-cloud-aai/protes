@@ -206,7 +206,7 @@ def test_event_without_record(
     accounting.footprint = Footprint(enabled=True)
     finished_task(tasks, client_class)
     monkeypatch.setattr(
-        "pro_tes.tasks.track_task_progress.record_usage", lambda **kwargs: None
+        "pro_tes.tasks.track_task_progress.finished_usage", lambda **kwargs: None
     )
     run()
     (event,) = events(got)
@@ -333,6 +333,17 @@ def redeliver() -> None:
         TRACK.pop_request()
 
 
+def forget_told(tasks: Collection[dict[str, Any]]) -> None:
+    """Leave the task as if a worker was lost right after it told the plugins."""
+    tasks.update_one(
+        {},
+        {
+            "$set": {source.MISSING_FIELD: source.MISSING_EVENT},
+            "$unset": {source.NOTIFIED_FIELD: "", source.DONE_FIELD: ""},
+        },
+    )
+
+
 def test_at_least_once_after_lost_worker(
     tasks: Collection[dict[str, Any]],
     client_class: type[FakeClient],
@@ -348,9 +359,10 @@ def test_at_least_once_after_lost_worker(
     notify = source.notify_finished
     monkeypatch.setattr(
         "pro_tes.tasks.track_task_progress.notify_finished",
-        lambda **kwargs: None,
+        Mock(side_effect=SystemExit),
     )
-    run()
+    with pytest.raises(SystemExit):
+        run()
     assert not got
     monkeypatch.setattr("pro_tes.tasks.track_task_progress.notify_finished", notify)
     lost_mid_run(tasks)
@@ -360,17 +372,52 @@ def test_at_least_once_after_lost_worker(
     assert len(events(got)) == 1
 
 
-def test_retried_poll_delivers_again(
+def test_not_told_twice(
     tasks: Collection[dict[str, Any]],
     client_class: type[FakeClient],
     host: PluginHost,
     got: list[tuple[str, TaskFinished, Store]],
 ) -> None:
-    """A poll run again (e.g., retried) may deliver the event again.
+    """A poll run again once the plugins were told doesn't tell them again."""
+    run()
+    run()
+    assert [event.task_id for event in events(got)] == [TASK_ID]
 
-    Delivery is at least once: plugins must be idempotent.
+
+def test_attempts_of_overlapping_runs(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    host: PluginHost,
+    got: list[tuple[str, TaskFinished, Store]],
+) -> None:
+    """Runs at the same time don't exceed the attempts together.
+
+    That is, another run used the last attempt after this one checked that one
+    is left.
+    """
+    tasks.update_one({}, {"$set": {source.ATTEMPTS_FIELD: source.MAX_ATTEMPTS}})
+    source.notify_finished(
+        collection=tasks,
+        worker_id=str(ARGS["worker_id"]),
+        response=tes.Task(state="COMPLETE", logs=[]),
+        backend="https://tes.example.org/",
+    )
+    assert not events(got)
+
+
+def test_told_again_if_not_marked(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    host: PluginHost,
+    got: list[tuple[str, TaskFinished, Store]],
+) -> None:
+    """A poll run again tells the plugins again if they weren't marked as told.
+
+    E.g., as MongoDB failed right after they were called. Delivery is at least
+    once: plugins must be idempotent.
     """
     run()
+    forget_told(tasks)
     run()
     assert [event.task_id for event in events(got)] == [TASK_ID, TASK_ID]
 

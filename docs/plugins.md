@@ -161,14 +161,23 @@ the event. A call that fails, times out or is skipped is not retried: that
 plugin misses the event. Times in events are
 in UTC, with time zone.
 
-Delivery is at least once otherwise: a poll that is run again (for example,
-retried while MongoDB is unavailable, or delivered again after its worker
-was lost before all plugins were called) may deliver the event again, so
-plugins must be idempotent (for example, by task identifier). If workers
-are lost while they call the plugins (for example, a hook runs out of
-memory), proTES gives up on that task after three attempts, so that a hook
-can't take down worker after worker. Plugins that can't be loaded in the worker, or
-errors reading the task, are logged, and that task's event is not
+proTES sends the event of each finished task once, and marks the task when
+all plugins were called. If MongoDB fails or a worker is lost before that, a
+later poll sends the event (see [Unfinished ends of
+tasks](operations.md#unfinished-ends-of-tasks)). Delivery is therefore at
+least once: plugins get the same event again if the failure came after some
+of them were called, but before the task was marked, or if two runs of the
+same poll finish the task at the same time. So plugins must be idempotent (for
+example, by task identifier). proTES sends the event of a task at most three
+times, so that a hook that takes down its worker (for example, as it runs out
+of memory) can't take down worker after worker. If the logs of a finished task
+could never be stored, its event may lack the run time (`run_seconds` is
+`None`).
+
+If MongoDB fails while proTES reads the task for the event, the poll is
+retried, a limited number of times if MongoDB refuses the request (for example,
+as rights are missing). Plugins that can't be loaded in the worker, and other
+errors building the event, are logged, and that task's event is not
 delivered.
 
 The worker loads the plugins only if a plugin of `plugins.available`
@@ -362,7 +371,8 @@ What the owner sees:
   task as its owner created it, or the first wrapped one, see [Measured
   usage](configuration.md#measured-usage)): a task with two stages gives
   two reports.
-- `on_task_finished` fires once, after the last stage; its event covers all
+- `on_task_finished` is called after the last stage only (see [Finished
+  tasks](#finished-tasks) for when it is repeated); its event covers all
   stages (start of the first, end of the last, run times summed), with
   accounting on or off.
 

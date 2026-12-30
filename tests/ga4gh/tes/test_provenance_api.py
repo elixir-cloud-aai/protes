@@ -257,7 +257,10 @@ def test_gateway_tags_tracked(
         logs=[tes.TaskLog(logs=[], outputs=[])],
     )
     _store_final(
-        db_client=connector, worker_id=document["worker_id"], response=response
+        db_client=connector,
+        worker_id=document["worker_id"],
+        response=response,
+        full=True,
     )
     document = stored(mongo_client, task_id)
     assert document["task"]["state"] == "COMPLETE"

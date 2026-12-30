@@ -11,12 +11,14 @@ from the task logs of the TES instance, without estimate; both cover all
 stages of a task that had several (cf. :py:mod:`pro_tes.stages`).
 
 Delivery is at least once: the stored task is marked once all plugins were
-called (`NOTIFIED_FIELD`), so that a poll delivered again after its worker
-was lost before that calls them again (cf. :py:func:`pending`); retried
-polls call them again too. Attempts are counted before the plugins are
-called (`ATTEMPTS_FIELD`): after `MAX_ATTEMPTS` of them, a poll delivered
-again doesn't call them anymore, as a hook may have cost each worker (e.g.,
-ran out of memory).
+called (`NOTIFIED_FIELD`), and no later poll calls them again (cf.
+:py:func:`pending`); if a worker is lost, or MongoDB fails, between the calls
+and the mark, a later poll does. So may two runs of a poll at the same time.
+The final state is stored with a mark that the event is still missing
+(`MISSING_FIELD`), so that a later poll sends it if this one can't. Attempts
+are counted before the plugins are called (`ATTEMPTS_FIELD`): after
+`MAX_ATTEMPTS` of them, no poll calls them anymore, as a hook may have cost
+each worker (e.g., ran out of memory).
 
 The worker builds its plugin host (loading the plugins) only if a plugin
 class of the configuration defines the hook, so that workers of
@@ -56,11 +58,33 @@ ATTEMPTS_FIELD = "tracking.finished_attempts"
 that the task finished."""
 
 MAX_ATTEMPTS = 3
-"""Attempts to tell the plugins after which a poll delivered again gives up."""
+"""Attempts to tell the plugins after which polls give up."""
 
 NOTIFIED_FIELD = "tracking.finished_notified"
 """Field of stored tasks with the time (seconds since the epoch) at which
 the plugins were told that the task finished."""
+
+MISSING_FIELD = "tracking.missing"
+"""Field of stored tasks in a final state with what is still missing
+(`MISSING_RESULTS`, `MISSING_EVENT`), stored in the same write as the state, and
+removed once nothing is; tasks that earlier versions finished have none."""
+
+DONE_FIELD = "tracking.done"
+"""Field of stored tasks set (`True`) when `MISSING_FIELD` is removed: nothing is
+left to do, so no poll claims the task again (e.g., one retried although it did
+all, as only the last answer of MongoDB was lost)."""
+
+NO_RESULTS_FIELD = "tracking.no_results"
+"""Field of stored tasks that ended without logs and outputs (`True`; e.g., given
+up, or deleted by their TES instance): a run that still got them may store
+them."""
+
+MISSING_RESULTS = "results"
+"""The logs and outputs couldn't be stored with the final state; then the event
+is missing too."""
+
+MISSING_EVENT = "event"
+"""All is stored, but the plugins may not have been told yet."""
 
 PROJECTION = {
     "_id": False,
@@ -223,6 +247,22 @@ def check_task_event_stores() -> None:
     check_store_key_secret(*plugin_classes())
 
 
+def _pending(worker_id: str) -> dict[str, Any]:
+    """Get the query for a task if its plugins may not have been told.
+
+    Args:
+        worker_id: Worker identifier of the task.
+
+    Returns:
+        The query (cf. :py:func:`pending`).
+    """
+    return {
+        "worker_id": worker_id,
+        NOTIFIED_FIELD: {"$exists": False},
+        ATTEMPTS_FIELD: {"$not": {"$gte": MAX_ATTEMPTS}},
+    }
+
+
 def pending(collection: Collection[dict[str, Any]], worker_id: str) -> bool:
     """Check whether the plugins may not have been told that a task finished.
 
@@ -235,15 +275,7 @@ def pending(collection: Collection[dict[str, Any]], worker_id: str) -> bool:
         fewer than `MAX_ATTEMPTS` attempts (`ATTEMPTS_FIELD`).
     """
     return (
-        collection.find_one(
-            {
-                "worker_id": worker_id,
-                NOTIFIED_FIELD: {"$exists": False},
-                ATTEMPTS_FIELD: {"$not": {"$gte": MAX_ATTEMPTS}},
-            },
-            projection={"_id": True},
-        )
-        is not None
+        collection.find_one(_pending(worker_id), projection={"_id": True}) is not None
     )
 
 
@@ -260,10 +292,10 @@ def notify_finished(
     hook. Errors of plugins, and errors building the event, are logged only,
     so that they never affect the tracking; the task is marked as notified
     once all plugins were called, also if calls failed, which aren't
-    retried. If MongoDB can't be reached (`ConnectionFailure`), the error is
-    raised, so that the poll is retried, and calls the plugins again. If
-    the task has a stored usage record (accounting on), the notes that the
-    plugins answered with are kept in it (cf. :py:func:`_store_notes`).
+    retried. Errors of MongoDB are raised, so that the poll is retried, and
+    calls the plugins again. If the task has a stored usage record (accounting
+    on), the notes that the plugins answered with are kept in it (cf.
+    :py:func:`_store_notes`).
 
     Args:
         collection: Database collection of the tasks.
@@ -272,7 +304,7 @@ def notify_finished(
         backend: URL of the TES instance.
 
     Raises:
-        pymongo.errors.ConnectionFailure: MongoDB can't be reached.
+        pymongo.errors.PyMongoError: MongoDB failed.
     """
     try:
         # without loading the plugins, which a worker might not be set up for
@@ -288,7 +320,13 @@ def notify_finished(
         record, recorded = _record(collection, worker_id, document, response, backend)
         event = task_finished(document, record, footprint=recorded)
         conf = get_custom_config(CustomConfig).task_events
-        collection.update_one({"worker_id": worker_id}, {"$inc": {ATTEMPTS_FIELD: 1}})
+        # counted only while one is left, as several runs may get here at once
+        counted = collection.update_one(
+            _pending(worker_id), {"$inc": {ATTEMPTS_FIELD: 1}}
+        )
+        if not counted.matched_count:
+            logger.debug("[%s] Plugins told by another run", worker_id)
+            return
         answers: dict[str, Any] = {}
         delivered = deliver(host, event, conf.timeout, answers=answers)
         logger.debug(
@@ -299,7 +337,7 @@ def notify_finished(
         collection.update_one(
             {"worker_id": worker_id}, {"$set": {NOTIFIED_FIELD: time.time()}}
         )
-    except ConnectionFailure:
+    except PyMongoError:
         raise
     except Exception:
         logger.exception("[%s] Plugins not told that the task finished", worker_id)
