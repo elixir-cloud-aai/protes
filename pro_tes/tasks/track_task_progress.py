@@ -69,6 +69,7 @@ from pro_tes.accounting import (
 from pro_tes.celery_worker import celery
 from pro_tes.config_models import CustomConfig
 from pro_tes.events.source import (
+    DONE_FIELD,
     MISSING_EVENT,
     MISSING_FIELD,
     MISSING_RESULTS,
@@ -177,6 +178,9 @@ MAX_DISAGREEMENTS = 5
 # Field of stored tasks with the number of runs of polls that found them in a
 # final state with something missing (`MISSING_FIELD`)
 LATE_POLLS_FIELD = "tracking.late_polls"
+# Times of the only task log that proTES creates (when it received and forwarded
+# the task), which aren't the task's
+OWN_TIMES = ["task.logs.0.start_time", "task.logs.0.end_time"]
 # Number of these runs after which the backend isn't asked anymore; the intervals
 # between them double from `polling.wait` to `polling.max_wait` seconds (by
 # default, about an hour in total)
@@ -257,7 +261,7 @@ def _claim(
     another delivery of it can tell whether it ran before; a retry of the poll
     (cf. :py:func:`task__track_task_progress`) is another attempt. A task whose
     tracking ended is claimed only if a late poll finished it after all, and
-    something is still missing.
+    something is still missing; one that is done (`DONE_FIELD`) never is.
 
     Args:
         collection: Database collection of the tasks.
@@ -275,6 +279,7 @@ def _claim(
     before = collection.find_one_and_update(
         {
             "worker_id": worker_id,
+            DONE_FIELD: {"$exists": False},
             "$or": [
                 {POLL_FIELD: {"$in": [poll, previous]}},
                 {POLL_FIELD: TRACKING_ENDED, MISSING_FIELD: {"$exists": True}},
@@ -334,6 +339,7 @@ def _may_schedule(
             "worker_id": worker_id,
             CLAIM_FIELD: claim,
             POLL_FIELD: {"$ne": TRACKING_ENDED},
+            DONE_FIELD: {"$exists": False},
             "$or": [
                 {"task.state": {"$nin": FINISHED_BY_POLLS}},
                 {FINISHED_AT_FIELD: {"$exists": True}},
@@ -457,8 +463,9 @@ def _store_state(
             (cf. :py:func:`_cancel_timed_out`), e.g., by another delivery of
             the poll.
         missing: What the task still misses in this final state, if anything
-            (cf. `MISSING_FIELD`). With `MISSING_RESULTS`, nothing is stored
-            if the results are stored already.
+            (cf. `MISSING_FIELD`); then nothing is stored if the task is done, or
+            only misses its event. With `MISSING_EVENT`, the task will never have
+            logs, so the times of proTES are removed from its own.
 
     Returns:
         Whether the task has the state now; `False` if it was kept as it was.
@@ -472,16 +479,19 @@ def _store_state(
     if state not in States.FINISHED:
         query["$or"] = _unfinished_or_recovered()
     fields = {"task.state": state}
+    unset = [FINISHED_AT_FIELD]
     if missing is not None:
         fields[MISSING_FIELD] = missing
-    if missing == MISSING_RESULTS:
-        # e.g., by a write whose answer was lost
+        # e.g., by a write whose answer was lost, or by another run
         query[MISSING_FIELD] = {"$ne": MISSING_EVENT}
+        query[DONE_FIELD] = {"$exists": False}
+    if missing == MISSING_EVENT:
+        unset += OWN_TIMES
     # a recovered task whose state a poll stored is no longer one, so the
     # final state that a poll stores is kept from then on
     result = collection.update_one(
         query,
-        {"$set": fields, "$unset": {FINISHED_AT_FIELD: ""}},
+        {"$set": fields, "$unset": dict.fromkeys(unset, "")},
     )
     if result.modified_count:
         logger.info("[%s] %s", worker_id, state)
@@ -922,7 +932,11 @@ def _store_final(db_client: DbDocumentConnector, worker_id: str, response: Any) 
         db_client.upsert_fields_in_root_object(
             root="task",
             fields={MISSING_FIELD: MISSING_EVENT},
-            unset=[FINISHED_AT_FIELD],
+            unset=[
+                FINISHED_AT_FIELD,
+                DONE_FIELD,
+                *([] if "logs" in fields else OWN_TIMES),
+            ],
             state=str(task.state),
             **fields,
         )
@@ -2068,7 +2082,7 @@ def _tell_finished(
     """Tell the plugins that a task finished, unless they were told already.
 
     Once its final state is stored (cf. :py:mod:`pro_tes.events`). Then nothing
-    is missing anymore (`MISSING_FIELD`).
+    is missing anymore (`MISSING_FIELD`), and the task is done (`DONE_FIELD`).
 
     Args:
         collection: Database collection of the tasks.
@@ -2096,7 +2110,10 @@ def _tell_finished(
             logger.exception("[%s] Plugins not told that the task finished", worker_id)
     collection.update_one(
         {"worker_id": worker_id, MISSING_FIELD: {"$exists": True}},
-        {"$unset": {MISSING_FIELD: "", LATE_POLLS_FIELD: ""}},
+        {
+            "$set": {DONE_FIELD: True},
+            "$unset": {MISSING_FIELD: "", LATE_POLLS_FIELD: ""},
+        },
     )
 
 

@@ -803,11 +803,13 @@ class TaskRuns:
             task_model_converter = TaskModelConverter(task=remote_task)
             task_converted: TesTask = task_model_converter.convert_task()
             state = TesState(task_converted.state)
-            # a final state of a task with stages is left to the first poll,
-            # which asks the plugins what follows before the owner sees it
-            # (cf. :py:mod:`pro_tes.stages`); no state is stored if a request
-            # to cancel the task changed it meanwhile
-            if not (stage_fields and state.value in States.FINISHED) and (
+            # a final state is left to the first poll, which stores it with the
+            # logs and outputs, tells the plugins, and first asks those with
+            # stages what follows (cf. :py:mod:`pro_tes.stages`): stored here,
+            # the task would count as finished, and lose them if that poll
+            # fails; no state is stored if a request to cancel the task changed
+            # it meanwhile
+            if state.value not in States.FINISHED and (
                 db_connector.update_task_state(
                     state=state.value, if_state=TesState.UNKNOWN.value
                 )

@@ -591,14 +591,16 @@ def test_finished_by_earlier_version(
     assert not GOT
 
 
+@pytest.mark.parametrize("lost", [False, True], ids=["retried", "resumed"])
 @pytest.mark.parametrize("stages", [False, True], ids=["plain", "stages"])
 def test_finished_after_tracking_ended(
     tasks: Tasks,
     broker: Broker,
     monkeypatch: pytest.MonkeyPatch,
     stages: bool,
+    lost: bool,
 ) -> None:
-    """A late poll finishes a task whose tracking ended also if it is retried.
+    """A late poll finishes a task whose tracking ended also if it is run again.
 
     A stage that was still marked as being sent doesn't fail the task then.
     """
@@ -626,6 +628,9 @@ def test_finished_after_tracking_ended(
         patch.setattr(tracking, "notify_finished", fail)
         broker.step()
     assert not GOT
+    if lost:
+        broker.messages.clear()
+        assert resume(tasks) == 1
     broker.drain()
     assert stored(tasks)["task"]["state"] == "COMPLETE"
     assert len(GOT) == 1
@@ -684,6 +689,118 @@ def test_results_refused_forever(
     assert bool(stored(tasks)["task"]["logs"][0]["outputs"]) == applied
     assert len(GOT) == 1
     assert missing(tasks) is None
+
+
+@pytest.mark.parametrize("state", ["COMPLETE", "CANCELED"])
+def test_done_task_run_again(
+    tasks: Tasks,
+    broker: Broker,
+    failure: Failure,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str,
+) -> None:
+    """A retry of a poll that did all, but lost the last answer, does nothing.
+
+    It neither asks the backend, which may answer something else by now, nor
+    replaces what is stored, nor goes on polling.
+    """
+    FakeClient.states = [state]
+    create(tasks, broker)
+    failure.reset(None)
+    broker.step()
+    last = failure.count - 1
+    create(tasks, broker)
+    failure.reset(last, applied=True, error=AutoReconnect("down"))
+    broker.step()
+    assert failure.failed
+    before = stored(tasks)
+    assert before["tracking"]["done"]
+    FakeClient.requested.clear()
+    FakeClient.states = [None]
+    assert broker.drain() == 1
+    assert not FakeClient.requested
+    assert stored(tasks) == before
+    assert len(GOT) == 1
+
+
+def test_duplicate_run_in_flight(tasks: Tasks, broker: Broker) -> None:
+    """A run that finishes a task that another run finished leaves it done.
+
+    The plugins aren't told again, and nothing is resumed.
+    """
+    create(tasks, broker)
+    duplicate = broker.messages[0]
+
+    def other() -> None:
+        """Finish the task in another run of the poll."""
+        FakeClient.on_full = None
+        broker.messages.append(duplicate)
+        broker.step()
+        TRACK.push_request(delivery_info={"redelivered": False}, retries=0)
+
+    FakeClient.on_full = other
+    broker.step()
+    tracked = stored(tasks)["tracking"]
+    assert tracked["done"]
+    assert "missing" not in tracked
+    assert len(GOT) == 1
+    assert resume(tasks) == 0
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_event_without_logs(
+    tasks: Tasks, broker: Broker, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    """The event of a task without logs has no run time, also if it is sent late.
+
+    The times that proTES stored aren't the task's.
+    """
+
+    def get_task(self: FakeClient, task_id: str, view: str = "BASIC") -> tes.Task:
+        """Get the task without logs."""
+        return tes.Task(id=task_id, state="COMPLETE", logs=None)
+
+    monkeypatch.setattr(FakeClient, "get_task", get_task)
+    create(tasks, broker)
+    times = {"start_time": START.isoformat(), "end_time": START.isoformat()}
+    tasks.update_one({}, {"$set": {f"task.logs.0.{k}": v for k, v in times.items()}})
+    with monkeypatch.context() as patch:
+        if fails:
+
+            def fail(*args: Any, **kwargs: Any) -> None:
+                """Fail as if MongoDB can't be reached."""
+                raise AutoReconnect("down")
+
+            patch.setattr(tracking, "notify_finished", fail)
+        broker.step()
+    broker.drain()
+    ((_, event, _),) = GOT
+    assert (event.run_seconds, event.start_time) == (None, None)
+
+
+def test_late_event_with_executor_times(
+    tasks: Tasks, broker: Broker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An event sent late has the run time of the executors if the task has none."""
+    FakeClient.full_logs = {
+        "logs": [tes.ExecutorLog(exit_code=0, **FINISHED)],
+        "start_time": None,
+        "end_time": None,
+    }
+    create(tasks, broker)
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        """Fail as if MongoDB can't be reached."""
+        raise AutoReconnect("down")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tracking, "notify_finished", fail)
+        broker.step()
+    FakeClient.requested.clear()
+    broker.drain()
+    assert not FakeClient.requested
+    ((_, event, _),) = GOT
+    assert event.run_seconds == 3600
 
 
 def test_task_deleted_meanwhile(

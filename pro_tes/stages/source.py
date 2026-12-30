@@ -71,7 +71,12 @@ import requests
 import tes
 
 from pro_tes.config_models import CustomConfig
-from pro_tes.events.source import MISSING_EVENT, MISSING_FIELD, _plugins
+from pro_tes.events.source import (
+    DONE_FIELD,
+    MISSING_EVENT,
+    MISSING_FIELD,
+    _plugins,
+)
 from pro_tes.exceptions import (
     BackendAuthError,
     BackendOutcomeUnknown,
@@ -768,7 +773,9 @@ def _finishing(
     # a stage is still marked as being sent only if the tracking ended meanwhile:
     # `_start` cancels it, and later polls must not take it as lost (cf.
     # `_blocked`)
-    unset = {FORWARD_FIELD: "", FINISHED_AT_FIELD: "", SENDING_FIELD: ""}
+    unset = dict.fromkeys(
+        [FORWARD_FIELD, FINISHED_AT_FIELD, SENDING_FIELD, DONE_FIELD], ""
+    )
     return store(outcome, query, {"$set": fields, "$unset": unset})
 
 

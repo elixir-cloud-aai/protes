@@ -69,6 +69,11 @@ MISSING_FIELD = "tracking.missing"
 (`MISSING_RESULTS`, `MISSING_EVENT`), stored in the same write as the state, and
 removed once nothing is; tasks that earlier versions finished have none."""
 
+DONE_FIELD = "tracking.done"
+"""Field of stored tasks set (`True`) when `MISSING_FIELD` is removed: nothing is
+left to do, so no poll claims the task again (e.g., one retried although it did
+all, as only the last answer of MongoDB was lost)."""
+
 MISSING_RESULTS = "results"
 """The logs and outputs couldn't be stored with the final state; then the event
 is missing too."""
