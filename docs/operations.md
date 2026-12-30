@@ -286,6 +286,36 @@ a poll that gets the same final state stores its logs (also a poll delivered
 again), and `tracking.finished_at` is removed as soon as a poll stores a
 state, so that the final state that a poll stores is kept.
 
+### Unfinished ends of tasks
+
+When a task finishes, a worker stores its final state, then its logs and
+outputs, and then tells the plugins that define the hook `on_task_finished`.
+Until all of that is done, the stored task says what is missing, in
+`tracking.missing`:
+
+- `results`: MongoDB failed before the logs and outputs were stored. The task
+  is polled again to get them. It keeps the final state that its owner sees;
+  if the TES instance now reports another state, that counts as a failed poll.
+- `event`: only the plugins may not know yet. They are told from the stored
+  task; the TES instance is polled again only if a plugin still has to judge
+  the logs of a task with [stages](#task-stages).
+
+Such tasks are resumed like unfinished ones if their polls get lost. They get
+at most 12 more polls that ask the TES instance, also if it has forgotten the
+task or can't be reached, counted in `tracking.late_polls`. With the default
+[`polling`](configuration.md#tasks) settings, these take about an hour. After that,
+the worker logs the error `Logs and outputs of the finished task not stored`,
+tells the plugins what is known, and leaves the task as it is: with its final
+state, but without logs and outputs. Both fields are removed when nothing is
+missing anymore. To find the tasks whose end isn't complete yet:
+
+```javascript
+db.tasks.find(
+  { "tracking.missing": { $exists: true } },
+  { "task.id": 1, "task.state": 1, tracking: 1 },
+)
+```
+
 Tasks whose creation was cut off (e.g., if a Gunicorn worker was stopped
 while it forwarded them, during an upgrade) stay in state `UNKNOWN`
 without identifier at a TES instance: they can be neither tracked nor

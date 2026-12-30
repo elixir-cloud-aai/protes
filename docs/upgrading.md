@@ -105,6 +105,18 @@ Workers of 0.11.0 ignore the snapshot and send later stages without the
 `forward` phase, so if you use such a plugin, stop all of them before you
 start instances of the new version.
 
+**Logs, outputs and events after a database failure (no action needed):** if
+MongoDB fails while a worker stores a finished task, later polls now store its
+logs and outputs, and tell the plugins with the hook `on_task_finished`; before,
+these could be lost (see [Unfinished ends of
+tasks](operations.md#unfinished-ends-of-tasks)). A poll that is run again no
+longer sends an event that the plugins already got. proTES creates a new
+sparse index of the collection `tasks` (`tracking.missing`) on startup; config
+overlays that replace the indexes of the collection add it there too. Tasks
+that 0.11.0 finished are not polled again, also if their logs are missing.
+Workers of 0.11.0 don't finish such tasks: during a rolling update, they wait
+for a worker of the new version.
+
 **Rolling back to 0.11.0:** instances of 0.11.0 ignore the stored snapshots
 and handle tasks with them as their own: later stages are sent without the
 `forward` phase, and next stages with URLs that the data placement plugin
@@ -115,8 +127,8 @@ would map are refused (`SYSTEM_ERROR`). Remove
 images against the image of 0.11.0. Snapshots of tasks that
 end on 0.11.0 stay in the database, not served by the API. Usage records that
 the workers haven't moved yet (`stages.usage`) wait in their tasks until a worker
-of the new version runs again, unless the retention deletes the tasks first. To
-remove the snapshots:
+of the new version runs again, unless the retention deletes the tasks first, and
+so do finished tasks with `tracking.missing`. To remove the snapshots:
 
 ```javascript
 db.tasks.updateMany(
