@@ -54,6 +54,7 @@ from foca import get_collection, get_custom_config
 from kombu.exceptions import OperationalError
 from pymongo.collection import Collection, ReturnDocument
 from pymongo.errors import ConnectionFailure, OperationFailure, PyMongoError
+from pymongo.results import UpdateResult
 import requests
 
 from pro_tes.accounting import (
@@ -72,6 +73,7 @@ from pro_tes.events.source import (
     MISSING_EVENT,
     MISSING_FIELD,
     MISSING_RESULTS,
+    NO_RESULTS_FIELD,
     notify_finished,
     pending,
 )
@@ -144,9 +146,6 @@ STUCK_CANCEL_AT_FIELD = "tracking.stuck_cancel_at"
 # final state was stored without a poll (`SYSTEM_ERROR` after recovery), as
 # the retention of finished tasks counts from it (`pro_tes.retention`)
 FINISHED_AT_FIELD = "tracking.finished_at"
-# Field of stored tasks that ended without logs and outputs (e.g., given up, or
-# deleted by their backend): a run that still got them may store them
-NO_RESULTS_FIELD = "tracking.no_results"
 # Field of stored tasks with stages with the usage record of the finished task,
 # until it is moved to the records, and whether it is from the view `FULL`
 USAGE_FIELD = "stages.usage"
@@ -446,6 +445,37 @@ def _unfinished_or_recovered() -> list[dict[str, Any]]:
     ]
 
 
+def _update_without_results(
+    collection: Collection[dict[str, Any]],
+    query: dict[str, Any],
+    update: dict[str, dict[str, Any]],
+) -> UpdateResult:
+    """Update a task that ends without logs and outputs of this run.
+
+    It is marked so (`NO_RESULTS_FIELD`), unless it has some already (e.g., stored
+    by an earlier version).
+
+    Args:
+        collection: Database collection of the tasks.
+        query: Conditions of the task.
+        update: Update operators and fields.
+
+    Returns:
+        Result of the update.
+    """
+    result = collection.update_one(
+        {
+            **query,
+            "task.logs.logs.0": {"$exists": False},
+            "task.logs.outputs.0": {"$exists": False},
+        },
+        {**update, "$set": {**update["$set"], NO_RESULTS_FIELD: True}},
+    )
+    if result.matched_count:
+        return result
+    return collection.update_one(query, update)
+
+
 def _store_state(
     collection: Collection[dict[str, Any]],
     worker_id: str,
@@ -497,14 +527,14 @@ def _store_state(
         query[MISSING_FIELD] = {"$ne": MISSING_EVENT}
         query[DONE_FIELD] = {"$exists": False}
     if missing == MISSING_EVENT:
-        fields[NO_RESULTS_FIELD] = True
         unset += OWN_TIMES
     # a recovered task whose state a poll stored is no longer one, so the
     # final state that a poll stores is kept from then on
-    result = collection.update_one(
-        query,
-        {"$set": fields, "$unset": dict.fromkeys(unset, "")},
-    )
+    update = {"$set": fields, "$unset": dict.fromkeys(unset, "")}
+    if missing == MISSING_EVENT:
+        result = _update_without_results(collection, query, update)
+    else:
+        result = collection.update_one(query, update)
     if result.modified_count:
         logger.info("[%s] %s", worker_id, state)
     return bool(result.matched_count)
@@ -929,7 +959,15 @@ def _storable(state: str, full: bool) -> dict[str, Any]:
         Conditions of the stored task.
     """
     conditions: list[dict[str, Any]] = [
-        {MISSING_FIELD: {"$exists": False}, DONE_FIELD: {"$exists": False}},
+        {
+            MISSING_FIELD: {"$exists": False},
+            DONE_FIELD: {"$exists": False},
+            "$or": [
+                *_unfinished_or_recovered(),
+                # versions before 0.6.0 stored it while the task still ran
+                {"task.state": TesState.CANCELED.value},
+            ],
+        },
         {MISSING_FIELD: MISSING_RESULTS, "task.state": state},
         {NO_RESULTS_FIELD: True, "task.state": state},
     ]
@@ -1129,7 +1167,8 @@ def _deleted_after_cancel(
     if not _backend_gone(exc):
         return False
     canceled = {"worker_id": worker_id, "task.state": TesState.CANCELED.value}
-    result = collection.update_one(
+    result = _update_without_results(
+        collection,
         {
             "worker_id": worker_id,
             "$or": [
@@ -1144,11 +1183,7 @@ def _deleted_after_cancel(
         },
         {
             # no poll claims it again, e.g., if this answer of MongoDB is lost
-            "$set": {
-                "task.state": TesState.CANCELED.value,
-                DONE_FIELD: True,
-                NO_RESULTS_FIELD: True,
-            },
+            "$set": {"task.state": TesState.CANCELED.value, DONE_FIELD: True},
             "$unset": {stages.FORWARD_FIELD: ""},
         },
     )
@@ -2514,7 +2549,15 @@ def _finish(
         full=got_full,
     ):
         logger.debug("[%s] Finished by another run of the poll", worker_id)
-        return
+        earlier = {
+            "worker_id": worker_id,
+            "task.state": str(response.state),
+            MISSING_FIELD: {"$exists": False},
+            DONE_FIELD: {"$exists": False},
+        }
+        if collection.find_one(earlier, projection={"_id": True}) is None:
+            return
+        # by an earlier version, which may not have told the plugins
     logger.info("[%s] %s", worker_id, response.state)
     _tell_finished(collection=collection, kwargs=kwargs, response=response)
 

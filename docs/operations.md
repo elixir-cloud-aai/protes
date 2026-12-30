@@ -277,14 +277,19 @@ that the later run stored (e.g., reopen a task that it finished). A stale
 run that gets the final state of the task still stores it with its logs,
 unless the later run finished the task: then it never changes the state, and
 only replaces the logs if it got the same state, and either its logs are those
-of the view `FULL`, or the task ended without any (`tracking.no_results`). If
-two runs get different final states at the same moment, the usage record can
-have the state that wasn't stored. No poll is scheduled after that (except for
-tasks that versions before 0.6.0 stored as `CANCELED`, and those whose [logs
-couldn't be stored](#unfinished-ends-of-tasks)). A stale run that checks its token just before the later run claims the
-tracking may still leave one more poll, which finds nothing new to store.
-Workers of earlier versions don't check the token: their runs can still
-write over the state of upgraded workers until all workers are upgraded.
+of the view `FULL`, or the task ended without any (`tracking.no_results`). No
+poll is scheduled after that (except for tasks that versions before 0.6.0
+stored as `CANCELED`, and those whose [logs couldn't be
+stored](#unfinished-ends-of-tasks)). A stale run that checks its token just
+before the later run claims the tracking may still leave one more poll, which
+finds nothing new to store. Workers of earlier versions don't check the token:
+their runs can still write over the state of upgraded workers until all workers
+are upgraded.
+
+Two limits remain if the same poll runs twice at once. If the runs get different
+final states at the same moment, the usage record can have the state that wasn't
+stored. If one run finds the task deleted, or gives up, while MongoDB fails for
+the run that holds the logs and outputs, these are lost.
 
 Unfinished states never replace a final state that a poll stored; they do
 replace one that the workers stored without a poll (`tracking.finished_at`),

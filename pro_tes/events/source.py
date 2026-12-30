@@ -74,6 +74,11 @@ DONE_FIELD = "tracking.done"
 left to do, so no poll claims the task again (e.g., one retried although it did
 all, as only the last answer of MongoDB was lost)."""
 
+NO_RESULTS_FIELD = "tracking.no_results"
+"""Field of stored tasks that ended without logs and outputs (`True`; e.g., given
+up, or deleted by their TES instance): a run that still got them may store
+them."""
+
 MISSING_RESULTS = "results"
 """The logs and outputs couldn't be stored with the final state; then the event
 is missing too."""

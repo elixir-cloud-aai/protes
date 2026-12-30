@@ -951,14 +951,16 @@ def between(broker: Broker, message: tuple[Any, int, bool]) -> None:
     TRACK.push_request(delivery_info={"redelivered": False}, retries=0)
 
 
+@pytest.mark.parametrize("stages", [False, True], ids=["no-stages", "stages"])
 def test_usage_record_of_other_run_kept(
     tasks: Tasks,
     accounting: Accounting,
     broker: Broker,
     monkeypatch: pytest.MonkeyPatch,
+    stages: bool,
 ) -> None:
     """A run that is still computing its usage record doesn't replace another one."""
-    create(tasks, broker)
+    create(tasks, broker, stages)
     message = broker.messages[0][0]
     FakeClient.states = ["SYSTEM_ERROR"]
     parameters = tracking._footprint_parameters
@@ -1000,14 +1002,18 @@ def test_results_stored_after_other_run_gave_up(
     assert len(GOT) == 1
 
 
+@pytest.mark.parametrize("stages", [False, True], ids=["no-stages", "stages"])
+@pytest.mark.parametrize("full", [False, True], ids=["basic", "full"])
 def test_canceled_results_stored_after_other_run_got_404(
     tasks: Tasks,
     accounting: Accounting,
     broker: Broker,
     monkeypatch: pytest.MonkeyPatch,
+    stages: bool,
+    full: bool,
 ) -> None:
     """The results of a canceled task are stored if its backend then deletes it."""
-    create(tasks, broker)
+    create(tasks, broker, stages)
     tasks.update_one(
         {},
         {"$set": {"task.state": "CANCELING", "tracking.canceled_at": time.time()}},
@@ -1021,23 +1027,138 @@ def test_canceled_results_stored_after_other_run_got_404(
         with monkeypatch.context() as patch:
             patch.setattr(FakeClient, "get_task", forgotten)
             between(broker, (message, 0, True))
-        FakeClient.full_error = requests.HTTPError("404")
+        assert stored(tasks)["tracking"]["no_results"]
+        if not full:
+            FakeClient.full_error = requests.HTTPError("404")
 
     FakeClient.on_full = delete
     broker.step()
     broker.drain()
     assert stored(tasks)["task"]["state"] == "CANCELED"
+    assert "no_results" not in stored(tasks)["tracking"]
+    assert stored(tasks)["tracking"]["done"]
     assert stored(tasks)["task"]["logs"][0]["outputs"]
     assert len(GOT) == 1
     assert get_collection(DB, "usage").count_documents({}) == 1
 
 
-@pytest.mark.parametrize("left", [tracking.MISSING_RESULTS, tracking.MISSING_EVENT])
+def test_no_stage_started_after_deletion(tasks: Tasks, broker: Broker) -> None:
+    """The results stored after a 404 are only those of the current stage."""
+    create(tasks, broker, stages=True)
+    tasks.update_one(
+        {},
+        {
+            "$set": {
+                "task.state": "CANCELED",
+                "tracking.no_results": True,
+                "tracking.done": True,
+                "stages.sending": {"at": time.time(), "name": "next"},
+            }
+        },
+    )
+    before = stored(tasks)
+    outcome = stage_source.Done(response=tes.Task(state="CANCELED", logs=[]))
+    client = DbDocumentConnector(collection=tasks, worker_id=str(ARGS["worker_id"]))
+    kwargs = {**ARGS, "poll": None, "previous": None}
+
+    def store(_: Any, query: Any, update: Any) -> bool:
+        """Store the end of the task."""
+        return client.update_if(query, update)
+
+    assert not stage_source._finishing(kwargs, "stale", outcome, store)
+    tasks.update_one({}, {"$unset": {"stages.sending": ""}})
+    other = {**kwargs, "remote_task_id": "earlier"}
+    assert not stage_source._finishing(other, "stale", outcome, store)
+    complete = stage_source.Done(response=tes.Task(state="COMPLETE", logs=[]))
+    assert not stage_source._finishing(kwargs, "stale", complete, store)
+    assert stored(tasks)["tracking"] == before["tracking"]
+    assert stage_source._finishing(kwargs, "stale", outcome, store)
+
+
+def test_no_results_only_without_any(tasks: Tasks, broker: Broker) -> None:
+    """A canceled task whose results are stored isn't marked as having none."""
+    logs = [{"logs": [{"exit_code": 0}], "outputs": []}]
+    for state, results in (("CANCELED", logs), ("CANCELING", [])):
+        create(tasks, broker)
+        tasks.update_one({}, {"$set": {"task.state": state, "task.logs": results}})
+        tasks.update_one({}, {"$set": {"tracking.claim": "c"}})
+        response = requests.Response()
+        response.status_code = 404
+        assert tracking._deleted_after_cancel(
+            collection=tasks,
+            worker_id=str(ARGS["worker_id"]),
+            exc=requests.HTTPError("404", response=response),
+            claim="c",
+        )
+        assert stored(tasks)["tracking"]["done"]
+        assert ("no_results" in stored(tasks)["tracking"]) == (not results)
+
+
+def test_state_without_results_only_without_any(tasks: Tasks, broker: Broker) -> None:
+    """Also not if a poll then gets the task without logs."""
+    create(tasks, broker)
+    outputs = [{"url": "s3://bucket/out", "path": "/out", "size_bytes": "1"}]
+    tasks.update_one(
+        {},
+        {
+            "$set": {
+                "task.state": "CANCELED",
+                "task.logs": [{"logs": [], "outputs": outputs}],
+                "tracking.claim": "c",
+            }
+        },
+    )
+    assert tracking._store_state(
+        collection=tasks,
+        worker_id=str(ARGS["worker_id"]),
+        state="CANCELED",
+        claim="c",
+        keep_canceled=False,
+        missing=tracking.MISSING_EVENT,
+    )
+    assert "no_results" not in stored(tasks)["tracking"]
+
+
+@pytest.mark.parametrize("answer", ["SYSTEM_ERROR", "basic"])
+def test_task_finished_by_earlier_version_kept(
+    tasks: Tasks, accounting: Accounting, broker: Broker, answer: str
+) -> None:
+    """A poll still running changes nothing of a task that 0.11.0 finished.
+
+    Except that it tells the plugins, which that version may not have done.
+    """
+    create(tasks, broker)
+    logs = [{"logs": [{"exit_code": 0, "stdout": "full"}], "outputs": []}]
+    tasks.update_one({}, {"$set": {"task.state": "COMPLETE", "task.logs": logs}})
+    if answer == "basic":
+        FakeClient.full_error = requests.HTTPError("503")
+    else:
+        FakeClient.states = [answer]
+    broker.drain()
+    task = stored(tasks)["task"]
+    assert (task["state"], task["logs"]) == ("COMPLETE", logs)
+    assert get_collection(DB, "usage").count_documents({}) == 0
+    assert len(GOT) == (answer == "basic")
+
+
+@pytest.mark.parametrize(
+    ("left", "stages"),
+    [
+        (tracking.MISSING_RESULTS, False),
+        (tracking.MISSING_EVENT, False),
+        # tasks with stages keep their state until all is stored
+        (tracking.MISSING_EVENT, True),
+    ],
+)
 def test_deleted_task_not_done_while_missing(
-    tasks: Tasks, broker: Broker, monkeypatch: pytest.MonkeyPatch, left: str
+    tasks: Tasks,
+    broker: Broker,
+    monkeypatch: pytest.MonkeyPatch,
+    left: str,
+    stages: bool,
 ) -> None:
     """A run that gets a 404 doesn't end a canceled task that misses something."""
-    create(tasks, broker)
+    create(tasks, broker, stages)
     tasks.update_one(
         {},
         {"$set": {"task.state": "CANCELING", "tracking.canceled_at": time.time()}},
