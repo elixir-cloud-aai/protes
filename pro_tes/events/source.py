@@ -242,6 +242,22 @@ def check_task_event_stores() -> None:
     check_store_key_secret(*plugin_classes())
 
 
+def _pending(worker_id: str) -> dict[str, Any]:
+    """Get the query for a task if its plugins may not have been told.
+
+    Args:
+        worker_id: Worker identifier of the task.
+
+    Returns:
+        The query (cf. :py:func:`pending`).
+    """
+    return {
+        "worker_id": worker_id,
+        NOTIFIED_FIELD: {"$exists": False},
+        ATTEMPTS_FIELD: {"$not": {"$gte": MAX_ATTEMPTS}},
+    }
+
+
 def pending(collection: Collection[dict[str, Any]], worker_id: str) -> bool:
     """Check whether the plugins may not have been told that a task finished.
 
@@ -254,15 +270,7 @@ def pending(collection: Collection[dict[str, Any]], worker_id: str) -> bool:
         fewer than `MAX_ATTEMPTS` attempts (`ATTEMPTS_FIELD`).
     """
     return (
-        collection.find_one(
-            {
-                "worker_id": worker_id,
-                NOTIFIED_FIELD: {"$exists": False},
-                ATTEMPTS_FIELD: {"$not": {"$gte": MAX_ATTEMPTS}},
-            },
-            projection={"_id": True},
-        )
-        is not None
+        collection.find_one(_pending(worker_id), projection={"_id": True}) is not None
     )
 
 
@@ -307,7 +315,13 @@ def notify_finished(
         record, recorded = _record(collection, worker_id, document, response, backend)
         event = task_finished(document, record, footprint=recorded)
         conf = get_custom_config(CustomConfig).task_events
-        collection.update_one({"worker_id": worker_id}, {"$inc": {ATTEMPTS_FIELD: 1}})
+        # counted only while one is left, as several runs may get here at once
+        counted = collection.update_one(
+            _pending(worker_id), {"$inc": {ATTEMPTS_FIELD: 1}}
+        )
+        if not counted.matched_count:
+            logger.debug("[%s] Plugins told by another run", worker_id)
+            return
         answers: dict[str, Any] = {}
         delivered = deliver(host, event, conf.timeout, answers=answers)
         logger.debug(

@@ -384,6 +384,27 @@ def test_not_told_twice(
     assert [event.task_id for event in events(got)] == [TASK_ID]
 
 
+def test_attempts_of_overlapping_runs(
+    tasks: Collection[dict[str, Any]],
+    client_class: type[FakeClient],
+    host: PluginHost,
+    got: list[tuple[str, TaskFinished, Store]],
+) -> None:
+    """Runs at the same time don't exceed the attempts together.
+
+    That is, another run used the last attempt after this one checked that one
+    is left.
+    """
+    tasks.update_one({}, {"$set": {source.ATTEMPTS_FIELD: source.MAX_ATTEMPTS}})
+    source.notify_finished(
+        collection=tasks,
+        worker_id=str(ARGS["worker_id"]),
+        response=tes.Task(state="COMPLETE", logs=[]),
+        backend="https://tes.example.org/",
+    )
+    assert not events(got)
+
+
 def test_told_again_if_not_marked(
     tasks: Collection[dict[str, Any]],
     client_class: type[FakeClient],

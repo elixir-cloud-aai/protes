@@ -400,7 +400,11 @@ def test_notes_kept_when_record_replaced(
             "$unset": {source.DONE_FIELD: ""},
         },
     )
+    usage().update_one({}, {"$set": {"state": "replaced"}})
     run()
+    record = usage().find_one({"_id": TASK_ID})
+    assert record is not None
+    assert record["state"] == "COMPLETE"
     assert notes() == {"generic.metrics.label": Noting.ANSWER, "other": Other.ANSWER}
 
 
@@ -499,6 +503,7 @@ def test_notes_unreachable_database(
         raise ServerSelectionTimeoutError("unreachable")
 
     run()
+    tasks.update_one({}, {"$unset": {source.NOTIFIED_FIELD: ""}})
     monkeypatch.setattr(source, "store_notes", fail)
     with pytest.raises(ServerSelectionTimeoutError):
         source.notify_finished(
