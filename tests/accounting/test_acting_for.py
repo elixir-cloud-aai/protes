@@ -8,12 +8,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from connexion import FlaskApp
-from foca import get_collection
+from foca import get_collection, get_custom_config
 from pymongo import MongoClient
 import pytest
 import tes
 
-from pro_tes.tasks.track_task_progress import _record_usage
+from pro_tes.accounting import Accounting
+from pro_tes.config_models import CustomConfig
+from pro_tes.tasks.track_task_progress import _pending_usage, _store_usage
 from pro_tes.utils.db import TASK_COLLECTION, TASK_DB
 from tests.conftest import OTHER_USER, USER, make_headers, subject
 from tests.ga4gh.tes.conftest import FakeBackend, stored
@@ -52,11 +54,17 @@ def test_usage_acting_for(
         logs=[tes.TaskLog(start_time=START, end_time=START + timedelta(hours=1))],
     )
     with app.app.app_context():
-        _record_usage(
+        get_custom_config(CustomConfig).accounting = Accounting(enabled=True)
+        pending = _pending_usage(
             collection=get_collection(TASK_DB, TASK_COLLECTION),
             kwargs=kwargs,
+            cli=None,
+            served=None,
+            full=True,
             response=response,
         )
+        assert pending is not None
+        assert _store_usage(kwargs["worker_id"], pending)
     users = client.get(PATH, headers=make_headers(USER)).get_json()["users"]
     assert [(row["user_id"], row["acting_for"], row["tasks"]) for row in users] == [
         (CLIENT_OWNER, subject(USER), 1)

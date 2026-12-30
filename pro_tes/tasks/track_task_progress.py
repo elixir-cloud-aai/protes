@@ -63,7 +63,6 @@ from pro_tes.accounting import (
     finished_usage,
     live_intensities,
     marker_plugins,
-    record_usage,
     store_usage,
 )
 from pro_tes.celery_worker import celery
@@ -145,6 +144,9 @@ STUCK_CANCEL_AT_FIELD = "tracking.stuck_cancel_at"
 # final state was stored without a poll (`SYSTEM_ERROR` after recovery), as
 # the retention of finished tasks counts from it (`pro_tes.retention`)
 FINISHED_AT_FIELD = "tracking.finished_at"
+# Field of stored tasks that ended without logs and outputs (e.g., given up, or
+# deleted by their backend): a run that still got them may store them
+NO_RESULTS_FIELD = "tracking.no_results"
 # Field of stored tasks with stages with the usage record of the finished task,
 # until it is moved to the records, and whether it is from the view `FULL`
 USAGE_FIELD = "stages.usage"
@@ -487,7 +489,7 @@ def _store_state(
         query[POLL_FIELD] = {"$ne": TRACKING_ENDED}
     if state not in States.FINISHED:
         query["$or"] = _unfinished_or_recovered()
-    fields = {"task.state": state}
+    fields: dict[str, Any] = {"task.state": state}
     unset = [FINISHED_AT_FIELD]
     if missing is not None:
         fields[MISSING_FIELD] = missing
@@ -495,6 +497,7 @@ def _store_state(
         query[MISSING_FIELD] = {"$ne": MISSING_EVENT}
         query[DONE_FIELD] = {"$exists": False}
     if missing == MISSING_EVENT:
+        fields[NO_RESULTS_FIELD] = True
         unset += OWN_TIMES
     # a recovered task whose state a poll stored is no longer one, so the
     # final state that a poll stores is kept from then on
@@ -915,7 +918,8 @@ def _storable(state: str, full: bool) -> dict[str, Any]:
 
     Another run may have stored one since this one started. Its owner may have
     seen that state, so it never changes; its logs are only replaced by those of
-    the view `FULL`, which it may lack.
+    the view `FULL`, which it may lack, unless the task ended without results
+    (`NO_RESULTS_FIELD`).
 
     Args:
         state: Final state to store.
@@ -927,6 +931,7 @@ def _storable(state: str, full: bool) -> dict[str, Any]:
     conditions: list[dict[str, Any]] = [
         {MISSING_FIELD: {"$exists": False}, DONE_FIELD: {"$exists": False}},
         {MISSING_FIELD: MISSING_RESULTS, "task.state": state},
+        {NO_RESULTS_FIELD: True, "task.state": state},
     ]
     if full:
         conditions.append({"task.state": state})
@@ -967,7 +972,11 @@ def _store_final(
         Returns:
             Whether the task matched the conditions.
         """
-        unset = [FINISHED_AT_FIELD, DONE_FIELD, *([] if fields else OWN_TIMES)]
+        unset = [
+            FINISHED_AT_FIELD,
+            DONE_FIELD,
+            *([NO_RESULTS_FIELD] if fields else OWN_TIMES),
+        ]
         # only the fields tracked, so that fields written meanwhile (e.g.,
         # the gateway tags of a task still being created) are kept
         return db_client.update_if(
@@ -1114,26 +1123,37 @@ def _deleted_after_cancel(
 
     Returns:
         Whether the task is `CANCELED` now (also if another delivery of the poll
-        has set it), which ends its tracking.
+        has set it), which ends its tracking, unless that one couldn't finish the
+        task: then its retry does.
     """
     if not _backend_gone(exc):
         return False
+    canceled = {"worker_id": worker_id, "task.state": TesState.CANCELED.value}
     result = collection.update_one(
         {
             "worker_id": worker_id,
             "$or": [
                 {"task.state": TesState.CANCELING.value, CLAIM_FIELD: claim},
-                {"task.state": TesState.CANCELED.value},
+                # e.g., stored by versions before 0.6.0
+                {
+                    "task.state": TesState.CANCELED.value,
+                    MISSING_FIELD: {"$exists": False},
+                    DONE_FIELD: {"$exists": False},
+                },
             ],
         },
         {
             # no poll claims it again, e.g., if this answer of MongoDB is lost
-            "$set": {"task.state": TesState.CANCELED.value, DONE_FIELD: True},
+            "$set": {
+                "task.state": TesState.CANCELED.value,
+                DONE_FIELD: True,
+                NO_RESULTS_FIELD: True,
+            },
             "$unset": {stages.FORWARD_FIELD: ""},
         },
     )
     if not result.matched_count:
-        return False
+        return collection.find_one(canceled, projection={"_id": True}) is not None
     logger.info("[%s] %s: deleted by its backend", worker_id, TesState.CANCELED.value)
     return True
 
@@ -1762,46 +1782,6 @@ def _usage_arguments(
     }
 
 
-def _record_usage(
-    collection: Collection[dict[str, Any]],
-    kwargs: dict[str, Any],
-    response: Any,
-    cli: Any = None,
-    served: Any = None,
-    full: bool = True,
-) -> None:
-    """Record the resources that a finished task used (`custom.accounting`).
-
-    Before its final state is stored: if MongoDB can't be reached
-    (`ConnectionFailure`), the poll is retried, and records the task again
-    (replacing the record). Other errors, also the other errors of PyMongo
-    (e.g., a refused write or a timeout that MongoDB reports, or a
-    client-side error), are logged only, so that the task still finishes.
-
-    Args:
-        collection: Database collection of the tasks.
-        kwargs: Arguments of the poll (cf.
-            :py:func:`task__track_task_progress`).
-        response: The finished task, as served by its backend.
-        cli: Client of the backend (cf. :py:func:`_usage_arguments`).
-        served: The finished task as served by its backend (cf.
-            :py:func:`_usage_arguments`).
-        full: Whether the task was served in the view `FULL`.
-    """
-    try:
-        record_usage(
-            usage=get_collection(TASK_DB, USAGE_COLLECTION),
-            **_usage_arguments(collection, kwargs, response, cli, served, full),
-        )
-    except ConnectionFailure:
-        raise
-    except Exception:
-        # other errors (e.g., missing rights, a validator, a client-side
-        # error) may recur on every retry, which would keep the task from
-        # finishing
-        logger.exception("[%s] Usage of the task not recorded", kwargs["worker_id"])
-
-
 def _pending_usage(
     collection: Collection[dict[str, Any]],
     kwargs: dict[str, Any],
@@ -1810,9 +1790,11 @@ def _pending_usage(
     full: bool,
     response: Any,
 ) -> dict[str, Any] | None:
-    """Get the usage record of a task with stages, to be stored with its end.
+    """Get the usage record of a finished task (`custom.accounting`).
 
-    Errors are handled as in :py:func:`_record_usage`.
+    If MongoDB can't be reached (`ConnectionFailure`), the poll is retried. Other
+    errors, also the other errors of PyMongo (e.g., missing rights) are logged
+    only, as they may recur on every retry: the task still finishes.
 
     Args:
         collection: Database collection of the tasks.
@@ -1845,7 +1827,7 @@ def _pending_usage(
 
 
 def _store_usage(worker_id: str, pending: dict[str, Any]) -> bool:
-    """Store the usage record of a finished task with stages.
+    """Store the usage record of a finished task.
 
     Args:
         worker_id: Worker identifier of the task.
@@ -2167,10 +2149,11 @@ def _end(collection: Collection[dict[str, Any]], worker_id: str, missing: str) -
         worker_id: Worker identifier of the task.
         missing: What the task may still miss (cf. :py:func:`_tell_finished`).
     """
+    given_up = {NO_RESULTS_FIELD: True} if missing == MISSING_RESULTS else {}
     collection.update_one(
         {"worker_id": worker_id, MISSING_FIELD: missing},
         {
-            "$set": {DONE_FIELD: True},
+            "$set": {DONE_FIELD: True, **given_up},
             "$unset": {MISSING_FIELD: "", LATE_POLLS_FIELD: ""},
         },
     )
@@ -2565,18 +2548,16 @@ def _store_without_stages(
         ValueError: The task has no logs.
     """
     worker_id = kwargs["worker_id"]
-    # checked again when it is stored; here, for its usage record
+    pending = _pending_usage(collection, kwargs, cli, None, full, response)
+    # checked again when it is stored; here, for its usage record, which clients
+    # may read right after the final state. Accepted: if another run stores
+    # another final state right between the check and the write of the record,
+    # the record has the state of this run
     query = {"worker_id": worker_id, **_storable(str(response.state), full)}
     if collection.find_one(query, projection={"_id": True}) is None:
         return False
-    if get_custom_config(CustomConfig).accounting.enabled:
-        _record_usage(
-            collection=collection,
-            kwargs=kwargs,
-            response=response,
-            cli=cli,
-            full=full,
-        )
+    if pending is not None:
+        _store_usage(worker_id, pending)
     try:
         # also by a stale run of the poll (cf. :py:func:`_claim`): its logs may
         # be fuller (another delivery of the poll skips the view `FULL`)

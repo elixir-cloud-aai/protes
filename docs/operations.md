@@ -275,11 +275,13 @@ as the TES instance deleted a task being canceled) and
 schedules the next poll, so that a stale run doesn't write over the state
 that the later run stored (e.g., reopen a task that it finished). A stale
 run that gets the final state of the task still stores it with its logs,
-unless the later run finished the task: then it changes neither the state nor
-the usage record, and only replaces the logs if it got the same state, and
-its logs are those of the view `FULL`. No poll is scheduled after that (except for tasks that versions before 0.6.0 stored as `CANCELED`, and
-those whose [logs couldn't be stored](#unfinished-ends-of-tasks)). A
-stale run that checks its token just before the later run claims the
+unless the later run finished the task: then it never changes the state, and
+only replaces the logs if it got the same state, and either its logs are those
+of the view `FULL`, or the task ended without any (`tracking.no_results`). If
+two runs get different final states at the same moment, the usage record can
+have the state that wasn't stored. No poll is scheduled after that (except for
+tasks that versions before 0.6.0 stored as `CANCELED`, and those whose [logs
+couldn't be stored](#unfinished-ends-of-tasks)). A stale run that checks its token just before the later run claims the
 tracking may still leave one more poll, which finds nothing new to store.
 Workers of earlier versions don't check the token: their runs can still
 write over the state of upgraded workers until all workers are upgraded.
@@ -314,7 +316,7 @@ that, the worker gives up:
 
 - `results`: it logs the error `Logs and outputs of the finished task not
   stored`, and tells the plugins what is known. The task keeps its final state,
-  without logs and outputs.
+  without logs and outputs (`tracking.no_results`).
 - `event`: if MongoDB still refuses what the event needs (for example, as rights
   are missing), it logs `Plugins not told that the task finished`. The logs and
   outputs are stored.

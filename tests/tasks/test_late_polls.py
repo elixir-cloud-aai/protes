@@ -685,6 +685,27 @@ def test_event_kept_during_long_outage(
     assert missing(tasks) is None
 
 
+def test_usage_moved_after_outage(
+    tasks: Tasks, broker: Broker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A poll delivered again is retried if it can't reach MongoDB at first."""
+    create(tasks, broker)
+    broker.messages = [(broker.messages[0][0], 0, True)]
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        """Fail as if MongoDB can't be reached."""
+        raise AutoReconnect("down")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(tracking, "_move_usage", fail)
+        broker.step()
+    assert not GOT
+    assert len(broker.messages) == 1
+    broker.drain()
+    assert len(GOT) == 1
+    assert missing(tasks) is None
+
+
 @pytest.mark.parametrize("applied", [False, True], ids=["refused", "answer-lost"])
 def test_results_refused_forever(
     tasks: Tasks,
@@ -919,6 +940,136 @@ def test_stale_run_keeps_finished_task(
     assert ends[0][0]["logs"][0]["logs"][1]["stdout"] == "out"
     assert len(GOT) == 1
     assert stored(tasks)["tracking"]["done"]
+
+
+def between(broker: Broker, message: tuple[Any, int, bool]) -> None:
+    """Run a poll while another one runs."""
+    current = broker._current
+    broker.messages.insert(0, message)
+    broker.step()
+    broker._current = current
+    TRACK.push_request(delivery_info={"redelivered": False}, retries=0)
+
+
+def test_usage_record_of_other_run_kept(
+    tasks: Tasks,
+    accounting: Accounting,
+    broker: Broker,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run that is still computing its usage record doesn't replace another one."""
+    create(tasks, broker)
+    message = broker.messages[0][0]
+    FakeClient.states = ["SYSTEM_ERROR"]
+    parameters = tracking._footprint_parameters
+
+    def slow(*args: Any) -> Any:
+        """Get the parameters, after another run finished the task."""
+        monkeypatch.setattr(tracking, "_footprint_parameters", parameters)
+        FakeClient.states = ["COMPLETE"]
+        between(broker, (message, 0, True))
+        return parameters(*args)
+
+    monkeypatch.setattr(tracking, "_footprint_parameters", slow)
+    broker.step()
+    broker.drain()
+    (record,) = get_collection(DB, "usage").find()
+    assert (record["state"], stored(tasks)["task"]["state"]) == ("COMPLETE",) * 2
+
+
+def test_results_stored_after_other_run_gave_up(
+    tasks: Tasks, without_results: None, broker: Broker
+) -> None:
+    """Results that a run still gets are stored, also without the view `FULL`."""
+    tasks.update_one({}, {"$set": {"tracking.late_polls": tracking.MAX_LATE_POLLS - 1}})
+    message, attempt, _ = broker.messages[0]
+
+    def give_up() -> None:
+        """Let another run give up; then the view `FULL` fails."""
+        FakeClient.on_full = None
+        between(broker, (message, attempt, True))
+        assert stored(tasks)["tracking"]["no_results"]
+        FakeClient.full_error = requests.HTTPError("503")
+
+    FakeClient.on_full = give_up
+    broker.step()
+    assert broker.drain() == 0
+    assert stored(tasks)["task"]["logs"][0]["outputs"]
+    assert "no_results" not in stored(tasks)["tracking"]
+    assert stored(tasks)["tracking"]["done"]
+    assert len(GOT) == 1
+
+
+def test_canceled_results_stored_after_other_run_got_404(
+    tasks: Tasks,
+    accounting: Accounting,
+    broker: Broker,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The results of a canceled task are stored if its backend then deletes it."""
+    create(tasks, broker)
+    tasks.update_one(
+        {},
+        {"$set": {"task.state": "CANCELING", "tracking.canceled_at": time.time()}},
+    )
+    message = broker.messages[0][0]
+    FakeClient.states = ["CANCELED"]
+
+    def delete() -> None:
+        """Let another run find the task deleted."""
+        FakeClient.on_full = None
+        with monkeypatch.context() as patch:
+            patch.setattr(FakeClient, "get_task", forgotten)
+            between(broker, (message, 0, True))
+        FakeClient.full_error = requests.HTTPError("404")
+
+    FakeClient.on_full = delete
+    broker.step()
+    broker.drain()
+    assert stored(tasks)["task"]["state"] == "CANCELED"
+    assert stored(tasks)["task"]["logs"][0]["outputs"]
+    assert len(GOT) == 1
+    assert get_collection(DB, "usage").count_documents({}) == 1
+
+
+@pytest.mark.parametrize("left", [tracking.MISSING_RESULTS, tracking.MISSING_EVENT])
+def test_deleted_task_not_done_while_missing(
+    tasks: Tasks, broker: Broker, monkeypatch: pytest.MonkeyPatch, left: str
+) -> None:
+    """A run that gets a 404 doesn't end a canceled task that misses something."""
+    create(tasks, broker)
+    tasks.update_one(
+        {},
+        {"$set": {"task.state": "CANCELING", "tracking.canceled_at": time.time()}},
+    )
+    message = broker.messages[0][0]
+    FakeClient.states = ["CANCELED"]
+    get_task = FakeClient.get_task
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        """Fail as if MongoDB can't be reached."""
+        raise AutoReconnect("down")
+
+    def slow(self: FakeClient, task_id: str, view: str = "BASIC") -> tes.Task:
+        """Find the task deleted, after another run couldn't finish it."""
+        monkeypatch.setattr(FakeClient, "get_task", get_task)
+        with monkeypatch.context() as patch:
+            if left == tracking.MISSING_RESULTS:
+                patch.setattr(DbDocumentConnector, "update_if", fail)
+            else:
+                patch.setattr(tracking, "notify_finished", fail)
+            between(broker, (message, 0, True))
+        assert missing(tasks) == left
+        return forgotten(self, task_id)
+
+    monkeypatch.setattr(FakeClient, "get_task", slow)
+    broker.step()
+    assert "done" not in stored(tasks)["tracking"]
+    broker.drain()
+    assert stored(tasks)["task"]["logs"][0]["outputs"]
+    assert len(GOT) == 1
+    assert missing(tasks) is None
+    assert resume(tasks) == 0
 
 
 @pytest.mark.parametrize(
