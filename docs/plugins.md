@@ -172,8 +172,12 @@ example, by task identifier). proTES sends the event of a task at most three
 times, so that a hook that takes down its worker (for example, as it runs out
 of memory) can't take down worker after worker. If the logs of a finished task
 could never be stored, its event may lack the run time (`run_seconds` is
-`None`). Plugins that can't be loaded in the worker, or
-errors reading the task, are logged, and that task's event is not
+`None`).
+
+If MongoDB fails while proTES reads the task for the event, the poll is
+retried, a limited number of times if MongoDB refuses the request (for example,
+as rights are missing). Plugins that can't be loaded in the worker, and other
+errors building the event, are logged, and that task's event is not
 delivered.
 
 The worker loads the plugins only if a plugin of `plugins.available`

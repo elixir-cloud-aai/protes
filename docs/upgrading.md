@@ -110,12 +110,19 @@ MongoDB fails while a worker stores a finished task, later polls now store its
 logs and outputs, and tell the plugins with the hook `on_task_finished`; before,
 these could be lost (see [Unfinished ends of
 tasks](operations.md#unfinished-ends-of-tasks)). A poll that is run again no
-longer sends an event that the plugins already got. proTES creates a new
+longer repeats an event once the task is marked as told; plugins must still be
+idempotent. A task that finishes while it is being created stays `UNKNOWN` until
+its first poll, right after, which stores its final state with its logs; 0.11.0
+stored the state at once. proTES creates a new
 sparse index of the collection `tasks` (`tracking.missing`) on startup; config
 overlays that replace the indexes of the collection add it there too. Tasks
 that 0.11.0 finished are not polled again, also if their logs are missing.
-Workers of 0.11.0 don't finish such tasks: during a rolling update, they wait
-for a worker of the new version.
+During a rolling update, replace all instances soon: workers of 0.11.0 don't
+know the new fields. If they get a poll of a task with an unfinished end, they
+finish it, but leave `tracking.missing`, so plugins may get its event again, and
+a worker of the new version may log that its logs and outputs are not stored
+although they are. Tasks that finish while an instance of 0.11.0 creates them
+aren't covered either.
 
 **Rolling back to 0.11.0:** instances of 0.11.0 ignore the stored snapshots
 and handle tasks with them as their own: later stages are sent without the
