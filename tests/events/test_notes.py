@@ -455,7 +455,7 @@ def test_notes_not_kept_without_record(
     """With accounting, but no record (e.g., it failed), notes aren't kept."""
     finished_task(tasks, client_class)
     monkeypatch.setattr(
-        "pro_tes.tasks.track_task_progress.record_usage", lambda **kwargs: None
+        "pro_tes.tasks.track_task_progress.finished_usage", lambda **kwargs: None
     )
     store: list[Any] = []
     monkeypatch.setattr(source, "store_notes", lambda *args: store.append(args))

@@ -206,7 +206,7 @@ def test_event_without_record(
     accounting.footprint = Footprint(enabled=True)
     finished_task(tasks, client_class)
     monkeypatch.setattr(
-        "pro_tes.tasks.track_task_progress.record_usage", lambda **kwargs: None
+        "pro_tes.tasks.track_task_progress.finished_usage", lambda **kwargs: None
     )
     run()
     (event,) = events(got)

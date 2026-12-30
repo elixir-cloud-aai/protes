@@ -3,6 +3,7 @@
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+import re
 import time
 from types import SimpleNamespace
 from typing import Any, ClassVar
@@ -4070,6 +4071,7 @@ def test_usage_not_recorded_by_default(
     assert get_collection(DB, "usage").count_documents({}) == 0
 
 
+@pytest.mark.parametrize("failing", ["finished_usage", "store_usage"])
 @pytest.mark.parametrize(
     "error",
     [
@@ -4085,6 +4087,7 @@ def test_usage_error_logged(
     accounting: Accounting,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    failing: str,
     error: Exception,
 ) -> None:
     """Errors of the accounting are logged; the task still finishes.
@@ -4093,35 +4096,37 @@ def test_usage_error_logged(
     connections, which retries would not change.
     """
 
-    def fail(**kwargs: Any) -> None:
+    def fail(*args: Any, **kwargs: Any) -> None:
         """Fail like a bug, or a refused write."""
         raise error
 
-    monkeypatch.setattr(track_task_progress, "record_usage", fail)
+    monkeypatch.setattr(track_task_progress, failing, fail)
     run()
     document = tasks.find_one({"worker_id": ARGS["worker_id"]})
     assert document is not None
     assert document["task"]["state"] == "COMPLETE"
-    assert "Usage of the task not recorded" in caplog.text
+    assert re.search(r"Usage of .* not recorded", caplog.text)
 
 
+@pytest.mark.parametrize("failing", ["finished_usage", "store_usage"])
 def test_usage_database_error_retried(
     tasks: Collection[dict[str, Any]],
     client_class: type[FakeClient],
     accounting: Accounting,
     retries: list[dict[str, Any]],
     monkeypatch: pytest.MonkeyPatch,
+    failing: str,
 ) -> None:
     """If MongoDB is unavailable, the poll is retried before the final state.
 
     So that the retry records the task.
     """
 
-    def unavailable(**kwargs: Any) -> None:
+    def unavailable(*args: Any, **kwargs: Any) -> None:
         """Fail like an unavailable MongoDB."""
         raise ServerSelectionTimeoutError("unavailable")
 
-    monkeypatch.setattr(track_task_progress, "record_usage", unavailable)
+    monkeypatch.setattr(track_task_progress, failing, unavailable)
     monkeypatch.setattr(TRACK.request, "retries", 0, raising=False)
     with pytest.raises(Retried):
         run()
