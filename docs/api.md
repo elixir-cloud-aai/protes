@@ -110,8 +110,8 @@ For `POST /tasks`, proTES:
    Once a TES instance accepted the task, proTES stores the task with
    its TES instance and the remote identifier, and then with the state that
    the TES instance reports for it (it stays `UNKNOWN` if the state can't
-   be got, or if a task with [stages](plugins.md#finished-stages) has
-   finished already, until the first poll);
+   be got, or if the task has finished already, until the first poll, which
+   stores its final state with its logs and outputs);
 4. tracks the task at the TES instance in the background (a Celery worker
    polls its state until it has finished; see [Tasks](configuration.md#tasks)),
    and updates its state and logs; it gets the finished task once in the view

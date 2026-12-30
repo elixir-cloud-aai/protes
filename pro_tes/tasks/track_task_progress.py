@@ -1083,7 +1083,8 @@ def _deleted_after_cancel(
             ],
         },
         {
-            "$set": {"task.state": TesState.CANCELED.value},
+            # no poll claims it again, e.g., if this answer of MongoDB is lost
+            "$set": {"task.state": TesState.CANCELED.value, DONE_FIELD: True},
             "$unset": {stages.FORWARD_FIELD: ""},
         },
     )
@@ -2077,6 +2078,7 @@ def _tell_finished(
     collection: Collection[dict[str, Any]],
     kwargs: dict[str, Any],
     response: Any,
+    missing: str = MISSING_EVENT,
     last: bool = False,
 ) -> None:
     """Tell the plugins that a task finished, unless they were told already.
@@ -2089,6 +2091,9 @@ def _tell_finished(
         kwargs: Arguments of the poll (cf.
             :py:func:`task__track_task_progress`).
         response: The finished task, as served by its backend.
+        missing: What the task may still miss: the event, or also the results if
+            they are given up. If it misses something else (e.g., another run
+            couldn't store the results), it isn't done.
         last: Whether to give up if MongoDB can be reached, but fails otherwise
             (e.g., as rights are missing), rather than to have the poll retried.
 
@@ -2109,7 +2114,7 @@ def _tell_finished(
                 raise
             logger.exception("[%s] Plugins not told that the task finished", worker_id)
     collection.update_one(
-        {"worker_id": worker_id, MISSING_FIELD: {"$exists": True}},
+        {"worker_id": worker_id, MISSING_FIELD: missing},
         {
             "$set": {DONE_FIELD: True},
             "$unset": {MISSING_FIELD: "", LATE_POLLS_FIELD: ""},
@@ -2232,6 +2237,7 @@ def _finish_without_backend(
         collection=collection,
         kwargs=kwargs,
         response=SimpleNamespace(state=task.get("state"), logs=stored_logs(logs)),
+        missing=claimed.missing or MISSING_EVENT,
         last=claimed.late >= MAX_LATE_POLLS,
     )
 

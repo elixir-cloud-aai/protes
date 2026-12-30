@@ -747,6 +747,60 @@ def test_duplicate_run_in_flight(tasks: Tasks, broker: Broker) -> None:
     assert resume(tasks) == 0
 
 
+def test_results_missing_since_other_run(
+    tasks: Tasks, broker: Broker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A slow run doesn't end a task whose results another run couldn't store."""
+    create(tasks, broker)
+    message = (broker.messages[0][0], 0, True)
+    upsert = DbDocumentConnector.upsert_fields_in_root_object
+    get_task = FakeClient.get_task
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        """Fail as if MongoDB can't be reached."""
+        raise AutoReconnect("down")
+
+    def slow(self: FakeClient, task_id: str, view: str = "BASIC") -> tes.Task:
+        """Get the task, after another run of the poll finished it in part."""
+        monkeypatch.setattr(FakeClient, "get_task", get_task)
+        with monkeypatch.context() as patch:
+            patch.setattr(DbDocumentConnector, "upsert_fields_in_root_object", fail)
+            broker.messages.insert(0, message)
+            broker.step()
+        assert missing(tasks) == tracking.MISSING_RESULTS
+        return get_task(self, task_id, view)
+
+    # the first run was lost
+    claim = {"poll": message[0]["poll"], "attempt": 0}
+    tasks.update_one({}, {"$set": {"tracking.started": claim, "tracking.poll": None}})
+    broker.messages = [message]
+    monkeypatch.setattr(FakeClient, "get_task", slow)
+    broker.step()
+    assert DbDocumentConnector.upsert_fields_in_root_object is upsert
+    broker.drain()
+    assert stored(tasks)["task"]["logs"][0]["outputs"]
+    assert stored(tasks)["tracking"]["done"]
+    assert len(GOT) == 1
+
+
+def test_deleted_canceled_task_run_again(
+    tasks: Tasks,
+    broker: Broker,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A task canceled as its backend deleted it isn't polled again."""
+    create(tasks, broker)
+    tasks.update_one({}, {"$set": {"task.state": "CANCELING"}})
+    message = broker.messages[0]
+    with monkeypatch.context() as patch:
+        patch.setattr(FakeClient, "get_task", forgotten)
+        broker.step()
+    assert stored(tasks)["task"]["state"] == "CANCELED"
+    broker.messages = [(message[0], 1, False)]
+    FakeClient.states = [None]
+    assert broker.drain() == 1
+
+
 @pytest.mark.parametrize("fails", [False, True])
 def test_event_without_logs(
     tasks: Tasks, broker: Broker, monkeypatch: pytest.MonkeyPatch, fails: bool
