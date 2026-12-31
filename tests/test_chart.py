@@ -25,6 +25,10 @@ from pro_tes import celery_worker
 from tests.ga4gh.tes.test_data_placement import check_example, yaml_example
 from tests.ga4gh.tes.test_energy_label import HEADING as ENERGY_LABELS
 from tests.ga4gh.tes.test_energy_label import check_example as check_energy_labels
+from tests.ga4gh.tes.test_executor_plugins import CACHE, USAGE, OptIn
+from tests.ga4gh.tes.test_executor_plugins import (
+    check_example as check_executor_plugin,
+)
 from tests.helm import (
     APP,
     BROKER,
@@ -828,6 +832,37 @@ def test_energy_label_values(tmp_path: Path) -> None:
     check_energy_labels(_overlay(docs))
     for name in (APP, WORKER):
         assert "FOCA_PLUGINS_STORE_KEY_SECRET" in _secret_refs(_container(docs, name))
+
+
+@pytest.mark.parametrize(
+    ("opt_in", "heading"),
+    [(USAGE, "#### Measured usage"), (CACHE, "#### Counting repeated tasks")],
+    ids=lambda value: getattr(value, "plugin", None),
+)
+def test_executor_plugin_values(opt_in: OptIn, heading: str, tmp_path: Path) -> None:
+    """The README's values offer the plugins that add executors (#665).
+
+    They render a config that passes the checks of the example of the docs. Only
+    `tes.cache.tasks` needs the key secret of the plugin store, in the app and
+    the worker.
+
+    Args:
+        opt_in: The plugin.
+        heading: Heading of its example in the README.
+        tmp_path: Directory for the values file.
+    """
+    values = tmp_path / "values.yaml"
+    values.write_text(yaml.safe_dump(yaml_example(CHART / "README.md", heading)))
+    docs = _render("--values", str(values))
+    check_executor_plugin(opt_in, _overlay(docs))
+    # also merged with values that list TES instances in `tes.backends`
+    tes = {"type": "ga4gh-tes", "url": "https://tes-b.example.org", "auth": "none"}
+    deployment = tmp_path / "deployment.yaml"
+    deployment.write_text(yaml.safe_dump({"tes": {"backends": [tes]}}))
+    _render("--values", str(deployment), "--values", str(values))
+    for name in (APP, WORKER):
+        refs = _secret_refs(_container(docs, name))
+        assert ("FOCA_PLUGINS_STORE_KEY_SECRET" in refs) == (opt_in is CACHE)
 
 
 @pytest.mark.parametrize(

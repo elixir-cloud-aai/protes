@@ -136,6 +136,12 @@ a state polls up to `FINAL_WAIT` times (default 180, about one poll a
 second), so that a stuck backend fails the job instead of stalling it. The
 scripts of `tests/integration/tesk/` call Compose without these limits.
 
+Last, `tests/integration/plugins.sh` restarts proTES and its worker with the
+opt-in plugins that add executors to tasks, offered as presets
+(`plugins.yaml`, `plugins.config.yaml`), and runs them on Funnel: a task without
+a preset, one with [measured usage](plugins.md#measured-usage-opt-in), and two
+equal ones that are [counted](plugins.md#counting-repeated-tasks-opt-in).
+
 To run the job locally (with curl and jq), follow its steps in
 `.github/workflows/ci.yml`, including the pin of TESP-API's stage image; for
 the entry `service info`, set `INTEGRATION_CONFIG` as in the comment:
@@ -151,6 +157,7 @@ tests/integration/versions.sh "${API}" http://funnel:8000 "" 1.1
 tests/integration/check.sh "${API}" http://funnel:8000 ""
 tests/integration/versions.sh "${API}" http://tesp-api:8080 /v1 1.0
 BACKEND_ID=tesp-api tests/integration/check.sh "${API}" http://tesp-api:8080 /v1
+tests/integration/plugins.sh "${API}"
 docker compose down
 ```
 
@@ -376,7 +383,11 @@ other dependencies. The energy label plugin of the train is pinned directly,
 too (`foca-plugin-tes-metrics-energy-label==<version>`), as the extras that
 contain it (`tes-metrics`, `tes`) may also install plugins that the image
 doesn't contain: move that pin with the train as well
-(`tests/ga4gh/tes/test_energy_label.py` fails until both match). The data
+(`tests/ga4gh/tes/test_energy_label.py` fails until both match). The same holds
+for `foca-plugin-tes-metrics-usage` (extras `tes-metrics`, `tes`) and
+`foca-plugin-tes-cache-tasks` (`tes-cache`, `tes`): move also the digests of
+their images in the docs, the chart and `tests/integration/plugins.config.yaml`
+(`tests/ga4gh/tes/test_executor_plugins.py` fails until all match). The data
 placement plugin of the train is pinned
 directly (`foca-plugin-tes-data-placement==<version>`), as the extras that
 contain it (`tes-data`, `tes`) would also install the train's Crypt4GH

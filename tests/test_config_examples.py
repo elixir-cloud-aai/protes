@@ -220,7 +220,7 @@ def _plugin_examples() -> list[Any]:
         Parameters of the examples (the section), with the source as ID: of
         the docs (blocks with `plugins` at the top, not those of the
         chart's values), of the base config and of the config overlays of
-        the smoke tests.
+        the smoke and integration tests.
     """
     examples: list[Any] = []
     for path in MARKDOWN:
@@ -238,6 +238,7 @@ def _plugin_examples() -> list[Any]:
         "config.dev.yaml",
         "tests/smoke/config.yaml",
         "tests/smoke/plugins.config.yaml",
+        "tests/integration/plugins.config.yaml",
     ):
         overlay = yaml.safe_load((ROOT / name).read_text(encoding="utf-8"))
         examples.append(pytest.param(overlay["plugins"], id=name))

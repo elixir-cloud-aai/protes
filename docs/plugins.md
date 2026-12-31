@@ -662,7 +662,7 @@ work dir or a Node's storage (`403`), other spellings of URLs at the host
 of a prefix (`400`, for example `http://` for an `https://` prefix, or
 another number of slashes), and tasks with more than `max_task_urls`
 input and output URLs (`422`). See the [plugin's
-README](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugin-tes-data-placement-v0.3.0/plugins/tes/data/placement)
+README](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugin-tes-data-placement-v0.3.1/plugins/tes/data/placement)
 for all its settings, what it stores and its limits (for example, routing
 doesn't use the index yet, and the plugin passes no storage credentials).
 
@@ -775,15 +775,10 @@ plugin resubmits the task as its owner created it (`event.task`, which
 keeps its logical URLs). If it rejects a stage, the task finishes as its
 last stage did. The outputs of the first stage are recorded in the index
 when the TES instance accepts it; those of later stages aren't, so a later
-stage should write the same outputs as the first. Two limits:
-
-- The plugin maps the URLs of tasks as their owners write them, so a next
-  stage must use those of `event.task`. The URLs of `event.remote` are
-  mapped already and would get the owner's directory twice (unless
-  `owner_qualified_urls` is `true`).
-- A later stage with outputs in the index counts against
-  `max_writes_per_owner` like a new task, although it records nothing: if
-  the owner's budget is used up, the stage is rejected.
+stage should write the same outputs as the first. The plugin maps the URLs of
+tasks as their owners write them, so a next stage must use those of
+`event.task`: the URLs of `event.remote` are mapped already and would get the
+owner's directory twice (unless `owner_qualified_urls` is `true`).
 
 **Owner directories:** each user (the owner: issuer, subject type,
 subject, and the user a service client acts for) gets a directory below
@@ -969,6 +964,222 @@ steps (a factor of about 1.4 for the energy).
   steps of a few tasks of others (see "Privacy" in the README, also for how to
   raise the limits).
 
+### Measured usage (opt-in)
+
+The image also contains the plugin `tes.metrics.usage` of foca-plugins
+(distribution `foca-plugin-tes-metrics-usage`; experimental), which is not
+enabled. It lets tasks measure the CPU time, peak memory and block I/O that
+they really use: it puts a small collector around each command of the task,
+and the values go into the task's usage record, next to the estimate from
+the requested resources, for the owner of the task only (see [Measured
+usage](configuration.md#measured-usage) for how proTES reads them).
+
+The plugin changes the tasks that it runs for, so offer it as a
+[preset](#presets-for-roles) that users choose per task, never in the default
+pipeline:
+
+```yaml
+custom:
+  accounting:
+    # without accounting, tasks are wrapped, but nothing is recorded
+    enabled: true
+plugins:
+  available:
+    tes.metrics.usage:
+      distribution: foca-plugin-tes-metrics-usage
+      config:
+        # image of the collector, of the plugin's version, by digest
+        image: docker.io/elixircloud/foca-plugin-tes-metrics-usage-collector@sha256:ad70c5811f5fef5c563ece5243fafaa92fabbceaecde0c28d5e55c6b24aa8abc
+  presets:
+    measured:
+      - id: route
+        alternatives:
+          - plugin: generic.routing.random
+      # last of the plugins that change the request
+      - id: usage
+        alternatives:
+          - plugin: tes.metrics.usage
+  client_pipelines:
+    enabled: true
+    allowed: [presets]
+```
+
+Users then add the tag `"gateway.pipeline": "measured"` to a task. All other
+tasks are sent as before.
+
+**What it needs:**
+
+- [Accounting](configuration.md#accounting-of-resource-usage) turned on.
+- TES instances that can pull the image of the collector (Linux on amd64 or
+  arm64; all executors of a task must run on the same architecture), and that
+  let the image's user (65532) write to the volumes of a task. **On others, the
+  tasks of the preset fail**, for example on a Funnel that creates the volumes
+  as root. If you have such TES instances, tell users to also pin their tasks to
+  the others, with the tag `gateway.backends` (see [Choices of
+  clients](#choices-of-clients)).
+- No key secret: the plugin stores nothing.
+
+**What changes for tasks of the preset:**
+
+- They get a volume (`/vol/usage`), a first executor that copies the
+  collector there, and a last one that repeats the values. These need time and
+  resources of their own, and are part of the usage records and estimates.
+- Tasks with an input, output or volume in `/vol/usage` or at one of its parents
+  (`/vol`, `/`), with a working directory or stream file in it, or with relative
+  paths or paths with `..` in any of these, are rejected (`422`).
+- The stored task, which clients get, lists the added executors. Their logs
+  are hidden from the owner unless they failed.
+
+The values are reported by the task and not verified, so don't bill by them.
+For all settings, see the [plugin's
+README](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugin-tes-metrics-usage-v0.1.0/plugins/tes/metrics/usage).
+
+See also [Plugins that add executors](#plugins-that-add-executors).
+
+### Counting repeated tasks (opt-in)
+
+The image also contains the plugin `tes.cache.tasks` of foca-plugins
+(distribution `foca-plugin-tes-cache-tasks`; experimental), which is not
+enabled. It counts the tasks that repeat an earlier task of the same owner,
+with the same inputs, and the computing time that a cache of results could
+have saved. It **only counts**: every task still runs, and no result is
+reused.
+
+To know whether the inputs are the same, it adds an executor to the task that
+hashes them (the hash step). Offer it as a [preset](#presets-for-roles) that
+users choose per task:
+
+```yaml
+custom:
+  tes:
+    backends:
+      - type: ga4gh-tes
+        url: https://tes.example.org
+        auth: none
+        # identifier of the TES instance for `backends` below
+        id: tes-a
+plugins:
+  available:
+    tes.cache.tasks:
+      distribution: foca-plugin-tes-cache-tasks
+      config:
+        # image of the hash step, of the plugin's version, by digest
+        step_image: docker.io/elixircloud/foca-plugin-tes-cache-tasks-hashstep@sha256:3394d509435c45e4c52669b95cee7e5a207a5e89f8c131e1ea89cd77486055c6
+        # the TES instances that get the hash step; none by default
+        backends:
+          tes-a:
+            # RAM of tasks that request none; without, they get no hash step
+            default_ram_gb: 2
+  presets:
+    count-repeats:
+      - id: cache
+        alternatives:
+          - plugin: tes.cache.tasks
+      - id: route
+        alternatives:
+          - plugin: generic.routing.random
+  client_pipelines:
+    enabled: true
+    allowed: [presets]
+```
+
+Users then add the tag `"gateway.pipeline": "count-repeats"` to a task. All
+other tasks are sent as before and aren't counted.
+
+**What it needs:**
+
+- **The key secret of the plugin store** (`FOCA_PLUGINS_STORE_KEY_SECRET` for
+  the app and the worker; with the Helm chart, `pluginStore.existingSecret`).
+  They don't start without it, as the plugin keeps data of several users (see
+  [Data of several users](#data-of-several-users)). Leave its store on. If the
+  store had no key secret before, plugins no longer find the entries that they
+  stored under keys derived from users, for example the location index of the
+  data placement plugin.
+- **TES instances listed in `backends`**, by the `id` of their entry in
+  `custom.tes.backends`, or by their URL if they have none. List only
+  instances of TES 1.1 on Linux/amd64 that can pull the image and let
+  its user (65532) read the inputs. proTES' CI runs the step on Funnel; on
+  TESK, only a shell command in its place was tested. Don't list Poiesis yet: it ends tasks whose executors
+  together take more than 5 minutes.
+- **`custom.task_stages.max_stages` of 2 or more and
+  `custom.controllers.post_task.max_log_size` above 0** (as by default): if
+  the hash step breaks a task, proTES sends the task again without it.
+
+**Which tasks are counted:** mainly those that
+
+- have images pinned by digest, at least one input with a URL, at least one
+  output, and requested RAM (or `default_ram_gb`);
+- have no input, output or volume at, above or below `/.tes-cache`, `/usr`,
+  `/lib`, `/lib64`, `/bin`, `/sbin` or `/etc`;
+- have an owner; tasks of service clients count only if the client names the
+  user that it acts for;
+- are among the first 500 of their owner that get the step on a day (UTC;
+  `owner_daily_tasks`).
+
+Others run without the step. For all conditions, see the [plugin's
+README](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugin-tes-cache-tasks-v0.1.0/plugins/tes/cache/tasks).
+Tell your users to add the tag `"cache.network": "true"` to tasks that use the
+network, as their results may change with the same inputs: they get no step.
+The plugin can't notice this itself. The tag `"cache.mode": "off"` turns the
+step off for any task.
+
+**What changes for tasks of the preset:** the time of the step is part of the
+[usage record](configuration.md#accounting-of-resource-usage), its estimates and
+the [energy label](#energy-labels-opt-in). If the step breaks a task and proTES
+sends it again, they cover both runs.
+
+**What the plugin stores:** per owner, hashes of the inputs of tasks with the
+tasks' identifiers and run times, for `cache_ttl` seconds (by default 7 days).
+They belong to a user, so they are personal data.
+
+**Reading the counts:** they are in the plugin store, per day and for all
+owners together, and name no user or task:
+
+```javascript
+db.plugin_store.find(
+  { ns: "foca-plugin-tes-cache-tasks", key: /^report:/ },
+  { key: 1, n: 1 },
+)
+```
+
+`hashed` is the number of tasks with known hashes, `repeats` those that
+repeat an earlier one, and `saved_run_seconds` and `saved_core_seconds` what
+the repeats took. Entries expire with the store's `max_ttl`, so read them in
+time. The README also has the other counts, all settings and how to size the
+store.
+
+### Plugins that add executors
+
+These points hold for both `tes.metrics.usage` and `tes.cache.tasks`:
+
+- **A preset replaces the default pipeline.** Tasks that choose it skip all
+  steps of `plugins.pipeline`. So before you offer a preset, put the steps that
+  must run for every task into `client_pipelines.prepend`, above all
+  `tes.data.placement`: without it, users who choose the preset can read,
+  overwrite or delete the objects of others at a Node's storage (see "Security
+  requirement" in [Data placement](#data-placement-opt-in)).
+- **Never use both in one pipeline.** When a task finishes, proTES takes the
+  answer of only one of them (see [Finished stages](#finished-stages)), so the
+  logs of the executors that the other one added would be shown to the owner,
+  and the rerun of `tes.cache.tasks` could be lost. proTES doesn't check
+  this. Separate presets are fine: a task has one pipeline. If you offer
+  `tes.metrics.usage`, don't put `tes.cache.tasks` into the steps that are
+  added to every pipeline (`client_pipelines.prepend`).
+- **All new tasks get stages** once one of them is available, also those that
+  don't choose the preset: proTES stores more with each task (see [Task
+  stages](operations.md#task-stages)).
+- **The Celery worker loads all plugins** of `plugins.available`, so it needs
+  the files that they check, like the app (for example, the GeoIP database of
+  routing by distance with `provider: offline`).
+- **To turn one off, take its preset away first** and let the tasks that use
+  it end, then remove the plugin. Otherwise the owners see no executor logs of
+  these tasks (see [Executor logs that no plugin could
+  judge](#executor-logs-that-no-plugin-could-judge)).
+- **Change image and plugin together:** the digests above are of the versions
+  that the image of proTES contains. Before you change them, take the preset
+  away and let the tasks that use it end: proTES recognizes tasks with measured
+  usage by the image in the settings.
+
 ## Installing and enabling plugins
 
 Plugins are Python packages that register their plugin classes as entry
@@ -987,8 +1198,10 @@ image contains, list it in `plugins.available` (installed is not enabled).
 The image also contains the carbon-aware routing plugins of the release
 train (`generic.routing.carbon` and `tes.routing.carbon`), its data placement
 plugin (`tes.data.placement`, see [Data placement](#data-placement-opt-in))
-and its energy label plugin (`tes.metrics.energy-label`, see [Energy
-labels](#energy-labels-opt-in)), which are not enabled either. The
+its energy label plugin (`tes.metrics.energy-label`, see [Energy
+labels](#energy-labels-opt-in)), and the plugins `tes.metrics.usage` (see
+[Measured usage](#measured-usage-opt-in)) and `tes.cache.tasks` (see [Counting
+repeated tasks](#counting-repeated-tasks-opt-in)), which are not enabled either. The
 image doesn't contain the train's Crypt4GH plugin (`tes.data.crypt4gh`).
 
 ## Choices of clients

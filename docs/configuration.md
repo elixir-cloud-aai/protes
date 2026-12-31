@@ -572,6 +572,10 @@ The energy label plugin (`tes.metrics.energy-label`: grades of the requested
 energy and emissions of finished tasks, for their owners) is an opt-in, too:
 it needs accounting with estimates and the key secret of the plugin store,
 but no pipeline step; see [Energy labels](plugins.md#energy-labels-opt-in).
+Two more opt-ins add executors to tasks and are offered as presets:
+`tes.metrics.usage` (what tasks really use, see [Measured
+usage](plugins.md#measured-usage-opt-in)) and `tes.cache.tasks` (counts repeated
+tasks, see [Counting repeated tasks](plugins.md#counting-repeated-tasks-opt-in)).
 The former `custom.middlewares` is refused: the app stops with a hint to
 `plugins` (see [Upgrading](upgrading.md#plugins)).
 
@@ -1484,9 +1488,9 @@ from one of two carriers, per executor:
   executor's output. The plugin rewrites the user's task (it adds a volume,
   a first and a last executor, and a wrapper around each command), so offer
   it in an opt-in [preset](plugins.md#presets-for-roles) only, never in the
-  default pipeline, last among the preset's `request` plugins. The plugin
-  is not in the image yet (it isn't released): a derived image installs it,
-  as for other [plugins](plugins.md#installing-and-enabling-plugins).
+  default pipeline, last among the preset's `request` plugins. The image
+  contains the plugin, not enabled: see [Measured
+  usage](plugins.md#measured-usage-opt-in) for how to offer it.
 
 proTES reads markers only for tasks that opted in: the stored task matches
 the plugin's wrapped-task predicate (the setup executor with the plugin's
@@ -1506,7 +1510,7 @@ plugins:
     tes.metrics.usage:
       distribution: foca-plugin-tes-metrics-usage
       config:
-        image: docker.io/elixircloud/foca-plugin-tes-metrics-usage-collector@sha256:<digest>
+        image: docker.io/elixircloud/foca-plugin-tes-metrics-usage-collector@sha256:ad70c5811f5fef5c563ece5243fafaa92fabbceaecde0c28d5e55c6b24aa8abc
         volume: /vol/usage
   presets:
     measured:

@@ -136,7 +136,9 @@ of the config:
   notes. Data placement (`tes.data.placement`) and energy labels
   (`tes.metrics.energy-label`), also in the image, are opt-ins, too: see [Data
   placement](#data-placement-opt-in) and [Energy
-  labels](#energy-labels-opt-in).
+  labels](#energy-labels-opt-in). So are `tes.metrics.usage` and
+  `tes.cache.tasks`: see [Measured usage and counting repeated
+  tasks](#measured-usage-and-counting-repeated-tasks-opt-in).
 - Other settings of the app's `plugins` (e.g., `defaults`, with the
   defaults of the plugin store, `defaults.store`, and `gateway_id`) are
   set in `config.plugins`. The app's base config sets
@@ -150,7 +152,8 @@ of the config:
   replaced.
 
 Plugins other than FOCA's built-in ones, the four routing plugins, the data
-placement plugin and the energy label plugin must be installed in the image:
+placement plugin, the energy label plugin, `tes.metrics.usage` and
+`tes.cache.tasks` must be installed in the image:
 build an image derived from that of proTES, with the plugins pinned by hash (see [Plugin
 images](https://protes.readthedocs.io/en/latest/plugin-images/)), and set
 it in `protes.image` (see [Image](#image)). For example:
@@ -345,6 +348,93 @@ plugins:
       config:
         min_peers: 20
         window: 100
+```
+
+### Measured usage and counting repeated tasks (opt-in)
+
+The image contains two plugins of foca-plugins that add executors to tasks,
+which are not enabled. Offer each in a preset of its own, never both in one
+pipeline (see [Plugins that add
+executors](https://protes.readthedocs.io/en/latest/plugins/#plugins-that-add-executors)).
+A preset replaces the default pipeline, so first put the steps that must run
+for every task into `plugins.clientPipelines.prepend`, above all
+`tes.data.placement`: without it, users who choose the preset can read,
+overwrite or delete the objects of others (see "Security requirement" in [Data
+placement](https://protes.readthedocs.io/en/latest/plugins/#data-placement-opt-in)).
+The worker then loads all plugins of `plugins.available`, so it needs their
+files, too: with routing by distance and `provider: offline`, don't set
+`worker.extraVolumes: []` (see [Volumes of your own](#volumes-of-your-own)).
+
+#### Measured usage
+
+`tes.metrics.usage` records the CPU time and memory that a task really used, in
+its usage record, for its owner only (see [Measured
+usage](https://protes.readthedocs.io/en/latest/plugins/#measured-usage-opt-in)).
+It needs accounting, and no Secret:
+
+```yaml
+config:
+  custom:
+    accounting:
+      enabled: true
+plugins:
+  available:
+    tes.metrics.usage:
+      distribution: foca-plugin-tes-metrics-usage
+      config:
+        image: docker.io/elixircloud/foca-plugin-tes-metrics-usage-collector@sha256:ad70c5811f5fef5c563ece5243fafaa92fabbceaecde0c28d5e55c6b24aa8abc
+  presets:
+    measured:
+      - id: route
+        alternatives:
+          - plugin: generic.routing.random
+      - id: usage
+        alternatives:
+          - plugin: tes.metrics.usage
+  clientPipelines:
+    enabled: true
+    allowed: [presets]
+```
+
+#### Counting repeated tasks
+
+`tes.cache.tasks` counts the tasks that repeat an earlier one, without reusing
+results (see [Counting repeated
+tasks](https://protes.readthedocs.io/en/latest/plugins/#counting-repeated-tasks-opt-in),
+also for which TES instances to list). `pluginStore.existingSecret` is required
+(see [Secrets](#secrets)): the app and the worker don't start without it. If you
+set it for the first time, plugins no longer find the entries that they stored
+under keys derived from users, for example the index of the data placement plugin.
+
+```yaml
+pluginStore:
+  existingSecret: protes-plugin-store
+tes:
+  backends:
+    - type: ga4gh-tes
+      url: https://tes.example.org
+      auth: none
+      id: tes-a
+plugins:
+  available:
+    tes.cache.tasks:
+      distribution: foca-plugin-tes-cache-tasks
+      config:
+        step_image: docker.io/elixircloud/foca-plugin-tes-cache-tasks-hashstep@sha256:3394d509435c45e4c52669b95cee7e5a207a5e89f8c131e1ea89cd77486055c6
+        backends:
+          tes-a:
+            default_ram_gb: 2
+  presets:
+    count-repeats:
+      - id: cache
+        alternatives:
+          - plugin: tes.cache.tasks
+      - id: route
+        alternatives:
+          - plugin: generic.routing.random
+  clientPipelines:
+    enabled: true
+    allowed: [presets]
 ```
 
 ## Image
@@ -546,7 +636,11 @@ release images. The worker gets the same volumes and mounts, unless
 `worker.extraVolumes` or `worker.extraVolumeMounts` is set: then it gets
 only its own (the one not set is empty, and `[]` is none). The worker runs
 no plugins (they run in the app, when tasks are created), so it needs no
-mount of their data; it needs files that it reads itself, e.g., a CA bundle
+mount of their data, unless a plugin defines `on_task_finished` or
+`on_stage_finished` (for example, [energy labels](#energy-labels-opt-in) and the
+[plugins that add
+executors](#measured-usage-and-counting-repeated-tasks-opt-in)): then it loads
+all plugins and needs the data of all. It always needs files that it reads itself, e.g., a CA bundle
 of TES instances that `protes.extraEnv` points to. Rendering fails for the
 volume names `config` and `tmp`, a volume name used twice, a mount of a
 volume that the pod doesn't have, relative mount paths, a path mounted
