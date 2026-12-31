@@ -855,6 +855,11 @@ def test_executor_plugin_values(opt_in: OptIn, heading: str, tmp_path: Path) -> 
     values.write_text(yaml.safe_dump(yaml_example(CHART / "README.md", heading)))
     docs = _render("--values", str(values))
     check_executor_plugin(opt_in, _overlay(docs))
+    # also merged with values that list TES instances in `tes.backends`
+    tes = {"type": "ga4gh-tes", "url": "https://tes-b.example.org", "auth": "none"}
+    deployment = tmp_path / "deployment.yaml"
+    deployment.write_text(yaml.safe_dump({"tes": {"backends": [tes]}}))
+    _render("--values", str(deployment), "--values", str(values))
     for name in (APP, WORKER):
         refs = _secret_refs(_container(docs, name))
         assert ("FOCA_PLUGINS_STORE_KEY_SECRET" in refs) == (opt_in is CACHE)

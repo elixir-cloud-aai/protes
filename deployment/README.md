@@ -356,6 +356,11 @@ The image contains two plugins of foca-plugins that add executors to tasks,
 which are not enabled. Offer each in a preset of its own, never both in one
 pipeline (see [Plugins that add
 executors](https://protes.readthedocs.io/en/latest/plugins/#plugins-that-add-executors)).
+A preset replaces the default pipeline, so first put the steps that must run
+for every task into `plugins.clientPipelines.prepend`, above all
+`tes.data.placement`: without it, users who choose the preset can read,
+overwrite or delete the objects of others (see "Security requirement" in [Data
+placement](https://protes.readthedocs.io/en/latest/plugins/#data-placement-opt-in)).
 The worker then loads all plugins of `plugins.available`, so it needs their
 files, too: with routing by distance and `provider: offline`, don't set
 `worker.extraVolumes: []` (see [Volumes of your own](#volumes-of-your-own)).
@@ -397,19 +402,19 @@ plugins:
 results (see [Counting repeated
 tasks](https://protes.readthedocs.io/en/latest/plugins/#counting-repeated-tasks-opt-in),
 also for which TES instances to list). `pluginStore.existingSecret` is required
-(see [Secrets](#secrets)): the app and the worker don't start without it.
+(see [Secrets](#secrets)): the app and the worker don't start without it. If you
+set it for the first time, plugins no longer find the entries that they stored
+under keys derived from users, for example the index of the data placement plugin.
 
 ```yaml
 pluginStore:
   existingSecret: protes-plugin-store
-config:
-  custom:
-    tes:
-      backends:
-        - type: ga4gh-tes
-          url: https://tes.example.org
-          auth: none
-          id: tes-a
+tes:
+  backends:
+    - type: ga4gh-tes
+      url: https://tes.example.org
+      auth: none
+      id: tes-a
 plugins:
   available:
     tes.cache.tasks:
@@ -631,7 +636,11 @@ release images. The worker gets the same volumes and mounts, unless
 `worker.extraVolumes` or `worker.extraVolumeMounts` is set: then it gets
 only its own (the one not set is empty, and `[]` is none). The worker runs
 no plugins (they run in the app, when tasks are created), so it needs no
-mount of their data; it needs files that it reads itself, e.g., a CA bundle
+mount of their data, unless a plugin defines `on_task_finished` or
+`on_stage_finished` (for example, [energy labels](#energy-labels-opt-in) and the
+[plugins that add
+executors](#measured-usage-and-counting-repeated-tasks-opt-in)): then it loads
+all plugins and needs the data of all. It always needs files that it reads itself, e.g., a CA bundle
 of TES instances that `protes.extraEnv` points to. Rendering fails for the
 volume names `config` and `tmp`, a volume name used twice, a mount of a
 volume that the pod doesn't have, relative mount paths, a path mounted

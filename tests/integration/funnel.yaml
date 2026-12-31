@@ -2,8 +2,8 @@
 # itself (`local`), and their executors as sibling containers through the
 # Docker socket, so the work directory has the same path in Funnel and on the
 # host. The executors run as root, as Funnel does here: it creates the volumes
-# of a task as root, and the images of the opt-in plugins (`plugins.sh`) have a
-# user of their own, which couldn't write there. `{{.Field}}` is Funnel's own
+# of a task as root, and the collector of measured usage (`plugins.sh`), whose
+# image has a user of its own, couldn't write there. `{{.Field}}` is Funnel's own
 # template syntax
 Database: boltdb
 Compute: local

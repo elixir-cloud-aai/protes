@@ -10,6 +10,7 @@ integration test `tests/integration/plugins.sh` runs both at a real TES
 instance.
 """
 
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import entry_points, requires, version
@@ -489,12 +490,12 @@ def test_repeated_tasks_counted(
         line = f"TESCACHE1 {nonce} in={'a' * 64} stop=0\n"
         finish(app, mongo_client, client_class, task_id, [line, "user"])
         assert shown(client, task_id) == ["user"]
-    counts = {
-        entry["key"].rsplit(":", 1)[1]: entry["n"]
-        for entry in mongo_client[DB]["plugin_store"].find(
-            {"ns": CACHE.distribution, "key": re.compile("^report:")}
-        )
-    }
+    # the counts are per day (UTC), which may change during the test
+    counts: Counter[str] = Counter()
+    for entry in mongo_client[DB]["plugin_store"].find(
+        {"ns": CACHE.distribution, "key": re.compile("^report:")}
+    ):
+        counts[entry["key"].rsplit(":", 1)[1]] += entry["n"]
     assert counts == {
         "hashed": 2,
         "repeats": 1,

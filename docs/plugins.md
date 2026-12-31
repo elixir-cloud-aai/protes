@@ -1012,7 +1012,11 @@ tasks are sent as before.
 - [Accounting](configuration.md#accounting-of-resource-usage) turned on.
 - TES instances that can pull the image of the collector (Linux on amd64 or
   arm64; all executors of a task must run on the same architecture), and that
-  let the image's user (65532) write to the volumes of a task.
+  let the image's user (65532) write to the volumes of a task. **On others, the
+  tasks of the preset fail**, for example on a Funnel that creates the volumes
+  as root. If you have such TES instances, tell users to also pin their tasks to
+  the others, with the tag `gateway.backends` (see [Choices of
+  clients](#choices-of-clients)).
 - No key secret: the plugin stores nothing.
 
 **What changes for tasks of the preset:**
@@ -1020,7 +1024,9 @@ tasks are sent as before.
 - They get a volume (`/vol/usage`), a first executor that copies the
   collector there, and a last one that repeats the values. These need time and
   resources of their own, and are part of the usage records and estimates.
-- Tasks with paths in `/vol/usage` are rejected (`422`).
+- Tasks with an input, output or volume in `/vol/usage` or at one of its parents
+  (`/vol`, `/`), with a working directory or stream file in it, or with relative
+  paths or paths with `..` in any of these, are rejected (`422`).
 - The stored task, which clients get, lists the added executors. Their logs
   are hidden from the owner unless they failed.
 
@@ -1085,20 +1091,46 @@ other tasks are sent as before and aren't counted.
 - **The key secret of the plugin store** (`FOCA_PLUGINS_STORE_KEY_SECRET` for
   the app and the worker; with the Helm chart, `pluginStore.existingSecret`).
   They don't start without it, as the plugin keeps data of several users (see
-  [Data of several users](#data-of-several-users)). Leave its store on.
+  [Data of several users](#data-of-several-users)). Leave its store on. If the
+  store had no key secret before, plugins no longer find the entries that they
+  stored under keys derived from users, for example the location index of the
+  data placement plugin.
 - **TES instances listed in `backends`**, by the `id` of their entry in
   `custom.tes.backends`, or by their URL if they have none. List only
-  instances of TES 1.1 on Linux/amd64 that can pull the image. The step was
-  tested on TESK. Don't list Poiesis yet: it ends tasks whose executors
+  instances of TES 1.1 on Linux/amd64 that can pull the image and let
+  its user (65532) read the inputs. proTES' CI runs the step on Funnel; on
+  TESK, only a shell command in its place was tested. Don't list Poiesis yet: it ends tasks whose executors
   together take more than 5 minutes.
 - **`custom.task_stages.max_stages` of 2 or more and
   `custom.controllers.post_task.max_log_size` above 0** (as by default): if
   the hash step breaks a task, proTES sends the task again without it.
 
-**Which tasks are counted:** those with an image pinned by digest, at least
-one output, inputs that have a URL, and requested RAM (or `default_ram_gb`).
-Others run without the step. Users can turn it off for a task with the
-tag `"cache.mode": "off"`.
+**Which tasks are counted:** mainly those that
+
+- have images pinned by digest, at least one input with a URL, at least one
+  output, and requested RAM (or `default_ram_gb`);
+- have no input, output or volume at, above or below `/.tes-cache`, `/usr`,
+  `/lib`, `/lib64`, `/bin`, `/sbin` or `/etc`;
+- have an owner; tasks of service clients count only if the client names the
+  user that it acts for;
+- are among the first 500 of their owner that get the step on a day (UTC;
+  `owner_daily_tasks`).
+
+Others run without the step. For all conditions, see the [plugin's
+README](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugin-tes-cache-tasks-v0.1.0/plugins/tes/cache/tasks).
+Tell your users to add the tag `"cache.network": "true"` to tasks that use the
+network, as their results may change with the same inputs: they get no step.
+The plugin can't notice this itself. The tag `"cache.mode": "off"` turns the
+step off for any task.
+
+**What changes for tasks of the preset:** the time of the step is part of the
+[usage record](configuration.md#accounting-of-resource-usage), its estimates and
+the [energy label](#energy-labels-opt-in). If the step breaks a task and proTES
+sends it again, they cover both runs.
+
+**What the plugin stores:** per owner, hashes of the inputs of tasks with the
+tasks' identifiers and run times, for `cache_ttl` seconds (by default 7 days).
+They belong to a user, so they are personal data.
 
 **Reading the counts:** they are in the plugin store, per day and for all
 owners together, and name no user or task:
@@ -1113,14 +1145,19 @@ db.plugin_store.find(
 `hashed` is the number of tasks with known hashes, `repeats` those that
 repeat an earlier one, and `saved_run_seconds` and `saved_core_seconds` what
 the repeats took. Entries expire with the store's `max_ttl`, so read them in
-time. For the other counts, all settings and how to size the store, see the
-[plugin's
-README](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugin-tes-cache-tasks-v0.1.0/plugins/tes/cache/tasks).
+time. The README also has the other counts, all settings and how to size the
+store.
 
 ### Plugins that add executors
 
 These points hold for both `tes.metrics.usage` and `tes.cache.tasks`:
 
+- **A preset replaces the default pipeline.** Tasks that choose it skip all
+  steps of `plugins.pipeline`. So before you offer a preset, put the steps that
+  must run for every task into `client_pipelines.prepend`, above all
+  `tes.data.placement`: without it, users who choose the preset can read,
+  overwrite or delete the objects of others at a Node's storage (see "Security
+  requirement" in [Data placement](#data-placement-opt-in)).
 - **Never use both in one pipeline.** When a task finishes, proTES takes the
   answer of only one of them (see [Finished stages](#finished-stages)), so the
   logs of the executors that the other one added would be shown to the owner,
@@ -1138,8 +1175,10 @@ These points hold for both `tes.metrics.usage` and `tes.cache.tasks`:
   it end, then remove the plugin. Otherwise the owners see no executor logs of
   these tasks (see [Executor logs that no plugin could
   judge](#executor-logs-that-no-plugin-could-judge)).
-- **Bump image and plugin together:** the digests above are of the versions
-  that the image of proTES contains.
+- **Change image and plugin together:** the digests above are of the versions
+  that the image of proTES contains. Before you change them, take the preset
+  away and let the tasks that use it end: proTES recognizes tasks with measured
+  usage by the image in the settings.
 
 ## Installing and enabling plugins
 

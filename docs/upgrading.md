@@ -40,7 +40,8 @@ directories, so that inputs below them are found. With the new setting
 directory (see [Data placement](plugins.md#data-placement-opt-in)).
 Instances of 0.11.0 refuse this setting: add it only once none of them runs
 anymore. Later stages of a task no longer count against the write budget of its
-owner.
+owner, and read an input that the task's own output replaces from where the
+first stage read it.
 
 **Energy labels (new, opt-in):** the image now contains the plugin
 `tes.metrics.energy-label` 0.1.0, which grades the requested energy and the
@@ -74,7 +75,12 @@ enable them. If you do, in this order:
    accounting turned on.
 3. Check that the worker has the files of all plugins in `plugins.available`, as
    for energy labels above.
-4. List the plugins in `plugins.available` and offer each in a preset of its own,
+4. If your default pipeline has steps that must run for every task, above all
+   `tes.data.placement`, put them into `client_pipelines.prepend`: a preset
+   replaces the default pipeline, and without that step, users can reach the
+   objects of others (see "Security requirement" in [Data
+   placement](plugins.md#data-placement-opt-in)).
+5. List the plugins in `plugins.available` and offer each in a preset of its own,
    never both in one pipeline. Restart the app and the worker together.
 
 **Helm chart on foca-common 0.8.0 (no action needed):** nothing changes in
