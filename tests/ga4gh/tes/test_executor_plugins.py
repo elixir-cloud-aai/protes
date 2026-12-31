@@ -232,8 +232,10 @@ def test_one_image(opt_in: OptIn) -> None:
         )
         for path in paths
     }
-    assert set().union(*found.values()) == {opt_in.image}
-    assert found["plugins.config.yaml"] == {opt_in.image}
+    # Only the collector is mentioned there
+    optional = found.pop("configuration.md")
+    assert optional <= {opt_in.image}
+    assert found == dict.fromkeys(found, {opt_in.image})
 
 
 @each_plugin
