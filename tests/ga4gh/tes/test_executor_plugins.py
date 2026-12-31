@@ -235,7 +235,7 @@ def test_one_image(opt_in: OptIn) -> None:
     # Only the collector is mentioned there
     optional = found.pop("configuration.md")
     assert optional <= {opt_in.image}
-    assert found == dict.fromkeys(found, {opt_in.image})
+    assert all(images == {opt_in.image} for images in found.values()), found
 
 
 @each_plugin
