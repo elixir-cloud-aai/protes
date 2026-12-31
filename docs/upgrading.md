@@ -25,14 +25,16 @@ a single task, and so tell what it used. Everyone, admins included, still gets
 the totals of their own tasks (`users`), and execution reports (`GET
 /usage/reports`) are unchanged. What to do:
 
-- **Config:** remove `custom.accounting.min_aggregate_tasks` if you set it.
-  The app and the Celery worker don't start with it, and the Helm chart
+- **Config:** remove `custom.accounting.min_aggregate_tasks` if your config
+  has it, as full copies of the `config.yaml` of 0.12.0 or before do. The app and the Celery worker don't start with it, and the Helm chart
   doesn't render (`config.custom.accounting.min_aggregate_tasks`). Without
   it, instances of 0.12.0 use their default of 5.
 - **Clients** that read `aggregate`: operators with access to the database get
-  the same totals, for any period, with a command (see [Totals over all
-  tasks](operations.md#totals-over-all-tasks)). There is no replacement for
-  admins without this access.
+  the main totals, for any period, with a command (see [Totals over all
+  tasks](operations.md#totals-over-all-tasks)): tasks, run time, core and
+  memory hours (`aggregate` had seconds), energy and CO2e. The other sums
+  (disk, moved input data, live grid values, measured use) aren't in it. There
+  is no replacement for admins without access to the database.
 - **Rolling upgrades:** instances of 0.12.0 give admins these totals until
   they are stopped.
 

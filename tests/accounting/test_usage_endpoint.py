@@ -177,6 +177,15 @@ def test_get_usage_owned_and_acting_for(
     }
 
 
+def test_get_usage_admin_own_tasks(client: FlaskClient, records: None) -> None:
+    """Admins get the totals of their own tasks, and only these."""
+    response = client.get(PATH, headers=make_headers(ADMIN_USER))
+    assert response.status_code == 200
+    assert response.get_json()["users"] == [
+        {"user_id": subject(ADMIN_USER), **ONE_TASK}
+    ]
+
+
 @pytest.mark.parametrize("user", [OUTSIDER, ADMIN])
 def test_get_usage_no_own_tasks(client: FlaskClient, records: None, user: str) -> None:
     """Callers without tasks, also without a role, get no rows."""
