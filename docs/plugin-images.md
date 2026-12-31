@@ -8,9 +8,12 @@ have FOCA's built-in plugins, four routing plugins from foca-plugins
 `generic.routing.carbon` and `tes.routing.carbon`, which admins enable
 explicitly, see [Plugins](plugins.md#pipelines)), its data placement
 plugin (`tes.data.placement`, also not enabled, see [Data
-placement](plugins.md#data-placement-opt-in)) and its energy label plugin
+placement](plugins.md#data-placement-opt-in)), its energy label plugin
 (`tes.metrics.energy-label`, also not enabled, see [Energy
-labels](plugins.md#energy-labels-opt-in));
+labels](plugins.md#energy-labels-opt-in)), and the plugins
+`tes.metrics.usage` and `tes.cache.tasks` (also not enabled, see [Measured
+usage](plugins.md#measured-usage-opt-in) and [Counting repeated
+tasks](plugins.md#counting-repeated-tasks-opt-in));
 there is no image with all plugins, as plugins come from several
 repositories, in many combinations. To deploy other plugins, or to add data
 that plugins need (e.g., the GeoIP database of the offline provider of
@@ -35,8 +38,9 @@ scan, sign and upgrade your image.
     its
     [documentation](https://foca-plugins.readthedocs.io/en/latest/installing/).
     The images of proTES contain the four routing plugins, the data
-    placement plugin and the energy label plugin already (the release train
-    `foca-plugins`, pinned in `pyproject.toml`, and the last two, pinned
+    placement plugin, the energy label plugin, `tes.metrics.usage` and
+    `tes.cache.tasks` already (the release train
+    `foca-plugins`, pinned in `pyproject.toml`, and the last four, pinned
     there directly, as the train's extras that contain them may also install
     plugins that the image doesn't contain; all with exact versions and
     hashes in the repository's `uv.lock`, from which the image build installs

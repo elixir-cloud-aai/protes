@@ -482,6 +482,11 @@ jobs:
         env:
           BACKEND_ID: tesp-api
         run: tests/integration/check.sh "${API}" http://tesp-api:8080 /v1
+      # Last, as it restarts proTES with the opt-in plugins that add executors
+      # to tasks, and none of the checks above should run with them
+      - name: Check opt-in plugins on Funnel
+        if: ${{ !cancelled() }}
+        run: tests/integration/plugins.sh "${API}"
       - name: Show logs
         if: failure()
         run: docker compose logs

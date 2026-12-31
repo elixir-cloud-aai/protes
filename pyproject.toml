@@ -129,18 +129,22 @@ dependencies = [
     # and `tes.routing.carbon` (installed, not enabled). The release train
     # pins each plugin to an exact version, which `uv.lock` records with
     # hashes; Dependabot bumps the train
-    "foca-plugins[generic-routing,tes-routing]==0.7.0",
+    "foca-plugins[generic-routing,tes-routing]==0.8.0",
     # The data placement plugin of the train (`tes.data.placement`; installed,
     # not enabled), pinned directly as the train pins it in its extras
     # `tes-data` and `tes`, which would also install the Crypt4GH plugin
     # (`tes.data.crypt4gh`, not in the image). Bumps of the train don't move
     # it: move it with them (checked by the tests)
-    "foca-plugin-tes-data-placement==0.3.0",
-    # The energy label plugin of the train (`tes.metrics.energy-label`;
-    # installed, not enabled), pinned directly for the same reason: the
-    # train's extras `tes-metrics` and `tes` may also install plugins that
-    # aren't in the image
+    "foca-plugin-tes-data-placement==0.3.1",
+    # More plugins of the train, installed, not enabled: energy labels
+    # (`tes.metrics.energy-label`), measured usage (`tes.metrics.usage`) and
+    # the counting job cache (`tes.cache.tasks`, which needs FOCA 0.25).
+    # Pinned directly for the same reason: the train's extras `tes-metrics`,
+    # `tes-cache` and `tes` may later also install plugins that aren't in the
+    # image
     "foca-plugin-tes-metrics-energy-label==0.1.0",
+    "foca-plugin-tes-metrics-usage==0.1.0",
+    "foca-plugin-tes-cache-tasks==0.1.0",
     "gunicorn>=26.2.0,<28",
     # Used directly (`keyMatch2`, as the access control model matches paths,
     # cf. `check_provenance_rules`); FOCA bounds the minor

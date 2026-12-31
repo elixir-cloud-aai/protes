@@ -1,0 +1,14 @@
+# Compose override of the check of the opt-in plugins that add executors
+# (`plugins.sh`), on top of `compose.yaml`: proTES and the Celery worker offer
+# them (overlay `plugins.config.yaml`), with a key secret of the plugin store
+# (fictitious), without which they don't start
+
+services:
+
+    protes:
+        environment: &environment
+            FOCA_CONFIG_OVERLAY: /integration/${INTEGRATION_CONFIG:-config.yaml}:/integration/plugins.config.yaml
+            FOCA_PLUGINS_STORE_KEY_SECRET: integration-store-key-secret
+
+    protes-worker:
+        environment: *environment

@@ -268,6 +268,32 @@ def _integration_configs() -> list[Path]:
     ]
 
 
+def test_integration_plugins() -> None:
+    """The job `integration` checks the opt-in plugins that add executors, last.
+
+    The script restarts proTES with them, on top of the entry's config, so no
+    other check may follow; both the app and the worker get the config and the
+    key secret of the plugin store.
+    """
+    job = _load(WORKFLOWS / "ci.yml")["jobs"]["integration"]
+    checks = [
+        step["run"]
+        for step in job["steps"]
+        if re.search(r"tests/integration/\w+\.sh", step.get("run", ""))
+    ]
+    assert checks[-1] == 'tests/integration/plugins.sh "${API}"'
+    override = yaml.safe_load(
+        (ROOT / "tests" / "integration" / "plugins.yaml").read_text()
+    )
+    assert override["services"].keys() == {"protes", "protes-worker"}
+    for service in override["services"].values():
+        assert service["environment"]["FOCA_CONFIG_OVERLAY"] == (
+            "/integration/${INTEGRATION_CONFIG:-config.yaml}"
+            ":/integration/plugins.config.yaml"
+        )
+        assert service["environment"]["FOCA_PLUGINS_STORE_KEY_SECRET"]
+
+
 def test_integration_matrix() -> None:
     """The job `integration` gets Funnel's TES version from a label and not.
 
