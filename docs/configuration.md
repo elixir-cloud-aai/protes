@@ -1034,8 +1034,9 @@ The Celery workers delete the tasks:
 ## Accounting of resource usage
 
 Deployments can record which resources the tasks of each user used: each
-caller gets the totals of their own tasks, and admins anonymous totals over
-all tasks (see [Usage](api.md#usage)). Accounting is off by default:
+caller gets the totals of their own tasks (see [Usage](api.md#usage)), and
+operators can get totals over all tasks from the database (see [Totals over
+all tasks](operations.md#totals-over-all-tasks)). Accounting is off by default:
 
 ```yaml
 custom:
@@ -1105,26 +1106,11 @@ for its own record (`GET /tasks/{id}/usage`, see [Usage of a
 task](api.md#usage-of-a-task)), as the owner's role on the task is
 deleted with it.
 
-Admins get the totals over all tasks only if they cover at least
-`min_aggregate_tasks` tasks (default `5`; at least `1`); totals over fewer
-tasks, e.g., of a narrow time range with one user's tasks, are withheld,
-so that they don't tell what single users did, as are single sums that,
-alone or by their difference to another sum, would tell what fewer tasks did
-(`null`, see [Usage](api.md#usage)). The minimum counts tasks,
-not users, and doesn't stop admins from comparing overlapping time ranges
-(see [Usage](api.md#usage)). It protects only the totals of `GET
-/usage`: admins still get one [execution report](#execution-reports) per
-finished task (with times, resources, TES instance, tool and output size,
-but no user identifiers). A minimum of 1 withholds nothing but empty
-totals, so admins can read the totals of single tasks in narrow time
-ranges:
-
-```yaml
-custom:
-  accounting:
-    enabled: true
-    min_aggregate_tasks: 20
-```
+Admins get no totals over the tasks of others, but one [execution
+report](#execution-reports) per finished task (with times, resources, TES
+instance, tool and output size, but no user identifiers). The setting
+`min_aggregate_tasks` of earlier versions was removed with these totals:
+proTES doesn't start with it (see [Upgrading](upgrading.md)).
 
 ### Energy and emissions
 
@@ -1132,8 +1118,7 @@ With accounting, proTES can also estimate the energy and the greenhouse gas
 emissions of each task (off by default). These are **allocation-based
 estimates**, not measurements: TES instances don't report what tasks
 consumed, so the CPU cores and RAM that a task requested count as fully
-used for its whole run time. Each caller gets the sums with their totals,
-admins with the anonymous totals, under the same rules (see
+used for its whole run time. Each caller gets the sums with their totals (see
 [Usage](api.md#usage)); the owner of a task gets its estimate (see [Usage
 of a task](api.md#usage-of-a-task)).
 
@@ -1441,11 +1426,7 @@ Totals hold the sums (see [Usage](api.md#usage)): the number of tasks
 with an estimate (`transfer_tasks`) and the sums of their counts and
 bytes, and the number of those whose site is known
 (`transfer_site_tasks`) and the sums of their `local_input_bytes` and
-`cross_site_input_bytes`, all 0 without estimates. In the anonymous totals
-of admins, the sums are `null` if fewer than `min_aggregate_tasks` tasks
-have an estimate; the site sums also if fewer have a known site, or if
-between 1 and `min_aggregate_tasks - 1` tasks with an estimate have no
-known site (more rules: [Usage](api.md#usage)).
+`cross_site_input_bytes`, all 0 without estimates.
 The owner of a task gets its estimate with the record of the task (see
 [Usage of a task](api.md#usage-of-a-task)).
 
@@ -1566,10 +1547,7 @@ scheduling that affects other users, or comparisons between users. They
 are task detail, for the owner only (`GET /tasks/{id}/usage`). Totals hold
 the number of tasks with measured usage (`measured_tasks`), of those with
 checked CPU time (`measured_cpu_tasks`), and the sum of that time
-(`measured_cpu_seconds`); in the anonymous totals of admins, the sum is
-`null` if fewer than `min_aggregate_tasks` tasks have checked CPU time, or
-if between 1 and `min_aggregate_tasks - 1` of them have any (more than 0
-seconds).
+(`measured_cpu_seconds`).
 proTES makes no usage-based estimate of energy or emissions.
 
 ### Execution reports

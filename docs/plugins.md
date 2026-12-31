@@ -210,9 +210,9 @@ default, see [Plugins](configuration.md#plugins)). With
 accounting on (`custom.accounting.enabled`) and a stored usage record of
 the task, proTES keeps the note in the record, under the plugin's
 identifier, and serves it in `plugin_notes` of `GET /tasks/{id}/usage`,
-to the task's owner only, never in `GET /usage` (neither in the caller's
-totals nor in the anonymous totals of admins), in execution reports or in
-logs. Without accounting, or if the record failed, the note is dropped.
+to the task's owner only, never in the totals of `GET /usage`, in execution
+reports or in logs. Without accounting, or if the record failed, the note is
+dropped.
 
 - An event delivered again replaces the plugin's note with its new
   answer; `None` removes it. Notes of other plugins stay.
@@ -901,8 +901,7 @@ size its store, see the [plugin's
 README](https://github.com/elixir-cloud-aai/foca-plugins/tree/foca-plugin-tes-metrics-energy-label-v0.1.0/plugins/tes/metrics/energy-label)):
 
 - `min_peers` (by default 20, at least 5): fewest earlier tasks of a class
-  that a task is graded against; keep it at least
-  `custom.accounting.min_aggregate_tasks`.
+  that a task is graded against.
 - `window` (by default 100, at least `min_peers`): how many earlier tasks of a
   class are kept, the newest ones.
 - `min_owners` (by default 5): fewest other owners that these tasks come from.

@@ -174,8 +174,8 @@ paths:
         `custom.accounting.enabled`): the number of tasks, their run times,
         and the resources they requested times their run times. Every caller
         gets the totals of their own tasks and of the tasks that service
-        clients ran for them; admins also get anonymous totals over all
-        tasks (`aggregate`). Nobody gets the totals of anyone else.
+        clients ran for them. Nobody gets totals over the tasks of anyone
+        else, admins neither.
       operationId: GetUsage
       parameters:
       - name: user_id
@@ -227,7 +227,7 @@ paths:
           type: string
       responses:
         200:
-          description: The caller's totals, and anonymous totals for admins.
+          description: The caller's totals.
           content:
             application/json:
               schema:
@@ -309,8 +309,7 @@ components:
   schemas:
     UsageReport:
       description: >-
-        The resources that the caller's tasks used, and, for admins, all
-        tasks (proTES extension).
+        The resources that the caller's tasks used (proTES extension).
       type: object
       required:
       - recording
@@ -330,185 +329,6 @@ components:
             `acting_for`).
           items:
             $ref: '#/components/schemas/UserUsage'
-        aggregate:
-          $ref: '#/components/schemas/AggregateUsage'
-    AggregateUsage:
-      description: >-
-        For admins only: anonymous totals over all tasks that finished in
-        the time range, without user identifiers; withheld if they cover
-        fewer tasks than `custom.accounting.min_aggregate_tasks` (which
-        counts tasks, not users). A sum is null if between 1 and that
-        minimum minus 1 tasks add to it, or make up a known difference to
-        other sums (for example, tasks without an estimate; see Usage in the
-        docs), as it would tell what those few tasks did.
-      type: object
-      required:
-      - withheld
-      properties:
-        withheld:
-          type: boolean
-          description: >-
-            Whether the totals are withheld, as they cover too few tasks;
-            the other fields are then left out.
-        tasks:
-          type: integer
-          description: Number of tasks.
-        untimed_tasks:
-          type: integer
-          description: Number of the tasks whose run time is unknown.
-        wall_seconds:
-          type: number
-          nullable: true
-          description: >-
-            Run time of the tasks, in seconds. Null if between 1 and
-            `custom.accounting.min_aggregate_tasks` minus 1 tasks have a run
-            time, or requested another number of CPU cores than one.
-        cpu_core_seconds:
-          type: number
-          nullable: true
-          description: >-
-            Requested CPU cores times run time. Null if between 1 and
-            `custom.accounting.min_aggregate_tasks` minus 1 tasks requested any.
-        ram_gb_seconds:
-          type: number
-          nullable: true
-          description: >-
-            Requested RAM (GB) times run time. Null if between 1 and
-            `custom.accounting.min_aggregate_tasks` minus 1 tasks requested any.
-        disk_gb_seconds:
-          type: number
-          nullable: true
-          description: >-
-            Requested disk (GB) times run time. Null if between 1 and
-            `custom.accounting.min_aggregate_tasks` minus 1 tasks requested any.
-        energy_kwh:
-          type: number
-          nullable: true
-          description: >-
-            Estimated energy of the tasks with an estimate, in kWh
-            (allocation-based estimates, cf. `TaskFootprint`); null if fewer
-            tasks than `custom.accounting.min_aggregate_tasks` have one, or
-            if between 1 and that minimum minus 1 tasks with a run time have
-            none, have other power values or another PUE than the rest, or
-            requested any CPU cores, or any RAM. Also if that few
-            tasks are left without the largest group with the same energy per
-            core-second or per GB-second of RAM.
-        g_co2e:
-          type: number
-          nullable: true
-          description: >-
-            Estimated emissions of the tasks with an estimate of emissions,
-            in g CO2e (allocation-based estimates, cf. `TaskFootprint`);
-            null if fewer tasks than `custom.accounting.min_aggregate_tasks`
-            have one, if between 1 and that minimum minus 1 tasks with an
-            estimate of energy have none, or another carbon intensity than
-            the rest, or if `energy_kwh` is null. Also if that
-            few tasks are left without the largest group with the same
-            emissions per core-second or per GB-second of RAM, or the two
-            largest with the same energy and emissions.
-        energy_tasks:
-          type: integer
-          description: Number of the tasks with an estimate of energy.
-        g_co2e_tasks:
-          type: integer
-          description: >-
-            Number of the tasks with an estimate of emissions (those whose
-            TES instance has a known carbon intensity).
-        g_co2e_live_tasks:
-          type: integer
-          nullable: true
-          description: >-
-            Number of the tasks of `g_co2e_tasks` whose estimate used a live
-            carbon intensity (for example, `carbon_intensity_source` `wattnet`, cf.
-            `TaskFootprint`); the others used static values. Null if fewer
-            than `custom.accounting.min_aggregate_tasks` tasks have one, or
-            if between 1 and that minimum minus 1 estimates are static.
-        transfer_tasks:
-          type: integer
-          description: >-
-            Number of the tasks with an estimate of the input data they moved
-            between sites (from the sizes of their inputs that the distance
-            routing plugin measured, `measure_input_bytes`); 0 if none.
-        sized_inputs:
-          type: integer
-          nullable: true
-          description: >-
-            Estimate: number of input URLs with a size, of the tasks with an
-            estimate (null in anonymous totals if fewer than
-            `custom.accounting.min_aggregate_tasks` tasks have an estimate, or by the
-            general rule of `AggregateUsage`).
-        unsized_inputs:
-          type: integer
-          nullable: true
-          description: >-
-            Estimate: number of input URLs without a size (for example,
-            `s3://` URLs, or servers that gave none), whose bytes count in no
-            sum (null in anonymous totals if fewer than
-            `custom.accounting.min_aggregate_tasks` tasks have an estimate, or by the
-            general rule of `AggregateUsage`).
-        input_bytes:
-          type: number
-          nullable: true
-          description: >-
-            Estimate: bytes of the inputs with a size, as their servers
-            report them (null in anonymous totals if fewer than
-            `custom.accounting.min_aggregate_tasks` tasks have an estimate, or by the
-            general rule of `AggregateUsage`).
-        located_input_bytes:
-          type: number
-          nullable: true
-          description: >-
-            Estimate: bytes of the inputs with a size whose host was
-            located (null in anonymous totals if fewer than
-            `custom.accounting.min_aggregate_tasks` tasks have an estimate,
-            or if between 1 and that minimum minus 1 tasks have inputs that
-            were not located, or by the general rule of `AggregateUsage`).
-        transfer_site_tasks:
-          type: integer
-          description: >-
-            Number of the tasks with an estimate whose site is known (the
-            bytes near the TES instance that ran them); the site sums cover
-            only these, and are 0 if there are none.
-        local_input_bytes:
-          type: number
-          nullable: true
-          description: >-
-            Estimate: bytes of the located inputs near the TES instance that
-            ran the task, over the tasks whose site is known (null in
-            anonymous totals if fewer than
-            `custom.accounting.min_aggregate_tasks` tasks have a known site,
-            or if between 1 and that minimum minus 1 tasks with an estimate
-            have no known site, or by the general rule of `AggregateUsage`).
-        cross_site_input_bytes:
-          type: number
-          nullable: true
-          description: >-
-            Estimate: bytes of the inputs that moved to the TES instance that
-            ran the task (with a size, not near it, located or not), over the
-            tasks whose site is known (null in anonymous totals if fewer than
-            `custom.accounting.min_aggregate_tasks` tasks have a known site,
-            or if between 1 and that minimum minus 1 tasks with an estimate
-            have no known site, or by the general rule of `AggregateUsage`).
-        measured_tasks:
-          type: integer
-          description: >-
-            Number of the tasks with measured usage (`measured` of
-            `TaskUsage`).
-        measured_cpu_tasks:
-          type: integer
-          description: >-
-            Number of the tasks of `measured_tasks` with checked CPU time
-            (whose executors' values passed the plausibility checks against
-            the logs of the TES instance and the requested CPU cores).
-        measured_cpu_seconds:
-          type: number
-          nullable: true
-          description: >-
-            CPU time of the tasks of `measured_cpu_tasks`, in seconds:
-            reported by the tasks, not verified (forgeable within the
-            plausibility checks); null if fewer than
-            `custom.accounting.min_aggregate_tasks` tasks have it, or if between 1
-            and that minimum minus 1 of them have any.
     UserUsage:
       description: >-
         The resources that the tasks of a user used: allocations (the
@@ -800,7 +620,7 @@ components:
             content is defined by each plugin; the grade `co2e` of the
             energy label covers the emissions of operation only, not the
             embodied emissions of the hardware. Served to the task's owner
-            only, never in totals, anonymous totals or execution reports;
+            only, never in totals or execution reports;
             empty if no plugin left a note (or recorded by an earlier
             version).
           example:

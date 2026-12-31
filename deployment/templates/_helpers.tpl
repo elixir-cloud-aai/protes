@@ -214,6 +214,7 @@ consequences (e.g., a missing `hostName` for `applicationDomain`).
 {{- include "protes.checkLegacyValues" . -}}
 {{- include "protes.checkBackends" . -}}
 {{- include "protes.checkStoreLogs" . -}}
+{{- include "protes.checkAccounting" . -}}
 {{- include "protes.checkPlugins" . -}}
 {{- include "protes.checkSecurity" . -}}
 {{- include "protes.checkExtraEnv" . -}}
@@ -229,6 +230,19 @@ renders nothing.
 {{- $custom := get (.Values.config | default dict) "custom" -}}
 {{- if and (kindIs "map" $custom) (hasKey $custom "storeLogs") -}}
 {{- fail "config.custom.storeLogs was removed: forwards are no longer recorded in logs[].metadata.forwarded_to; tasks have the gateway tags gateway.backend and gateway.backend_task_id instead (see Upgrading in the docs)" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+As the app on startup, fails on
+`config.custom.accounting.min_aggregate_tasks` (removed with the totals over
+all tasks of `GET /usage`); renders nothing.
+*/}}
+{{- define "protes.checkAccounting" -}}
+{{- $custom := get (.Values.config | default dict) "custom" -}}
+{{- $accounting := and (kindIs "map" $custom) (get $custom "accounting") -}}
+{{- if and (kindIs "map" $accounting) (hasKey $accounting "min_aggregate_tasks") -}}
+{{- fail "config.custom.accounting.min_aggregate_tasks was removed: GET /usage no longer gives admins totals over all tasks; remove the setting, and get such totals from the database instead (see Upgrading in the docs)" -}}
 {{- end -}}
 {{- end -}}
 

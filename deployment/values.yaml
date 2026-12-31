@@ -81,8 +81,7 @@ config:
     # off; see docs/configuration.md, Retention of finished tasks)
     # retention:
     #   finished_days: 90
-    # Example: record the resources that tasks used, for their owners and,
-    # as anonymous totals, for admins
+    # Example: record the resources that tasks used, for their owners
     # (`GET /usage`; default: off; see docs/configuration.md, Accounting of
     # resource usage)
     # accounting:

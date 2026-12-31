@@ -264,9 +264,6 @@ class Accounting(BaseModel):
             served either way.
         reports: What the execution reports of the records name (cf.
             :py:mod:`pro_tes.accounting.reports`).
-        min_aggregate_tasks: The minimum number of tasks of the anonymous
-            totals that admins get (`GET /usage`); totals over fewer tasks
-            are withheld, so that they don't tell what single users did.
         footprint: Estimates of the energy and the emissions of tasks (cf.
             :py:mod:`pro_tes.accounting.footprint`).
         measured: Measured usage that tasks report (cf.
@@ -275,8 +272,6 @@ class Accounting(BaseModel):
     Attributes:
         enabled: Whether the resources of finished tasks are recorded.
         reports: What the execution reports of the records name.
-        min_aggregate_tasks: The minimum number of tasks of anonymous
-            totals (at least 1).
         footprint: Estimates of the energy and the emissions of tasks.
         measured: Measured usage that tasks report.
     """
@@ -285,6 +280,5 @@ class Accounting(BaseModel):
 
     enabled: bool = False
     reports: ExecutionReports = ExecutionReports()
-    min_aggregate_tasks: int = Field(default=5, ge=1)
     footprint: Footprint = Footprint()
     measured: Measured = Measured()

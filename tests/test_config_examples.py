@@ -204,6 +204,17 @@ def test_store_logs_removed(store_logs: dict[str, Any]) -> None:
         CustomConfig.model_validate({**base_custom(), "storeLogs": store_logs})
 
 
+@pytest.mark.parametrize("minimum", [5, None])
+def test_min_aggregate_tasks_removed(minimum: int | None) -> None:
+    """`accounting.min_aggregate_tasks` is refused, naming the alternative (#659)."""
+    overlay = {"accounting": {"enabled": True, "min_aggregate_tasks": minimum}}
+    with pytest.raises(
+        pydantic.ValidationError,
+        match=r"accounting\.min_aggregate_tasks` was removed.*from the database",
+    ):
+        CustomConfig.model_validate({**base_custom(), **overlay})
+
+
 def test_access_control_removed() -> None:
     """`access_control` is refused, naming FOCA's `require_admin`."""
     overlay = {"access_control": {"require_admin": False}}

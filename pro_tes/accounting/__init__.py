@@ -4,9 +4,10 @@ Deployments may record, for each task that finished at its TES instance,
 which resources it used: how long it ran (wall-clock time, from the logs of
 its TES instance), and the resources it requested (`resources` of the task:
 CPU cores, RAM, disk), multiplied by that time. Each caller gets the totals
-of their own tasks via the API (`GET /usage`), and admins anonymous totals
-over all tasks, withheld below a minimum number of tasks. Off by default
-(cf. `custom.accounting`).
+of their own tasks via the API (`GET /usage`), admins too: nobody gets totals
+over the tasks of others, as differences between such totals can tell what
+single tasks used. Operators get them from the database (see
+`docs/operations.md`). Off by default (cf. `custom.accounting`).
 
 TES instances don't report the resources that tasks consumed, so the records
 hold allocations, as requested, not measurements; the time is that of the
@@ -33,11 +34,9 @@ Records also hold an estimate of the input data that the task moved between
 sites, if the distance routing plugin measured the sizes of its inputs
 (annotations in the provenance of the task, cf.
 :py:mod:`pro_tes.accounting.transfer`): counts and bytes only, no hosts,
-URLs or locations. Callers get the sums with their totals; in the
-anonymous totals of admins, sums over fewer tasks with an estimate (or a
-known site) than the minimum are withheld.
+URLs or locations. Callers get the sums with their totals.
 
-Admins also get the records as execution reports of the Tool Execution
+Admins get the records as execution reports of the Tool Execution
 Report format of ELIXIR Compute (`GET /usage/reports`, cf.
 :py:mod:`pro_tes.accounting.reports`): one per attempt of a task, with the
 tool that it ran, the providers, the requested CPU cores, the times and the
@@ -52,8 +51,8 @@ The module is self-contained: the Celery worker calls
 its final state is stored (or, for tasks with stages,
 :py:func:`finished_usage` and :py:func:`store_usage`, whose record is stored
 with the final state first), and the controllers of `GET /usage` and `GET
-/usage/reports` call :py:func:`own_usage_totals`,
-:py:func:`aggregate_totals` and :py:func:`execution_reports`. It uses no
+/usage/reports` call :py:func:`own_usage_totals`
+and :py:func:`execution_reports`. It uses no
 other part of proTES than the fields of stored tasks (`user_id`,
 `acting_for`, `task.id`, `task.resources`, `task.executors[].image`,
 `task.tags`, and the parts of `provenance` that the estimate needs).
@@ -76,7 +75,6 @@ from pro_tes.accounting.record import (
     usage_record,
 )
 from pro_tes.accounting.report import (
-    aggregate_totals,
     own_usage_totals,
     task_usage,
     usage_totals,
@@ -91,7 +89,6 @@ __all__ = [
     "InvalidLabel",
     "Measured",
     "TooManyRecords",
-    "aggregate_totals",
     "backend_parameters",
     "check_labels",
     "execution_reports",

@@ -4,8 +4,7 @@ Plugins may answer the event of a finished task (hook `on_task_finished`,
 cf. :py:mod:`pro_tes.events`) with a small JSON object, a note for the
 owner of the task (e.g., an energy label). With accounting on, the note is
 kept in the task's usage record and served with it to the owner only
-(`GET /tasks/{id}/usage`), never in totals, aggregates or execution
-reports.
+(`GET /tasks/{id}/usage`), never in totals or execution reports.
 
 Each note is stored as an entry `{"plugin": <plugin id>, "note": <compact
 JSON>}` of the object `plugin_notes`, under the hexadecimal UTF-8 of the

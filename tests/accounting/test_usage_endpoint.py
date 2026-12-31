@@ -1,8 +1,8 @@
 """Tests of serving the resources that tasks used (`GET /usage`).
 
 Every caller gets the totals of their own tasks and of the tasks that
-service clients ran for them; admins get, besides, anonymous totals over all
-tasks, withheld below a minimum number of tasks (#569).
+service clients ran for them, admins too: nobody gets totals over the tasks of
+others (#659).
 """
 
 from datetime import UTC, datetime, timedelta
@@ -13,7 +13,6 @@ from typing import Any
 from connexion import FlaskApp
 from flask.testing import FlaskClient
 from foca import get_custom_config
-from pydantic import ValidationError
 from pymongo import MongoClient
 import pytest
 import tes
@@ -131,21 +130,8 @@ def records(mongo_client: MongoClient[dict[str, Any]]) -> None:
     record(mongo_client, "T3", "client:engine", acting_for=subject(OTHER_USER))
 
 
-def set_minimum(app: FlaskApp, minimum: int) -> None:
-    """Set the minimum number of tasks of anonymous totals.
-
-    Args:
-        app: The app.
-        minimum: The minimum (`custom.accounting.min_aggregate_tasks`).
-    """
-    with app.app.app_context():
-        get_custom_config(CustomConfig).accounting = Accounting(
-            min_aggregate_tasks=minimum
-        )
-
-
 def test_get_own_usage(client: FlaskClient, records: None) -> None:
-    """Users get the totals of their own tasks only, without anonymous totals.
+    """Users get the totals of their own tasks only.
 
     By default, nothing is recorded.
     """
@@ -199,18 +185,48 @@ def test_get_usage_no_own_tasks(client: FlaskClient, records: None, user: str) -
     assert response.get_json()["users"] == []
 
 
-@pytest.mark.parametrize("user", [USER, OTHER_USER, OUTSIDER])
-def test_get_usage_no_aggregate(
-    app: FlaskApp, client: FlaskClient, records: None, user: str
+@pytest.mark.parametrize("user", [ADMIN, ADMIN_USER, USER, OUTSIDER])
+@pytest.mark.parametrize(
+    "query",
+    [
+        {},
+        {"group_by": "acting_for"},
+        {"since": "2026-11-01T00:00:00Z", "until": "2026-11-05T00:00:00Z"},
+    ],
+)
+def test_get_usage_not_changed_by_others(
+    client: FlaskClient,
+    records: None,
+    mongo_client: MongoClient[dict[str, Any]],
+    user: str,
+    query: dict[str, str],
 ) -> None:
-    """Callers without the role `admin` get no anonymous totals (#577).
+    """Nothing in the answer depends on the tasks of others, for admins neither.
 
-    Also with a minimum that would give them.
+    So no two answers can be compared to tell what a single task used (#659):
+    not of two time ranges, nor before and after a task of someone else
+    finishes, is recorded late or is deleted.
     """
-    set_minimum(app, 1)
-    response = client.get(PATH, headers=make_headers(user))
-    assert response.status_code == 200
-    assert "aggregate" not in response.get_json()
+
+    def report(**limits: str) -> dict[str, Any]:
+        response = client.get(
+            PATH, query_string={**query, **limits}, headers=make_headers(user)
+        )
+        assert response.status_code == 200
+        body: dict[str, Any] = response.get_json()
+        assert set(body) == {"recording", "users"}
+        return body
+
+    before = report()
+    for number in range(6):
+        record(mongo_client, f"P{number}", f"peer-{number}", day=number % 3)
+    assert report() == before
+    # the last task ends at 01:00 on 4 November: ranges with and without it
+    record(mongo_client, "LATE", subject(OTHER_USER), day=3)
+    assert report() == before
+    assert report(until="2026-11-04T01:00:00Z") == report(until="2026-11-04T01:00:01Z")
+    mongo_client[DB]["usage"].delete_one({"_id": "LATE"})
+    assert report() == before
 
 
 def test_get_own_usage_filtered(client: FlaskClient, records: None) -> None:
@@ -264,109 +280,6 @@ def test_head_usage(client: FlaskClient, records: None) -> None:
     assert client.head(PATH).status_code == 200
 
 
-def test_get_usage_aggregate_ignores_grouping(
-    app: FlaskApp, client: FlaskClient, records: None
-) -> None:
-    """The anonymous totals are the same with any grouping."""
-    set_minimum(app, 1)
-    headers = make_headers(ADMIN)
-    aggregates = [
-        client.get(PATH, query_string=query, headers=headers).get_json()["aggregate"]
-        for query in ({}, {"group_by": "acting_for"})
-    ]
-    assert aggregates[0] == aggregates[1]
-    assert aggregates[0]["tasks"] == 3
-
-
-@pytest.mark.parametrize("user", [ADMIN, ADMIN_USER])
-def test_get_usage_aggregate(
-    app: FlaskApp, client: FlaskClient, records: None, user: str
-) -> None:
-    """Admins get anonymous totals over all tasks, besides their own totals."""
-    set_minimum(app, 3)
-    report = client.get(PATH, headers=make_headers(user)).get_json()
-    assert report["aggregate"] == {
-        "withheld": False,
-        "tasks": 3,
-        "untimed_tasks": 0,
-        "wall_seconds": 3 * 3600.0,
-        "cpu_core_seconds": 3 * 3600.0,
-        "ram_gb_seconds": 0.0,
-        "disk_gb_seconds": 0.0,
-        "energy_kwh": None,
-        "g_co2e": None,
-        "energy_tasks": 0,
-        "g_co2e_tasks": 0,
-        "g_co2e_live_tasks": None,
-        # sums of estimates over fewer tasks with one than the minimum
-        **NO_TRANSFER,
-        **dict.fromkeys(
-            [key for key in NO_TRANSFER if not key.startswith("transfer_")]
-        ),
-        # withheld: no task has checked CPU time
-        **NO_MEASURED,
-        "measured_cpu_seconds": None,
-    }
-    own = [row["user_id"] for row in report["users"]]
-    assert own == ([subject(ADMIN_USER)] if user == ADMIN_USER else [])
-
-
-def test_get_usage_aggregate_time_range(
-    app: FlaskApp, client: FlaskClient, records: None
-) -> None:
-    """The anonymous totals are limited by `since` and `until`."""
-    set_minimum(app, 1)
-    response = client.get(
-        PATH,
-        query_string={"since": "2026-11-02T00:00:00Z"},
-        headers=make_headers(ADMIN),
-    )
-    assert response.get_json()["aggregate"]["tasks"] == 1
-
-
-def test_get_usage_aggregate_withheld_default(
-    client: FlaskClient, records: None
-) -> None:
-    """Totals over fewer tasks than the minimum (5 by default) are withheld."""
-    report = client.get(PATH, headers=make_headers(ADMIN)).get_json()
-    assert report["aggregate"] == {"withheld": True}
-
-
-@pytest.mark.parametrize(("minimum", "withheld"), [(3, False), (4, True)])
-def test_get_usage_aggregate_withheld_configured(
-    app: FlaskApp, client: FlaskClient, records: None, minimum: int, withheld: bool
-) -> None:
-    """The minimum is configurable (`min_aggregate_tasks`)."""
-    set_minimum(app, minimum)
-    aggregate = client.get(PATH, headers=make_headers(ADMIN)).get_json()["aggregate"]
-    if withheld:
-        assert aggregate == {"withheld": True}
-    else:
-        assert aggregate["withheld"] is False
-        assert aggregate["tasks"] == 3
-
-
-def test_get_usage_aggregate_empty(app: FlaskApp, client: FlaskClient) -> None:
-    """Without records, the anonymous totals are withheld, also at minimum 1."""
-    set_minimum(app, 1)
-    report = client.get(PATH, headers=make_headers(ADMIN)).get_json()
-    assert report["aggregate"] == {"withheld": True}
-
-
-@pytest.mark.parametrize("minimum", [0, -1])
-def test_minimum_at_least_one(minimum: int) -> None:
-    """The minimum number of tasks of anonymous totals is at least 1."""
-    with pytest.raises(ValidationError):
-        Accounting(min_aggregate_tasks=minimum)
-
-
-def test_minimum_default() -> None:
-    """The minimum is 5 by default, also in the base config."""
-    assert Accounting().min_aggregate_tasks == 5
-    config = yaml.safe_load((ROOT / "pro_tes" / "config.yaml").read_text())
-    assert config["custom"]["accounting"]["min_aggregate_tasks"] == 5
-
-
 def test_get_usage_service_client(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -382,8 +295,7 @@ def test_get_usage_service_client(
     record(mongo_client, "T3", subject(USER))
     response = client.get(PATH, headers=client_headers())
     assert response.status_code == 200
-    # anonymous totals are for admins only (#577)
-    assert "aggregate" not in response.get_json()
+    assert set(response.get_json()) == {"recording", "users"}
     (row,) = response.get_json()["users"]
     assert (row["user_id"], row["tasks"], row["wall_seconds"]) == (
         CLIENT_OWNER,
@@ -424,6 +336,13 @@ def test_get_usage_groupings_in_spec() -> None:
         if parameter["name"] == "group_by"
     )
     assert parameter["schema"]["enum"] == list(GROUPINGS)
+
+
+def test_get_usage_report_in_spec() -> None:
+    """The API spec has no totals over the tasks of others (#659)."""
+    schemas = yaml.safe_load(SPEC.read_text())["components"]["schemas"]
+    assert set(schemas["UsageReport"]["properties"]) == {"recording", "users"}
+    assert "AggregateUsage" not in schemas
 
 
 def test_get_usage_recording(app: FlaskApp, client: FlaskClient) -> None:
@@ -553,31 +472,6 @@ def test_get_own_usage_input_transfer(
     ]
 
 
-@pytest.mark.parametrize(("measured", "withheld"), [(2, True), (3, False)])
-def test_get_usage_aggregate_input_transfer(
-    app: FlaskApp,
-    client: FlaskClient,
-    records: None,
-    mongo_client: MongoClient[dict[str, Any]],
-    measured: int,
-    withheld: bool,
-) -> None:
-    """Admins get anonymous sums of the estimates, `null` below the minimum."""
-    set_minimum(app, 3)
-    for task_id in ("T1", "T2", "T3")[:measured]:
-        measure(mongo_client, task_id)
-    aggregate = client.get(PATH, headers=make_headers(ADMIN)).get_json()["aggregate"]
-    assert aggregate["withheld"] is False
-    assert aggregate["transfer_tasks"] == measured
-    if withheld:
-        assert aggregate["input_bytes"] is None
-        assert aggregate["cross_site_input_bytes"] is None
-    else:
-        assert {key: aggregate[key] for key in ONE_ESTIMATE} == {
-            key: value * 3 for key, value in ONE_ESTIMATE.items()
-        }
-
-
 # Marker in notes of plugins, which only owners get (#639)
 NOTE_MARKER = "plugin-note-4711"
 
@@ -590,8 +484,7 @@ def test_get_usage_without_notes(
     mongo_client: MongoClient[dict[str, Any]],
     user: str,
 ) -> None:
-    """Notes of plugins enter neither the totals nor the anonymous ones."""
-    set_minimum(app, 1)
+    """Notes of plugins don't enter the totals."""
     with app.app.app_context():
         store_notes(
             mongo_client[DB]["usage"],

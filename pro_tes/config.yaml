@@ -63,8 +63,8 @@ security:
   # authenticated caller may list their own; the user creating a task becomes
   # its owner, and only owners may read and cancel a task and get its
   # provenance, also after losing the role `user`. Admins (the role `admin`)
-  # may only read anonymous usage totals and the execution reports, not the
-  # tasks of others nor their provenance, nor the usage of single users.
+  # may only read the execution reports besides, not the tasks of others nor
+  # their provenance, nor their usage.
   # Roles are given to groups of the identity provider (values of the claim
   # `claim_groups`) by `group_mapping`, e.g.:
   # claim_groups: groups
@@ -109,8 +109,8 @@ security:
       # the usage record of a task (`custom.accounting`), for its owner only
       owners-get-task-usage: [p, owner, "/ga4gh/tes/v1/tasks/:id/usage", (GET)|(HEAD)]
       # the resources that tasks used (`custom.accounting`): every
-      # authenticated caller gets the totals of their own tasks, admins also
-      # anonymous totals over all tasks (checked by the controller)
+      # authenticated caller gets the totals of their own tasks only, admins
+      # too (checked by the controller)
       authenticated-get-usage: [p, "*", /ga4gh/tes/v1/usage, (GET)|(HEAD)]
       # the same records as execution reports, without user identifiers
       admins-get-usage-reports: [p, admin, /ga4gh/tes/v1/usage/reports, (GET)|(HEAD)]
@@ -492,16 +492,13 @@ custom:
   # Accounting of the resources that tasks used, off by default:
   # the Celery workers record the run time of each task that finished at its
   # TES instance and the resources it requested, with its owner (`user_id`);
-  # each caller gets the totals of their own tasks at `GET /usage`, admins
-  # also anonymous totals (see `docs/configuration.md`), and admins get the
-  # records as execution reports at `GET /usage/reports`, which name
-  # the providers and locations of `reports` (see `docs/configuration.md`,
-  # Execution reports)
+  # each caller gets the totals of their own tasks at `GET /usage`, and
+  # admins get the records as execution reports at `GET /usage/reports`, which
+  # name the providers and locations of `reports` (see
+  # `docs/configuration.md`, Execution reports); operators get totals over
+  # all tasks from the database (see `docs/operations.md`, Usage records)
   accounting:
     enabled: false
-    # admins get anonymous totals at `GET /usage` only over at least this
-    # many tasks (at least 1); fewer are withheld
-    min_aggregate_tasks: 5
     # Allocation-based estimates of the energy and emissions of tasks, off by
     # default: from the requested cores and memory times the run time, with
     # the labels `carbon.zone` or `carbon.intensity`, `energy.pue`,

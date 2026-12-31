@@ -44,7 +44,7 @@ options](https://foca.readthedocs.io/en/latest/configuration/auth/)).
 | `user` | create tasks (`POST /tasks`) |
 | any authenticated caller | list their own tasks (`GET /tasks`), also without a role |
 | `owner` (of a task) | read and cancel the task (`GET /tasks/{id}`, `POST /tasks/{id}:cancel`) and get its provenance ([Provenance](api.md#provenance)) |
-| `admin` | get anonymous totals of the resources that all tasks used ([Usage](api.md#usage)) and the records as execution reports ([Execution reports](api.md#execution-reports)); not the tasks of others nor their provenance or usage, nor the access control rules (see [Permissions API](#permissions-api)) |
+| `admin` | get the usage records as execution reports ([Execution reports](api.md#execution-reports)); not the tasks of others nor their provenance or usage, nor totals over them, nor the access control rules (see [Permissions API](#permissions-api)) |
 
 Roles are given to groups of the identity provider: the values of the claim
 `security.access_control.claim_groups` (from the token, or from the user info
@@ -423,9 +423,8 @@ is the user's identity as owners are stored, i.e., the user's token comes
 from the same issuer (or one with the same `namespace`) and
 `security.access_control.claim_identity` is `sub` (the default); and the
 client can split its totals by named user (`GET /usage`, see
-[Usage](api.md#usage)); admins get only anonymous totals, and
-execution reports leave it out. The header is read on `POST /tasks` only,
-and ignored on other requests. Apart from the routing choices, proTES
+[Usage](api.md#usage)); execution reports leave it out. The header is read
+on `POST /tasks` only, and ignored on other requests. Apart from the routing choices, proTES
 checks nothing about the named user (that the user exists, may run tasks,
 or consented): the client is trusted
 to name the user whose request it handles, so allow only clients that
@@ -448,13 +447,10 @@ overlays) only, which are stored in the database (collection `policy_rules`
 of `taskStore`, or of the database in `MONGO_DBNAME` if set) on each
 startup.
 
-Admins (the role `admin`) see no task content, only:
-
-- anonymous totals of the resources that all tasks used, withheld below a
-  minimum number of tasks (`GET /usage`, see [Usage](api.md#usage));
-- the usage records as execution reports, without user identifiers
-  (`GET /usage/reports`, see [Execution
-  reports](api.md#execution-reports)).
+Admins (the role `admin`) see no task content, only the usage records as
+execution reports, without user identifiers (`GET /usage/reports`, see
+[Execution reports](api.md#execution-reports)). `GET /usage` gives them the
+totals of their own tasks only, as everyone (see [Usage](api.md#usage)).
 
 Not the provenance of the tasks of others either (`GET
 /tasks/{id}/provenance`, see [Provenance](api.md#provenance)): it is for

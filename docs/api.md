@@ -16,7 +16,7 @@ control](access-control.md)).
 | `GET /tasks` | List the caller's tasks, newest first, one page at a time (`page_size`, at most `max_page_size` of the [config](configuration.md#tasks), and `max_page_size_full` tasks, of at most `max_page_bytes_full` bytes, for the view `FULL`; `page_token` from `next_page_token` of the previous page, which is empty on the last page), optionally only those whose name starts with `name_prefix` (taken literally; matched against the name of the task as submitted, before plugins may have renamed it), by `state`, or by tags (`tag_key` and `tag_value`, in pairs, taken literally: a key without a value, or with an empty one, matches any value of that tag; a task must match all pairs; more values than keys are rejected with `400 Bad Request`; needs MongoDB 5.0 or later). |
 | `GET /tasks/{id}` | Get a task of the caller, with its state as last tracked from the TES instance. |
 | `GET /tasks/{id}/provenance` | proTES extension: get the provenance of a task, for its owner only (see [Provenance](#provenance)). |
-| `GET /usage` | proTES extension: get the resources that the caller's tasks used, and anonymous totals over all tasks for admins, if accounting is enabled (see [Usage](#usage)). |
+| `GET /usage` | proTES extension: get the resources that the caller's tasks used, if accounting is enabled (see [Usage](#usage)). |
 | `GET /plugins` | proTES extension (FOCA's plugin listing): list the plugins and presets that the caller may choose for its tasks, and the limits, for users; the default pipeline only for callers who may choose pipelines (see [Choices of clients](plugins.md#choices-of-clients)). |
 | `GET /plugins/{plugin_id}` | proTES extension: describe a plugin that the caller may choose (`404 Not Found` otherwise). |
 | `POST /tasks/{id}:cancel` | Cancel a task of the caller that has not finished yet (also in state `UNKNOWN`, e.g., not tracked yet), at the TES instance that runs it; the task is then in state `CANCELING` until the TES instance reports its final state (usually `CANCELED`), or answers that it no longer has the task (`404` or `410`; then `CANCELED`). Meanwhile, the task stays `CANCELING`, also while the TES instance is unavailable, until the first poll after `polling.max_cancel_time` seconds (default 3600; then `SYSTEM_ERROR`, and it is no longer tracked; see [Task tracking](operations.md#task-tracking)); finished tasks are left as they are, also tasks that finish while they are canceled (their final state is kept), and tasks that the TES instance refuses to cancel as they have finished there (`200`; proTES stores their final state with the next poll). Tasks already `CANCELING` are left as they are too (`200`), also those that proTES canceled itself as they were stuck at their TES instance (see [Task tracking](operations.md#task-tracking)). If a TES instance refuses to cancel a task that it hasn't finished, the task stays as it is (`502 Bad Gateway`). Unfinished tasks whose identifier at their TES instance is unknown (e.g., while they are being forwarded, or if forwarding failed unexpectedly) can't be canceled (`409 Conflict`). |
@@ -214,8 +214,10 @@ claims: plugins' changes are recorded as paths and hashes only.
 recorded when they finished, if [accounting of resource
 usage](configuration.md#accounting-of-resource-usage) is enabled. Every
 authenticated caller gets the totals of their own tasks, and of the tasks
-that service clients ran for them; admins get, besides, anonymous totals over
-all tasks. Nobody gets the totals of anyone else, admins neither. Each total
+that service clients ran for them. Nobody gets totals over the tasks of anyone
+else, admins neither: differences between such totals can tell what a single
+task used. Operators can get totals over all tasks from the database (see
+[Totals over all tasks](operations.md#totals-over-all-tasks)). Each total
 holds the number of tasks, those without known run time (`untimed_tasks`),
 the run time in seconds, and the requested resources times the run time:
 
@@ -238,12 +240,9 @@ Each total also holds the sums of the allocation-based estimates of energy
 numbers of tasks with such estimates (`energy_tasks`, `g_co2e_tasks`; see
 [Energy and emissions](configuration.md#energy-and-emissions)), and of
 those whose estimate of emissions used a live carbon intensity
-(`g_co2e_live_tasks`; the others used static values; in the anonymous
-totals of admins, `null` over fewer live estimates than
-`min_aggregate_tasks`, or with between 1 and that minimum minus 1 static
-ones); tasks
-without an estimate count 0, so the sums are 0 without estimates. These
-are estimates from the requested resources, not measurements.
+(`g_co2e_live_tasks`; the others used static values); tasks without an
+estimate count 0, so the sums are 0 without estimates. These are estimates
+from the requested resources, not measurements.
 
 `recording` tells whether finishing tasks are recorded
 (`custom.accounting.enabled`); stored records are served either way. A total
@@ -298,63 +297,6 @@ The query parameters limit the totals:
 `user_id` or `acting_for` naming anyone else than the caller give `403
 Forbidden`, also for admins.
 
-Admins (the role `admin`) also get `aggregate`: the totals over all tasks
-that finished in the time range (`since`, `until`), without user
-identifiers. Totals over fewer tasks than
-`custom.accounting.min_aggregate_tasks` (default `5`, see [Accounting of
-resource usage](configuration.md#accounting-of-resource-usage)) are
-withheld, so that a narrow time range with few tasks doesn't tell what
-single users did: `aggregate` then holds only `"withheld": true`. Likewise,
-the sums of estimates (`energy_kwh`, `g_co2e`) are `null` if fewer tasks
-than the minimum have such estimates, also when the totals cover enough
-tasks. `g_co2e` is also `null` if between 1 and the minimum minus 1 tasks
-have an energy estimate but no emissions (`energy_tasks - g_co2e_tasks`,
-for example, tasks at a TES instance without a carbon intensity): otherwise
-`energy_kwh` minus `g_co2e` over the carbon intensity would give the energy
-of those few tasks.
-
-More generally, a sum is `null` if between 1 and the minimum minus 1 tasks
-add to it, or make up one of these differences to other sums:
-
-- `wall_seconds` and the resource-seconds, if only a few tasks have a run
-  time, or requested the resource (0 if none did); for CPU cores and RAM,
-  `energy_kwh` and `g_co2e` too, as they would tell the withheld sum at
-  known power values;
-- `wall_seconds`, if only a few tasks requested another number of CPU cores
-  than one, as `cpu_core_seconds` minus it would tell what they used;
-- `energy_kwh` and `g_co2e`, if only a few tasks with a run time have no
-  energy estimate: otherwise the resource-seconds minus the energy, at the
-  power values of the TES instances, would give the RAM that those few tasks
-  requested; also if all but a few tasks have the same power values and PUE;
-- `g_co2e`, if all but a few tasks have the same carbon intensity;
-- `energy_kwh` and `g_co2e`, if only a few tasks are left without the
-  largest group of tasks with the same energy per core-second, or per
-  GB-second of RAM (power times PUE); `g_co2e` also without the largest
-  group with the same emissions per core-second or GB-second, or the two
-  largest with the same of both: the sums could be solved for what those few
-  tasks used (tasks without an estimate count as a group);
-- the sums of moved input data and `measured_cpu_seconds` (see below), by
-  the same rule: for example, `located_input_bytes` if only a few tasks have
-  inputs that were not located, as `input_bytes` minus it would give their
-  bytes.
-
-Other combinations are not checked: an admin who knows more about the tasks
-than the totals tell (for example, that all but one requested two CPU cores)
-can still infer what single tasks used. Nor are TES instances whose values
-differ but happen to be in an exact linear relation (for example, if the
-emissions per core-second of three of them grow in proportion to the energy
-per core-second).
-
-```json
-{
-  "recording": true,
-  "users": [],
-  "aggregate": {"withheld": false, "tasks": 132, "untimed_tasks": 2,
-                "wall_seconds": 480000.0, "cpu_core_seconds": 960000.0,
-                "ram_gb_seconds": 1920000.0, "disk_gb_seconds": 4800000.0}
-}
-```
-
 Totals also hold the sums of the **estimates** of the input data that the
 tasks moved between sites (see [Estimated input data
 transfers](configuration.md#estimated-input-data-transfers); only tasks
@@ -382,52 +324,12 @@ numbers of tasks tell which sums cover how many tasks:
   that moved to it (not near it, located or not), summed over the tasks
   whose site is known only, so 0 if `transfer_site_tasks` is 0.
 
-The sums are 0 in the totals of a caller's own tasks without estimates. In
-`aggregate`, sums over a subset of the tasks are `null` below
-`min_aggregate_tasks`, also when the other totals are given; the numbers
-of tasks are always given, except `g_co2e_live_tasks` (see below):
-
-- all sums of estimates, if fewer tasks than the minimum have an estimate
-  (`transfer_tasks`);
-- `local_input_bytes` and `cross_site_input_bytes`, also if fewer tasks
-  than the minimum have a known site (`transfer_site_tasks`), or if between
-  1 and the minimum minus 1 tasks with an estimate have no known site
-  (`transfer_tasks - transfer_site_tasks`): otherwise `input_bytes` minus
-  the site sums would give the bytes of those few tasks;
-- `g_co2e_live_tasks`, the number of live estimates (a count that is
-  withheld too), if fewer tasks than the minimum have one, or if between 1
-  and the minimum minus 1 estimates are static (`g_co2e_tasks -
-  g_co2e_live_tasks`); so it is also `null` while live values are off.
-
-For example, at the default minimum of 5, with 6
-tasks with an estimate, 5 of them with a known site, and all inputs located
-(`unsized_inputs` is `null` as only 2 tasks have inputs without a size):
-
-```json
-"aggregate": {"withheld": false, "tasks": 132, ...,
-              "transfer_tasks": 6, "sized_inputs": 14, "unsized_inputs": null,
-              "input_bytes": 31000000000, "located_input_bytes": 31000000000,
-              "transfer_site_tasks": 5,
-              "local_input_bytes": null, "cross_site_input_bytes": null}
-```
-
 Totals also hold the number of tasks with [measured
 usage](configuration.md#measured-usage) (`measured_tasks`), of those with
 checked CPU time (`measured_cpu_tasks`), and the sum of that time in
 seconds (`measured_cpu_seconds`, 0 without such tasks). These values are
 **reported by the tasks, not verified**: user code can forge them within
-the plausibility checks, so read the sum as advice, never as evidence. In
-`aggregate`, `measured_cpu_seconds` is `null` if fewer tasks than the
-minimum have checked CPU time, or if between 1 and the minimum minus 1 of
-them have any (more than 0 seconds).
-
-The minimum is no privacy guarantee: it counts tasks, not users (one
-user's five tasks in a time range are given), and an admin can compare the
-totals of overlapping time ranges (differencing), e.g., two ranges that
-differ by one second, to get the totals of the tasks that finished in
-between. It protects only these totals: admins still get one execution
-report per finished task (see [Execution reports](#execution-reports)),
-without user identifiers.
+the plausibility checks, so read the sum as advice, never as evidence.
 
 Every authenticated caller may get it (rule `authenticated-get-usage`);
 requests without a valid access token get `401 Unauthorized` (see [Access
@@ -572,8 +474,7 @@ defines (see [Notes for the owner](plugins.md#notes-for-the-owner)). The grade
 embodied emissions of the hardware. The object is empty
 if no plugin left one, or if the record was made by an earlier version of
 proTES. Notes are served here, to
-the owner, only: never in `GET /usage`, in the anonymous totals of admins
-or in execution reports.
+the owner, only: never in `GET /usage` or in execution reports.
 
 ### Execution reports
 
