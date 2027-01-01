@@ -157,7 +157,7 @@ the views `BASIC` and `FULL`, besides the client's own tags:
 | `gateway.backend_task_id` | the identifier of the task at that TES instance, if it accepted it | after forwarding |
 | `gateway.forwarded_at` | when the task was sent to it (RFC 3339, UTC) | after forwarding |
 | `gateway.attempts` | the number of attempts to forward the task; an instance counts twice if proTES sent a refused task there again without a plugin's changes | after forwarding |
-| `gateway.route` | the last attempts as compact JSON (`url`, `outcome`, `reason`, and `retry_of` if it repeats a refused attempt) | after forwarding |
+| `gateway.route` | the last attempts as compact JSON (`url`, `outcome`, `reason`, and `retry_of` if it repeats a refused attempt, left out otherwise) | after forwarding |
 | `gateway.route_truncated` | `true` if `gateway.route` leaves out attempts | after forwarding |
 
 Tracking a task doesn't change its tags. If tags can't be built (an

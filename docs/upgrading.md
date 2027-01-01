@@ -23,8 +23,9 @@ images tagged by date, on FOCA 0.12 ([From versions before
     - **Let tasks with stages finish**, if your image has a plugin that starts
       [further stages](plugins.md#finished-stages) (no plugin in the image of
       0.11.0 does): pause the clients that send tasks, and wait until this
-      finds none. Tasks that still run get no further stage after the upgrade,
-      so their results may be incomplete.
+      finds none, twice, a minute apart (a stage that has just ended may still
+      start the next one). Tasks that still run get no further stage after the
+      upgrade, so their results may be incomplete.
 
         ```javascript
         db.tasks.find(
