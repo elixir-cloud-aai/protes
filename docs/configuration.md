@@ -410,7 +410,7 @@ describe it; CI doesn't run it yet:
 
 - It reports TES 1.1.0, so it needs no label `tes.version`, and `"1.1"` is
   right for it. `ignore_error: true` needs a taskmaster of
-  [tesk-core](https://github.com/elixir-cloud-aai/tesk-core) 0.12.0 or later
+  [tesk-core](https://github.com/elixir-cloud-aai/tesk-core) >= 0.12.0
   (the default of the chart 0.4.0), and outputs with wildcards and
   `path_prefix` a filer of that release, too: with an older taskmaster, such
   tasks end in `SYSTEM_ERROR`, or their matches aren't uploaded. Set the label
