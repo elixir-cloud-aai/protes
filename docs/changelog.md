@@ -6,6 +6,7 @@ published from the notes in `docs/releases/` where these exist, followed by
 GitHub's generated list of changes (see [Versioning and
 releases](development.md#versioning-and-releases)):
 
+- [0.12.0](releases/0.12.0.md)
 - [0.11.0](releases/0.11.0.md)
 - [0.10.0](releases/0.10.0.md)
 - [0.9.0](releases/0.9.0.md)

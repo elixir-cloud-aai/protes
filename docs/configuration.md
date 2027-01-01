@@ -410,7 +410,7 @@ describe it; CI doesn't run it yet:
 
 - It reports TES 1.1.0, so it needs no label `tes.version`, and `"1.1"` is
   right for it. `ignore_error: true` needs a taskmaster of
-  [tesk-core](https://github.com/elixir-cloud-aai/tesk-core) 0.12.0 or later
+  [tesk-core](https://github.com/elixir-cloud-aai/tesk-core) >= 0.12.0
   (the default of the chart 0.4.0), and outputs with wildcards and
   `path_prefix` a filer of that release, too: with an older taskmaster, such
   tasks end in `SYSTEM_ERROR`, or their matches aren't uploaded. Set the label
@@ -773,7 +773,9 @@ custom:
   131072, i.e., 128 KiB, the minimum that the TES specification recommends
   per input; all contents together are limited by the [request size
   limit](#request-size-limit)); tasks with larger contents are rejected
-  with `413 Content Too Large`, also if plugins added the contents;
+  with `413 Content Too Large`, also if plugins added the contents. With
+  `tes.cache.tasks`, don't set it below the plugin's `max_task_bytes` (by
+  default the same), or tasks can be refused because of the plugin's step;
 - `post_task.max_log_size`: the maximum size of the logs of a TES instance
   that are stored per task, i.e., of the standard output and error of executors
   and the system logs together (not of the system logs that proTES adds
@@ -1338,8 +1340,11 @@ custom:
 - **Rate limits:** Wattnet's free level allows 60 requests per minute,
   counted per account. Each worker process sends one request per zone and
   refresh, and so does each process of the app that runs a carbon routing
-  plugin with `live` (each plugin on its own): with many worker processes or
-  zones, or the same account for routing, raise `request_interval` (least
+  plugin with `live` (each plugin on its own). Worker processes that load the
+  plugins (with energy labels, measured usage, the count of repeated tasks or
+  another plugin for finished tasks or stages) also send those of each such
+  routing plugin, and need its credentials and access to Wattnet. With many
+  worker processes or zones, or the same account for routing, raise `request_interval` (least
   seconds between two requests of a refresh, default 1) or
   `refresh_interval`.
 

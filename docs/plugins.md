@@ -1105,6 +1105,11 @@ other tasks are sent as before and aren't counted.
   `custom.controllers.post_task.max_log_size` above 0** (as by default): if
   the hash step breaks a task, proTES sends the task again without it.
 
+- **`max_task_bytes` of the plugin at most
+  `custom.controllers.post_task.max_inline_content`** (both 128 KiB by
+  default). Otherwise proTES may refuse a task that only the hash step made
+  too large, with `503`, and doesn't send it without the step.
+
 **Which tasks are counted:** mainly those that
 
 - have images pinned by digest, at least one input with a URL, at least one
@@ -1170,7 +1175,10 @@ These points hold for both `tes.metrics.usage` and `tes.cache.tasks`:
   stages](operations.md#task-stages)).
 - **The Celery worker loads all plugins** of `plugins.available`, so it needs
   the files that they check, like the app (for example, the GeoIP database of
-  routing by distance with `provider: offline`).
+  routing by distance with `provider: offline`). Carbon routing plugins with
+  `live` also fetch their values in each worker process then (see "Rate
+  limits" in [Live carbon
+  intensity](configuration.md#live-carbon-intensity)).
 - **To turn one off, take its preset away first** and let the tasks that use
   it end, then remove the plugin. Otherwise the owners see no executor logs of
   these tasks (see [Executor logs that no plugin could

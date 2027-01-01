@@ -36,7 +36,11 @@ has none, and if that one request fails (also for responses over
 `custom.tes.max_response_size`, 10 MiB by default), the task
 stays without them. The final state appears together with them, once the
 TES instance reports it in both views (see [Task
-tracking](operations.md#task-tracking)). Only if proTES' database failed right
+tracking](operations.md#task-tracking)). If the logs of the executors are
+missing although the task finished, it may be that a plugin that hides some of them
+couldn't check them (see [Executor logs that no plugin could
+judge](plugins.md#executor-logs-that-no-plugin-could-judge)). Only if proTES'
+database failed right
 when the task finished, logs and outputs may follow later, or be missing if the
 TES instance no longer serves them (see [Unfinished ends of
 tasks](operations.md#unfinished-ends-of-tasks)). proTES
@@ -152,8 +156,8 @@ the views `BASIC` and `FULL`, besides the client's own tags:
 | `gateway.backend` | the URL of the TES instance that accepted the task (or may have) | after forwarding |
 | `gateway.backend_task_id` | the identifier of the task at that TES instance, if it accepted it | after forwarding |
 | `gateway.forwarded_at` | when the task was sent to it (RFC 3339, UTC) | after forwarding |
-| `gateway.attempts` | the number of TES instances tried | after forwarding |
-| `gateway.route` | the last attempts as compact JSON (`url`, `outcome`, `reason`) | after forwarding |
+| `gateway.attempts` | the number of attempts to forward the task; an instance counts twice if proTES sent a refused task there again without a plugin's changes | after forwarding |
+| `gateway.route` | the last attempts as compact JSON (`url`, `outcome`, `reason`, and `retry_of` if it repeats a refused attempt, left out otherwise) | after forwarding |
 | `gateway.route_truncated` | `true` if `gateway.route` leaves out attempts | after forwarding |
 
 Tracking a task doesn't change its tags. If tags can't be built (an
@@ -194,11 +198,16 @@ resolved pipeline (`pipeline.resolved`), e.g., shortened:
             "candidates_out": ["https://tes.example.org"]},
   "selection": null,
   "attempts": [{"number": 1, "backend": "https://tes.example.org",
-                "outcome": "accepted", "reason": null, "remote_id": "task-1",
+                "outcome": "accepted", "reason": null, "retry_of": null,
+                "remote_id": "task-1",
                 "started_at": "2026-10-31T09:00:00.020Z", "duration_ms": 80.1}],
   "final_reason": null
 }
 ```
+
+In `attempts`, `retry_of` is the number of the refused attempt that this one
+repeats at the same TES instance, without a plugin's changes; `null` for all
+others.
 
 Only the owner of the task may get it; every other caller gets `403
 Forbidden`, also admins and for unknown tasks, as for `GET /tasks/{id}`
