@@ -1,0 +1,42 @@
+# Config overlay of the check of the opt-in plugins that add executors
+# (`plugins.sh`), after `config.yaml` or `config-service-info.yaml`: offers
+# measured usage (`tes.metrics.usage`) and the count of repeated tasks
+# (`tes.cache.tasks`) as presets, as `docs/plugins.md` shows it. The images are
+# those of the plugins' versions in `pyproject.toml`, by digest
+# (`tests/ga4gh/tes/test_executor_plugins.py` checks that they are the same
+# as in the docs)
+custom:
+  accounting:
+    enabled: true
+plugins:
+  available:
+    tes.metrics.usage:
+      distribution: foca-plugin-tes-metrics-usage
+      config:
+        image: docker.io/elixircloud/foca-plugin-tes-metrics-usage-collector@sha256:ad70c5811f5fef5c563ece5243fafaa92fabbceaecde0c28d5e55c6b24aa8abc
+    tes.cache.tasks:
+      distribution: foca-plugin-tes-cache-tasks
+      config:
+        step_image: docker.io/elixircloud/foca-plugin-tes-cache-tasks-hashstep@sha256:3394d509435c45e4c52669b95cee7e5a207a5e89f8c131e1ea89cd77486055c6
+        backends:
+          # Funnel has no `id` in the config: its URL is the identifier
+          http://funnel:8000:
+            default_ram_gb: 1
+  presets:
+    measured:
+      - id: route
+        alternatives:
+          - plugin: foca.routing.ordered
+      - id: usage
+        alternatives:
+          - plugin: tes.metrics.usage
+    count-repeats:
+      - id: cache
+        alternatives:
+          - plugin: tes.cache.tasks
+      - id: route
+        alternatives:
+          - plugin: foca.routing.ordered
+  client_pipelines:
+    enabled: true
+    allowed: [presets]

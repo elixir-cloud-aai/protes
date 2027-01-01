@@ -967,16 +967,29 @@ wheels = [
 ]
 
 [[package]]
-name = "foca-plugin-tes-data-placement"
-version = "0.3.0"
+name = "foca-plugin-tes-cache-tasks"
+version = "0.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "foca" },
     { name = "pydantic" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/74/62/fd2cdffabc645e0f536963f6144eaba2bb5d0d6386c50340433d22ad149a/foca_plugin_tes_data_placement-0.3.0.tar.gz", hash = "sha256:93b9c35a60872a182201e435bfcae3e8b3a0a1bc1ca52777a58cb6a99ed85e51", size = 74284, upload-time = "2026-12-29T07:50:02.723Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/dc/4f/ad028cb2204819ec68b1fc1316410d1499c5573be7ac7b2e72948351e1da/foca_plugin_tes_cache_tasks-0.1.0.tar.gz", hash = "sha256:96bad9ff20ea1df263808cff9a8b7966691bc2afe328ed2308263601cc554fcc", size = 86673, upload-time = "2026-12-31T10:17:56.863Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/4f/77/5898c1a627b6d4fcc91ea6d6752ee6304361bcb0de4e4d89a0957f72365e/foca_plugin_tes_data_placement-0.3.0-py3-none-any.whl", hash = "sha256:aff252a251eda0d2f972c92bba0b1b98adf35d53232fb6559cce490cdab79d6d", size = 36155, upload-time = "2026-12-29T07:50:01.232Z" },
+    { url = "https://files.pythonhosted.org/packages/85/99/af0da0aca094e8b4819f46d351498dc0312a798e38e0d9124e4c2a233049/foca_plugin_tes_cache_tasks-0.1.0-py3-none-any.whl", hash = "sha256:d7c4e5e8a39edbf4fcc99e6c07881229ed42f03209f5df40076f5e04b5bdac4e", size = 43593, upload-time = "2026-12-31T10:17:55.617Z" },
+]
+
+[[package]]
+name = "foca-plugin-tes-data-placement"
+version = "0.3.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "foca" },
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e2/4b/9327e15afc637508c36ecdb09c7fd505c0e372a218832f64ab5a7ba7bc42/foca_plugin_tes_data_placement-0.3.1.tar.gz", hash = "sha256:a0e7b3247ed2aefacb47586dd729335b23eaac7d8f5197d2b8b08656bae3dddd", size = 76640, upload-time = "2026-12-30T11:20:51.379Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/41/f3/f0acfbd1af26cf9aef92f752afae854bbbb6ecddcd7b67f8fe1a79b305fa/foca_plugin_tes_data_placement-0.3.1-py3-none-any.whl", hash = "sha256:b81bc855af7b0bd3c442467b11b62849ef510c1a6837b5ac0831964ffbc4a5b3", size = 36794, upload-time = "2026-12-30T11:20:49.916Z" },
 ]
 
 [[package]]
@@ -990,6 +1003,19 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/ef/5c/4a65dc91a0cbec4c26a64678a9fc47e87d47740ecf41dee926ef38475d58/foca_plugin_tes_metrics_energy_label-0.1.0.tar.gz", hash = "sha256:8a0cfc7b653ae2c98563256ebbb49c6d9a064f9ea4a257cb099fc110d59150ca", size = 51117, upload-time = "2026-12-29T07:58:51.17Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/40/4f/78f4c66dc5b855d0da642dac1806fb8d6cd7401e9e6e462e9e1cc8ba8dae/foca_plugin_tes_metrics_energy_label-0.1.0-py3-none-any.whl", hash = "sha256:175854c248e2abf713ce0c38e20a7743bc6c5ceb3e2aa18251fa0ea4026a5a84", size = 29386, upload-time = "2026-12-29T07:58:50.111Z" },
+]
+
+[[package]]
+name = "foca-plugin-tes-metrics-usage"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "foca" },
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/bf/f9/aa3a2c73c489f956c7744c1715e90d4c09bd81620a3cc6834c3d4789bc61/foca_plugin_tes_metrics_usage-0.1.0.tar.gz", hash = "sha256:31ae6742ab409de93e605f93f57f9c6ba500346a4a53ddbcefdd10f95706c706", size = 37220, upload-time = "2026-12-30T11:22:33.694Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b4/43/a6a53d8828208b4d33bdf21fa60874ec3b8c51cbc38e07fa6941a199ad0c/foca_plugin_tes_metrics_usage-0.1.0-py3-none-any.whl", hash = "sha256:0e5b9848fc55c029909b0396b6c266a4a0feaa1342b14fe490f1c2d38d8fe45c", size = 23451, upload-time = "2026-12-30T11:22:32.646Z" },
 ]
 
 [[package]]
@@ -1021,14 +1047,14 @@ wheels = [
 
 [[package]]
 name = "foca-plugins"
-version = "0.7.0"
+version = "0.8.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "foca" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/03/76/44703f1af473217208f7b0f25813136b0f816c565b29c86b600d2c955622/foca_plugins-0.7.0.tar.gz", hash = "sha256:22952943b8095350c25d9da5b5ffc2d01171f3536e13d4ee23dc88476b887f66", size = 7093, upload-time = "2026-12-29T08:52:29.167Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/20/55/1c3c85b2c3795f602a020877e97dbcd8455c9ff7db5f068315420d1445fa/foca_plugins-0.8.0.tar.gz", hash = "sha256:03bbb0f73d9c2ad911560df10c82a2759132b3ac9d69d086b0e0100a30aa42d3", size = 7286, upload-time = "2026-12-31T10:22:06.838Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/84/45/e57a696ebda946b29b5512c5bb81c8bf119d6645ccc05f0dd3ec1a911dae/foca_plugins-0.7.0-py3-none-any.whl", hash = "sha256:8dcebde00772fe58bd16ae903fe60f805627e1ecfb5026f163590f89c7f5582b", size = 6328, upload-time = "2026-12-29T08:52:28.042Z" },
+    { url = "https://files.pythonhosted.org/packages/de/e2/b6190e80afc126b5c745227f86416c41af2d58d73892f7d8672dd8eacf16/foca_plugins-0.8.0-py3-none-any.whl", hash = "sha256:3f7403e7fb46e6ebbb042308086d37c52ee5090273d64f7751764159f05aba50", size = 6368, upload-time = "2026-12-31T10:22:05.727Z" },
 ]
 
 [package.optional-dependencies]
@@ -1906,8 +1932,10 @@ dependencies = [
     { name = "celery" },
     { name = "connexion" },
     { name = "foca" },
+    { name = "foca-plugin-tes-cache-tasks" },
     { name = "foca-plugin-tes-data-placement" },
     { name = "foca-plugin-tes-metrics-energy-label" },
+    { name = "foca-plugin-tes-metrics-usage" },
     { name = "foca-plugins", extra = ["generic-routing", "tes-routing"] },
     { name = "gunicorn" },
     { name = "py-tes" },
@@ -1957,9 +1985,11 @@ requires-dist = [
     { name = "connexion", specifier = ">=2.15.1,<3.0.0" },
     { name = "coverage", marker = "extra == 'dev'", specifier = ">=7.16" },
     { name = "foca", specifier = ">=0.25.0,<0.26" },
-    { name = "foca-plugin-tes-data-placement", specifier = "==0.3.0" },
+    { name = "foca-plugin-tes-cache-tasks", specifier = "==0.1.0" },
+    { name = "foca-plugin-tes-data-placement", specifier = "==0.3.1" },
     { name = "foca-plugin-tes-metrics-energy-label", specifier = "==0.1.0" },
-    { name = "foca-plugins", extras = ["generic-routing", "tes-routing"], specifier = "==0.7.0" },
+    { name = "foca-plugin-tes-metrics-usage", specifier = "==0.1.0" },
+    { name = "foca-plugins", extras = ["generic-routing", "tes-routing"], specifier = "==0.8.0" },
     { name = "griffelib", marker = "extra == 'docs'", specifier = ">=2.4,<3" },
     { name = "gunicorn", specifier = ">=26.2.0,<28" },
     { name = "mkdocs", marker = "extra == 'docs'", specifier = ">=1.6.1,<2" },

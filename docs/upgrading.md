@@ -2,9 +2,9 @@
 
 The [release notes](changelog.md) list the breaking changes of each release.
 This page describes how existing setups and data are affected, and what to
-change: first for upgrades from 0.12.0 ([To the version after
-0.12.0](#to-the-version-after-0120)), then from 0.11.0 ([To the next
-version](#to-the-next-version)), then from 0.10.0 ([To version
+change: first for upgrades from 0.12.0 ([To the next
+version](#to-the-next-version)), then from 0.11.0 ([To version
+0.12.0](#to-version-0120)), then from 0.10.0 ([To version
 0.11.0](#to-version-0110)), then from 0.9.0 ([To version
 0.10.0](#to-version-0100)), then from 0.8.0 ([To version
 0.9.0](#to-version-090)), then from 0.7.0 ([To version
@@ -16,7 +16,7 @@ version](#to-the-next-version)), then from 0.10.0 ([To version
 images tagged by date, on FOCA 0.12 ([From versions before
 0.3.0](#from-versions-before-030)), which apply the steps of both parts.
 
-## To the version after 0.12.0
+## To the next version
 
 **No totals over all tasks in the API (breaking change):** `GET /usage` no
 longer gives admins the anonymous totals over all tasks (`aggregate`). The
@@ -26,9 +26,10 @@ the totals of their own tasks (`users`), and execution reports (`GET
 /usage/reports`) are unchanged. What to do:
 
 - **Config:** remove `custom.accounting.min_aggregate_tasks` if your config
-  has it, as full copies of the `config.yaml` of 0.12.0 or before do. The app and the Celery worker don't start with it, and the Helm chart
-  doesn't render (`config.custom.accounting.min_aggregate_tasks`). Without
-  it, instances of 0.12.0 use their default of 5.
+  has it, as full copies of the `config.yaml` of 0.12.0 or before do. The app
+  and the Celery worker don't start with it, and the Helm chart doesn't render
+  (`config.custom.accounting.min_aggregate_tasks`). Without it, instances of
+  0.12.0 use their default of 5.
 - **Clients** that read `aggregate`: operators with access to the database get
   the main totals, for any period, with a command (see [Totals over all
   tasks](operations.md#totals-over-all-tasks)): tasks, run time, core and
@@ -38,30 +39,80 @@ the totals of their own tasks (`users`), and execution reports (`GET
 - **Rolling upgrades:** instances of 0.12.0 give admins these totals until
   they are stopped.
 
-## To the next version
+## To version 0.12.0
+
+**In this order** (the details are in the paragraphs below):
+
+1. **Before the upgrade, while 0.11.0 runs:**
+    - **Let tasks with stages finish**, if your image has a plugin that starts
+      [further stages](plugins.md#finished-stages) (no plugin in the image of
+      0.11.0 does): pause the clients that send tasks, and wait until this
+      finds none, twice, a minute apart (a stage that has just ended may still
+      start the next one). Tasks that still run get no further stage after the
+      upgrade, so their results may be incomplete.
+
+        ```javascript
+        db.tasks.find(
+          {
+            stages: { $exists: true },
+            "task.state": {
+              $nin: [
+                "COMPLETE",
+                "EXECUTOR_ERROR",
+                "SYSTEM_ERROR",
+                "CANCELED",
+                "PREEMPTED",
+              ],
+            },
+          },
+          { "task.id": 1, "task.state": 1, "stages.name": 1 },
+        )
+        ```
+
+    - **Derived images:** resolve their plugins again, and rebuild them on the
+      image of 0.12.0.
+    - **Config overlays that replace the indexes** of the collection `tasks`:
+      add the two new ones (`stages.usage.full` and `tracking.missing`, both
+      sparse).
+2. **Stop all workers of 0.11.0, then its API instances.** A rolling upgrade is
+   possible without a plugin that starts stages, but keep it short.
+3. **Start 0.12.0 with your config of 0.11.0.** It needs no other changes, except
+   for overlays that replace the indexes of `tasks` (see step 1): all new
+   plugins are off.
+4. **Once no instance of 0.11.0 runs anymore, add the new settings and plugins**
+   that you need; 0.11.0 doesn't start with them. Before you enable energy
+   labels or the count of repeated tasks, **set the key secret of the plugin
+   store** (see [below](#key-secret-of-the-plugin-store)). Restart the app and
+   the worker together.
 
 **FOCA 0.25 (all deployments):** proTES now requires FOCA 0.25, with the
 release train `foca-plugins`
-[0.7.0](https://github.com/elixir-cloud-aai/foca-plugins/releases/tag/foca-plugins-v0.7.0)
+[0.8.0](https://github.com/elixir-cloud-aai/foca-plugins/releases/tag/foca-plugins-v0.8.0)
 (was 0.6.0). Resolving plugins that cap `foca<0.25` against the new image
 fails: rebuild derived images and resolve `plugins.in` again (see [Plugin
 images](plugin-images.md)). The routing plugins work as before.
 
 **Retries of refused tasks (new setting):** a plugin can now ask that a task
 that a TES instance refuses is sent to it once more, without the plugin's
-changes (`ctx.retry_on_refusal()`); none of the image's plugins does. The new
+changes (`ctx.retry_on_refusal()`); of the image's plugins, only the new
+`tes.cache.tasks` does, which is not enabled. The new
 setting `plugins.defaults.refusal_retry_reasons` names the refusals (by
 default `http_400`, `http_413` and `http_422`; `[]` for none, see
-[Plugins](configuration.md#plugins)). Instances of 0.11.0 refuse this setting:
+[Plugins](configuration.md#plugins)). For clients, the tag `gateway.attempts`
+now counts attempts, not TES instances, and attempts in
+[provenance](api.md#provenance) have the new field `retry_of` (`null` unless
+the attempt repeats a refused one). Instances of 0.11.0 refuse this setting:
 add it to a config that they share only once none of them runs anymore.
 
-**Data placement plugin 0.3.0 (was 0.2.0, opt-in):** outputs at a Node's
+**Data placement plugin 0.3.1 (was 0.2.0, opt-in):** outputs at a Node's
 bare prefix (for example `s3://node-a-work/`) are now recorded as
 directories, so that inputs below them are found. With the new setting
 `owner_qualified_urls` (off by default), URLs may name the caller's own
 directory (see [Data placement](plugins.md#data-placement-opt-in)).
 Instances of 0.11.0 refuse this setting: add it only once none of them runs
-anymore.
+anymore. Later stages of a task no longer count against the write budget of its
+owner, and read an input that the task's own output replaces from where the
+first stage read it.
 
 **Energy labels (new, opt-in):** the image now contains the plugin
 `tes.metrics.energy-label` 0.1.0, which grades the requested energy and the
@@ -69,17 +120,63 @@ emissions of finished tasks for their owners (see [Energy
 labels](plugins.md#energy-labels-opt-in)). Nothing changes unless you enable
 it. If you do:
 
-- Set the key secret of the plugin store first (`FOCA_PLUGINS_STORE_KEY_SECRET`;
-  with the Helm chart, `pluginStore.existingSecret`): the app and the worker
-  don't start without it. If the store had none, plugins no longer find the
-  entries that they stored under keys derived from users (for example, the
-  location index of the data placement plugin).
+- Set the [key secret of the plugin store](#key-secret-of-the-plugin-store)
+  first: the app and the worker don't start without it.
 - The Celery worker then loads all plugins of `plugins.available` and needs
-  their files, for example the GeoIP database of routing by distance.
+  their files, for example the GeoIP database of routing by distance. Carbon
+  routing with `live` then also sends its requests to Wattnet from each worker
+  process (see "Rate limits" in [Live carbon
+  intensity](configuration.md#live-carbon-intensity)).
 - The image of 0.11.0 doesn't contain the plugin, and its instances don't
   start with it in the config: add it only once none of them runs anymore.
 - Derived images that installed the plugin themselves: remove it from
   `plugins.in`.
+
+**Measured usage and the count of repeated tasks (new, opt-in):** the image now
+contains the plugins `tes.metrics.usage` 0.1.0 and `tes.cache.tasks` 0.1.0 (see
+[Measured usage](plugins.md#measured-usage-opt-in) and [Counting repeated
+tasks](plugins.md#counting-repeated-tasks-opt-in)). Nothing changes unless you
+enable them. If you do, in this order:
+
+1. Upgrade all instances: those of 0.11.0 don't start with the plugins in
+   the config, as their image doesn't contain them. Derived images that
+   installed one of them: remove it from `plugins.in`.
+2. For `tes.cache.tasks`, set the key secret of the plugin store for the app and
+   the worker, as for energy labels above. `tes.metrics.usage` needs none, but
+   accounting turned on.
+3. Check that the worker has the files of all plugins in `plugins.available`, as
+   for energy labels above.
+4. If your default pipeline has steps that must run for every task, above all
+   `tes.data.placement`, put them into `client_pipelines.prepend`: a preset
+   replaces the default pipeline, and without that step, users can reach the
+   objects of others (see "Security requirement" in [Data
+   placement](plugins.md#data-placement-opt-in)).
+5. List the plugins in `plugins.available` and offer each in a preset of its own,
+   never both in one pipeline. Restart the app and the worker together.
+
+### Key secret of the plugin store
+
+Energy labels and the count of repeated tasks keep data of several users, so
+the app and the worker don't start with them unless the plugin store has a key
+secret (see [Data of several users](plugins.md#data-of-several-users)). Set
+`FOCA_PLUGINS_STORE_KEY_SECRET` to the same long random value for both; with
+the Helm chart, create a Secret with the key `store-key-secret` and name it in
+`pluginStore.existingSecret`.
+
+**Setting it for the first time, or changing it, loses what plugins stored
+before** under hashed keys. They no longer find it, and it expires:
+
+- **Location index of the data placement plugin:** tasks that read outputs of
+  earlier tasks by their logical URLs are sent to the default Node, or rejected.
+  The objects themselves and the directories of their owners don't change. So
+  set the secret when no workflow is running that uses the work dir.
+- **Caches and counters,** for example locations of TES instances and write
+  budgets: they start anew.
+
+Nothing is lost if no plugin has stored anything yet, as with the default
+pipeline.
+
+### Other changes
 
 **Helm chart on foca-common 0.8.0 (no action needed):** nothing changes in
 the rendered resources.
@@ -107,6 +204,8 @@ such a plugin. With one:
   tasks that instances of 0.11.0 accept during a rolling update. If that
   matters, stop accepting tasks and let the running ones end before you
   upgrade.
+- Workers of 0.11.0 ignore the snapshot and send later stages without the
+  `forward` phase: stop all of them before you start instances of 0.12.0.
 
 **Executor logs that no plugin could judge (behaviour change):** if a plugin
 with the hook `on_stage_finished` fails, times out or isn't loaded, or answers
@@ -123,10 +222,6 @@ task first, and moved to the collection `usage` right after (see `usage` in
 [Task stages](operations.md#task-stages)). proTES creates a new sparse index of
 the collection `tasks` (`stages.usage.full`) on startup; config overlays that
 replace the indexes of the collection add it there too.
-
-Workers of 0.11.0 ignore the snapshot and send later stages without the
-`forward` phase, so if you use such a plugin, stop all of them before you
-start instances of the new version.
 
 **Logs, outputs and events after a database failure (no action needed):** if
 MongoDB fails while a worker stores a finished task, later polls now store its
@@ -153,8 +248,9 @@ and handle tasks with them as their own: later stages are sent without the
 would map are refused (`SYSTEM_ERROR`). Remove
 `plugins.defaults.refusal_retry_reasons` and the data placement plugin's
 `owner_qualified_urls` from the config if you set them, and the plugin
-`tes.metrics.energy-label` from `plugins.available`, and rebuild derived
-images against the image of 0.11.0. Snapshots of tasks that
+`tes.metrics.energy-label` from `plugins.available`. Remove the presets with
+`tes.metrics.usage` and `tes.cache.tasks`, let their tasks end, and then remove
+the two plugins. Rebuild derived images against the image of 0.11.0. Snapshots of tasks that
 end on 0.11.0 stay in the database, not served by the API. Usage records that
 the workers haven't moved yet (`stages.usage`) wait in their tasks until a worker
 of the new version runs again, unless the retention deletes the tasks first, and
@@ -166,6 +262,15 @@ db.tasks.updateMany(
   { $unset: { "stages.forward": "" } },
 )
 ```
+
+**Tested TES implementations:** CI tested this release against Funnel
+0.12.3 (TES 1.1, by the label `tes.version` and from its service info; also
+with `tes.metrics.usage` and `tes.cache.tasks`), TESP-API 0.2.0 with Pulsar
+0.14.16 (TES 1.0) and tesk-api 1.1.0 with the taskmaster and filer v0.10.6
+(TES 1.0), as in [Notes on TES
+implementations](configuration.md#notes-on-tes-implementations). Not tested
+in CI: tesk-api 2.x (TES 1.1) and Poiesis, and the two plugins on TES
+instances other than Funnel.
 
 ## To version 0.11.0
 
