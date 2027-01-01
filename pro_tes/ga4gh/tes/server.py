@@ -15,13 +15,10 @@ from foca.plugins.adapter import (
     problem,
     request_id,
 )
-from foca.security.access_control import get_current_roles
-from foca.security.access_control.constants import ADMIN_ROLE
 from foca.utils.logging import log_traffic
 
 from pro_tes.accounting import (
     TooManyRecords,
-    aggregate_totals,
     execution_reports,
     own_usage_totals,
     task_usage,
@@ -179,8 +176,7 @@ def GetUsage(*args: Any, **kwargs: Any) -> dict[str, Any]:
 
     For every authenticated caller (enforced by the policies): the totals of
     the caller's own tasks and of the tasks that service clients ran for the
-    caller; for admins, also anonymous totals over all tasks. Nobody gets
-    the totals of anyone else.
+    caller. Nobody gets totals over the tasks of anyone else, admins neither.
 
     Args:
         *args: Variable length argument list.
@@ -192,10 +188,8 @@ def GetUsage(*args: Any, **kwargs: Any) -> dict[str, Any]:
 
     Returns:
         Whether resources are recorded (`recording`, cf.
-        `custom.accounting.enabled`), the caller's totals (`users`, cf.
-        :py:func:`pro_tes.accounting.own_usage_totals`), and, for admins,
-        the anonymous totals (`aggregate`, cf.
-        :py:func:`pro_tes.accounting.aggregate_totals`).
+        `custom.accounting.enabled`), and the caller's totals (`users`, cf.
+        :py:func:`pro_tes.accounting.own_usage_totals`).
 
     Raises:
         pro_tes.exceptions.UsageOfOthers: `user_id` or `acting_for` names
@@ -208,12 +202,10 @@ def GetUsage(*args: Any, **kwargs: Any) -> dict[str, Any]:
         raise UsageOfOthers
     since = _parse_time(kwargs.get("since"), "since")
     until = _parse_time(kwargs.get("until"), "until")
-    usage = get_collection(TASK_DB, USAGE_COLLECTION)
-    accounting = get_custom_config(CustomConfig).accounting
-    report: dict[str, Any] = {
-        "recording": accounting.enabled,
+    return {
+        "recording": get_custom_config(CustomConfig).accounting.enabled,
         "users": own_usage_totals(
-            usage,
+            get_collection(TASK_DB, USAGE_COLLECTION),
             owner=owner,
             since=since,
             until=until,
@@ -224,11 +216,6 @@ def GetUsage(*args: Any, **kwargs: Any) -> dict[str, Any]:
             include_acted_for=user_id is None,
         ),
     }
-    if ADMIN_ROLE in get_current_roles():
-        report["aggregate"] = aggregate_totals(
-            usage, accounting.min_aggregate_tasks, since=since, until=until
-        )
-    return report
 
 
 # GET /usage/reports

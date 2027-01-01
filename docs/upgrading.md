@@ -2,7 +2,8 @@
 
 The [release notes](changelog.md) list the breaking changes of each release.
 This page describes how existing setups and data are affected, and what to
-change: first for upgrades from 0.11.0 ([To version
+change: first for upgrades from 0.12.0 ([To the next
+version](#to-the-next-version)), then from 0.11.0 ([To version
 0.12.0](#to-version-0120)), then from 0.10.0 ([To version
 0.11.0](#to-version-0110)), then from 0.9.0 ([To version
 0.10.0](#to-version-0100)), then from 0.8.0 ([To version
@@ -14,6 +15,29 @@ change: first for upgrades from 0.11.0 ([To version
 0.4.0](#to-version-040)), then for deployments from before 0.3.0, i.e.,
 images tagged by date, on FOCA 0.12 ([From versions before
 0.3.0](#from-versions-before-030)), which apply the steps of both parts.
+
+## To the next version
+
+**No totals over all tasks in the API (breaking change):** `GET /usage` no
+longer gives admins the anonymous totals over all tasks (`aggregate`). The
+totals of two time ranges, or of the same range at two times, could differ by
+a single task, and so tell what it used. Everyone, admins included, still gets
+the totals of their own tasks (`users`), and execution reports (`GET
+/usage/reports`) are unchanged. What to do:
+
+- **Config:** remove `custom.accounting.min_aggregate_tasks` if your config
+  has it, as full copies of the `config.yaml` of 0.12.0 or before do. The app
+  and the Celery worker don't start with it, and the Helm chart doesn't render
+  (`config.custom.accounting.min_aggregate_tasks`). Without it, instances of
+  0.12.0 use their default of 5.
+- **Clients** that read `aggregate`: operators with access to the database get
+  the main totals, for any period, with a command (see [Totals over all
+  tasks](operations.md#totals-over-all-tasks)): tasks, run time, core and
+  memory hours (`aggregate` had seconds), energy and CO2e. The other sums
+  (disk, moved input data, live grid values, measured use) aren't in it. There
+  is no replacement for admins without access to the database.
+- **Rolling upgrades:** instances of 0.12.0 give admins these totals until
+  they are stopped.
 
 ## To version 0.12.0
 

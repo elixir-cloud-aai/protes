@@ -524,8 +524,7 @@ task identifier, `_id`), with its owner (`user_id`) and, for tasks that a
 service client ran for a user it named (see [Acting for
 users](access-control.md#acting-for-users)), that user (`acting_for`, in
 the form of owners; `null` otherwise); each caller gets the totals of
-their own tasks at [`GET /usage`](api.md#usage), admins also anonymous
-totals over all tasks, and owners the record of a task at [`GET
+their own tasks at [`GET /usage`](api.md#usage), and owners the record of a task at [`GET
 /tasks/{id}/usage`](api.md#usage-of-a-task), with its estimate of energy
 and emissions, if [estimated](configuration.md#energy-and-emissions), and
 the notes that plugins left on it (`plugin_notes`, see [Notes for the
@@ -585,6 +584,68 @@ MongoDB doesn't change the options of an existing index: drop the index
 `finished_at_1` first (`db.usage.dropIndex("finished_at_1")`), then restart
 proTES, which creates the indexes of the config. Records whose task
 finished at an unknown time are deleted by when they were recorded.
+
+### Totals over all tasks
+
+The API gives nobody totals over the tasks of others (see
+[Usage](api.md#usage)). If you need them, for example for a yearly report of
+the energy that the tasks of your deployment used, get them from the database
+with `mongosh` (after `use taskStore`, or the database in `MONGO_DBNAME`). Set
+the period first: the start is included, the end is not.
+
+```js
+db.usage.aggregate([
+  { "$match": { "finished_at": {
+    "$gte": ISODate("2026-01-01T00:00:00Z"),
+    "$lt": ISODate("2027-01-01T00:00:00Z")
+  } } },
+  { "$group": {
+    "_id": null,
+    "tasks": { "$sum": 1 },
+    "untimed_tasks": { "$sum": { "$cond": ["$timed", 0, 1] } },
+    "energy_tasks": { "$sum": { "$cond": [{ "$isNumber": "$energy_kwh" }, 1, 0] } },
+    "g_co2e_tasks": { "$sum": { "$cond": [{ "$isNumber": "$g_co2e" }, 1, 0] } },
+    "wall_seconds": { "$sum": "$wall_seconds" },
+    "cpu_core_seconds": { "$sum": "$cpu_core_seconds" },
+    "ram_gb_seconds": { "$sum": "$ram_gb_seconds" },
+    "energy_kwh": { "$sum": "$energy_kwh" },
+    "g_co2e": { "$sum": "$g_co2e" }
+  } },
+  { "$sort": { "_id": 1 } },
+  { "$project": {
+    "tasks": 1,
+    "untimed_tasks": 1,
+    "wall_hours": { "$divide": ["$wall_seconds", 3600] },
+    "cpu_core_hours": { "$divide": ["$cpu_core_seconds", 3600] },
+    "ram_gb_hours": { "$divide": ["$ram_gb_seconds", 3600] },
+    "energy_kwh": 1,
+    "energy_tasks": 1,
+    "g_co2e": 1,
+    "g_co2e_tasks": 1
+  } }
+]).toArray()
+```
+
+This gives one row for the period (`[]` without records). For a row per month
+(UTC), replace `"_id": null` by
+`"_id": { "$dateToString": { "format": "%Y-%m", "date": "$finished_at" } }`.
+
+Missing values count as in the totals that each caller gets:
+
+- Tasks without known run time (`untimed_tasks`) count as tasks, but add 0
+  to all sums.
+- Tasks without an estimate add 0 to `energy_kwh` or `g_co2e`: compare
+  `energy_tasks` and `g_co2e_tasks` with `tasks` to see how many the sums
+  cover. The estimates come from the requested resources, they are not
+  measured (see [Energy and
+  emissions](configuration.md#energy-and-emissions)).
+- Core hours and memory hours (GB) are the requested resources times the run
+  time; what a task didn't request counts 0.
+- Tasks whose records you deleted aren't counted: get the totals first.
+
+**Don't pass on totals of few tasks or few users:** they can tell what single
+users did. The same holds for several totals whose periods differ by a few
+tasks only: the difference tells what these tasks used.
 
 ### Execution reports
 

@@ -85,8 +85,7 @@ def check_example(example: dict[str, Any]) -> None:
 
     The example, merged into the base config, validates with the config
     models of FOCA, proTES and the plugin; the estimates that the grades need
-    are on; the settings of the example are the plugin's defaults, with at
-    least as many peers as admins' anonymous totals need tasks; and the
+    are on; the settings of the example are the plugin's defaults; and the
     pipeline is the default one, as the plugin needs no step.
 
     Args:
@@ -103,7 +102,6 @@ def check_example(example: dict[str, Any]) -> None:
     custom = CustomConfig.model_validate(deep_merge(base, example["custom"]))
     assert custom.accounting.enabled
     assert custom.accounting.footprint.enabled
-    assert settings.min_peers >= custom.accounting.min_aggregate_tasks
     assert "pipeline" not in example["plugins"]
 
 

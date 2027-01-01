@@ -1241,6 +1241,10 @@ Upgrade with the values file (`-f`), not with `--reuse-values`, which would
 keep values that the chart no longer has. The app's and the worker's pods
 are replaced when the config changes.
 
+The chart refuses to render some settings that were removed, as the app doesn't
+start with them (for example, `config.custom.accounting.min_aggregate_tasks`,
+removed after 0.12.0): remove them from the values file first.
+
 Some upgrades must not run as a rolling update, e.g., from 0.8.0 to 0.9.0:
 stop the app and the worker first, as described in the [upgrade
 notes](https://protes.readthedocs.io/en/latest/upgrading/#to-version-090).

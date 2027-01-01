@@ -1538,6 +1538,16 @@ def test_store_logs_removed(args: tuple[str, ...]) -> None:
     assert "gateway.backend" in error
 
 
+@pytest.mark.parametrize("value", ["20", "null"])
+def test_min_aggregate_tasks_removed(value: str) -> None:
+    """Rendering fails with `min_aggregate_tasks`, as the app refuses it (#659)."""
+    error = _render_error(
+        "--set-json", f'config.custom.accounting={{"min_aggregate_tasks": {value}}}'
+    )
+    assert "config.custom.accounting.min_aggregate_tasks was removed" in error
+    assert "from the database" in error
+
+
 @pytest.mark.parametrize(
     "args",
     [

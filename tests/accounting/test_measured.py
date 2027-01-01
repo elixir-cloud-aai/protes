@@ -19,7 +19,6 @@ import tes
 
 from pro_tes.accounting import (
     Accounting,
-    aggregate_totals,
     own_usage_totals,
     record_usage,
     usage_record,
@@ -1198,21 +1197,3 @@ def test_totals() -> None:
     assert total["measured_tasks"] == 2
     assert total["measured_cpu_tasks"] == 2
     assert total["measured_cpu_seconds"] == 30.0
-
-
-@pytest.mark.parametrize(("minimum", "withheld"), [(2, False), (3, True)])
-def test_aggregate_totals_withheld(minimum: int, withheld: bool) -> None:
-    """Admins' anonymous sums of measured CPU time follow the minimum count.
-
-    The sum is withheld if fewer tasks than the minimum have checked CPU time,
-    also if the totals cover enough tasks; the counts are given.
-    """
-    usage: Any = mongomock.MongoClient()["db"]["usage"]
-    store(usage, "T1", 10.0)
-    store(usage, "T2", 20.0)
-    for task_id in ("T3", "T4"):
-        store(usage, task_id, None)
-    total = aggregate_totals(usage, min_tasks=minimum)
-    assert not total["withheld"]
-    assert total["measured_tasks"] == 2
-    assert total["measured_cpu_seconds"] == (None if withheld else 30.0)

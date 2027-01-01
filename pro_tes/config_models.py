@@ -1083,7 +1083,10 @@ class CustomConfig(ConfigModel):
                 `security.access_control.require_admin`, or `storeLogs`,
                 whose only setting (`execution_trace`) set whether forwards
                 were recorded in `logs[].metadata.forwarded_to`, which is
-                no longer served (cf. the gateway tags of tasks).
+                no longer served (cf. the gateway tags of tasks), or
+                `accounting.min_aggregate_tasks`, the minimum number of
+                tasks of the totals over all tasks, which `GET /usage` no
+                longer gives.
         """
         if isinstance(data, dict) and "access_control" in data:
             raise ValueError(
@@ -1097,6 +1100,14 @@ class CustomConfig(ConfigModel):
                 "`custom.storeLogs` was removed: forwards are no longer "
                 "recorded in `logs[].metadata.forwarded_to`; tasks have the "
                 "gateway tags `gateway.backend` and `gateway.backend_task_id` "
+                "instead (see Upgrading in the docs)"
+            )
+        accounting = data.get("accounting") if isinstance(data, dict) else None
+        if isinstance(accounting, dict) and "min_aggregate_tasks" in accounting:
+            raise ValueError(
+                "`custom.accounting.min_aggregate_tasks` was removed: "
+                "`GET /usage` no longer gives admins totals over all tasks; "
+                "remove the setting, and get such totals from the database "
                 "instead (see Upgrading in the docs)"
             )
         return data
