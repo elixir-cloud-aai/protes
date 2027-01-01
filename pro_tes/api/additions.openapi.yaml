@@ -1230,7 +1230,8 @@ components:
             type: object
           description: >-
             Forwarding attempts, in order: TES instance, outcome, reason,
-            remote identifier and times.
+            the number of the refused attempt that this one repeats
+            (`retry_of`, null if none), remote identifier and times.
         stages:
           type: array
           items:

@@ -51,7 +51,8 @@ images tagged by date, on FOCA 0.12 ([From versions before
       sparse).
 2. **Stop all workers of 0.11.0, then its API instances.** A rolling upgrade is
    possible without a plugin that starts stages, but keep it short.
-3. **Start 0.12.0 with your config of 0.11.0.** It needs no other changes: all new
+3. **Start 0.12.0 with your config of 0.11.0.** It needs no other changes, except
+   for overlays that replace the indexes of `tasks` (see step 1): all new
    plugins are off.
 4. **Once no instance of 0.11.0 runs anymore, add the new settings and plugins**
    that you need; 0.11.0 doesn't start with them. Before you enable energy
@@ -72,7 +73,10 @@ changes (`ctx.retry_on_refusal()`); of the image's plugins, only the new
 `tes.cache.tasks` does, which is not enabled. The new
 setting `plugins.defaults.refusal_retry_reasons` names the refusals (by
 default `http_400`, `http_413` and `http_422`; `[]` for none, see
-[Plugins](configuration.md#plugins)). Instances of 0.11.0 refuse this setting:
+[Plugins](configuration.md#plugins)). For clients, the tag `gateway.attempts`
+now counts attempts, not TES instances, and attempts in
+[provenance](api.md#provenance) have the new field `retry_of` (`null` unless
+the attempt repeats a refused one). Instances of 0.11.0 refuse this setting:
 add it to a config that they share only once none of them runs anymore.
 
 **Data placement plugin 0.3.1 (was 0.2.0, opt-in):** outputs at a Node's
@@ -94,7 +98,10 @@ it. If you do:
 - Set the [key secret of the plugin store](#key-secret-of-the-plugin-store)
   first: the app and the worker don't start without it.
 - The Celery worker then loads all plugins of `plugins.available` and needs
-  their files, for example the GeoIP database of routing by distance.
+  their files, for example the GeoIP database of routing by distance. Carbon
+  routing with `live` then also sends its requests to Wattnet from each worker
+  process (see "Rate limits" in [Live carbon
+  intensity](configuration.md#live-carbon-intensity)).
 - The image of 0.11.0 doesn't contain the plugin, and its instances don't
   start with it in the config: add it only once none of them runs anymore.
 - Derived images that installed the plugin themselves: remove it from
