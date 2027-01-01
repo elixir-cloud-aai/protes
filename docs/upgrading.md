@@ -2,8 +2,8 @@
 
 The [release notes](changelog.md) list the breaking changes of each release.
 This page describes how existing setups and data are affected, and what to
-change: first for upgrades from 0.11.0 ([To the next
-version](#to-the-next-version)), then from 0.10.0 ([To version
+change: first for upgrades from 0.11.0 ([To version
+0.12.0](#to-version-0120)), then from 0.10.0 ([To version
 0.11.0](#to-version-0110)), then from 0.9.0 ([To version
 0.10.0](#to-version-0100)), then from 0.8.0 ([To version
 0.9.0](#to-version-090)), then from 0.7.0 ([To version
@@ -15,7 +15,49 @@ version](#to-the-next-version)), then from 0.10.0 ([To version
 images tagged by date, on FOCA 0.12 ([From versions before
 0.3.0](#from-versions-before-030)), which apply the steps of both parts.
 
-## To the next version
+## To version 0.12.0
+
+**In this order** (the details are in the paragraphs below):
+
+1. **Before the upgrade, while 0.11.0 runs:**
+    - **Let tasks with stages finish**, if your image has a plugin that starts
+      [further stages](plugins.md#finished-stages) (no plugin in the image of
+      0.11.0 does): pause the clients that send tasks, and wait until this
+      finds none. Tasks that still run get no further stage after the upgrade,
+      so their results may be incomplete.
+
+        ```javascript
+        db.tasks.find(
+          {
+            stages: { $exists: true },
+            "task.state": {
+              $nin: [
+                "COMPLETE",
+                "EXECUTOR_ERROR",
+                "SYSTEM_ERROR",
+                "CANCELED",
+                "PREEMPTED",
+              ],
+            },
+          },
+          { "task.id": 1, "task.state": 1, "stages.name": 1 },
+        )
+        ```
+
+    - **Derived images:** resolve their plugins again, and rebuild them on the
+      image of 0.12.0.
+    - **Config overlays that replace the indexes** of the collection `tasks`:
+      add the two new ones (`stages.usage.full` and `tracking.missing`, both
+      sparse).
+2. **Stop all workers of 0.11.0, then its API instances.** A rolling upgrade is
+   possible without a plugin that starts stages, but keep it short.
+3. **Start 0.12.0 with your config of 0.11.0.** It needs no other changes: all new
+   plugins are off.
+4. **Once no instance of 0.11.0 runs anymore, add the new settings and plugins**
+   that you need; 0.11.0 doesn't start with them. Before you enable energy
+   labels or the count of repeated tasks, **set the key secret of the plugin
+   store** (see [below](#key-secret-of-the-plugin-store)). Restart the app and
+   the worker together.
 
 **FOCA 0.25 (all deployments):** proTES now requires FOCA 0.25, with the
 release train `foca-plugins`
@@ -49,11 +91,8 @@ emissions of finished tasks for their owners (see [Energy
 labels](plugins.md#energy-labels-opt-in)). Nothing changes unless you enable
 it. If you do:
 
-- Set the key secret of the plugin store first (`FOCA_PLUGINS_STORE_KEY_SECRET`;
-  with the Helm chart, `pluginStore.existingSecret`): the app and the worker
-  don't start without it. If the store had none, plugins no longer find the
-  entries that they stored under keys derived from users (for example, the
-  location index of the data placement plugin).
+- Set the [key secret of the plugin store](#key-secret-of-the-plugin-store)
+  first: the app and the worker don't start without it.
 - The Celery worker then loads all plugins of `plugins.available` and needs
   their files, for example the GeoIP database of routing by distance.
 - The image of 0.11.0 doesn't contain the plugin, and its instances don't
@@ -83,6 +122,30 @@ enable them. If you do, in this order:
 5. List the plugins in `plugins.available` and offer each in a preset of its own,
    never both in one pipeline. Restart the app and the worker together.
 
+### Key secret of the plugin store
+
+Energy labels and the count of repeated tasks keep data of several users, so
+the app and the worker don't start with them unless the plugin store has a key
+secret (see [Data of several users](plugins.md#data-of-several-users)). Set
+`FOCA_PLUGINS_STORE_KEY_SECRET` to the same long random value for both; with
+the Helm chart, create a Secret with the key `store-key-secret` and name it in
+`pluginStore.existingSecret`.
+
+**Setting it for the first time, or changing it, loses what plugins stored
+before** under hashed keys. They no longer find it, and it expires:
+
+- **Location index of the data placement plugin:** tasks that read outputs of
+  earlier tasks by their logical URLs are sent to the default Node, or rejected.
+  The objects themselves and the directories of their owners don't change. So
+  set the secret when no workflow is running that uses the work dir.
+- **Caches and counters,** for example locations of TES instances and write
+  budgets: they start anew.
+
+Nothing is lost if no plugin has stored anything yet, as with the default
+pipeline.
+
+### Other changes
+
 **Helm chart on foca-common 0.8.0 (no action needed):** nothing changes in
 the rendered resources.
 
@@ -109,6 +172,8 @@ such a plugin. With one:
   tasks that instances of 0.11.0 accept during a rolling update. If that
   matters, stop accepting tasks and let the running ones end before you
   upgrade.
+- Workers of 0.11.0 ignore the snapshot and send later stages without the
+  `forward` phase: stop all of them before you start instances of 0.12.0.
 
 **Executor logs that no plugin could judge (behaviour change):** if a plugin
 with the hook `on_stage_finished` fails, times out or isn't loaded, or answers
@@ -125,10 +190,6 @@ task first, and moved to the collection `usage` right after (see `usage` in
 [Task stages](operations.md#task-stages)). proTES creates a new sparse index of
 the collection `tasks` (`stages.usage.full`) on startup; config overlays that
 replace the indexes of the collection add it there too.
-
-Workers of 0.11.0 ignore the snapshot and send later stages without the
-`forward` phase, so if you use such a plugin, stop all of them before you
-start instances of the new version.
 
 **Logs, outputs and events after a database failure (no action needed):** if
 MongoDB fails while a worker stores a finished task, later polls now store its
@@ -169,6 +230,15 @@ db.tasks.updateMany(
   { $unset: { "stages.forward": "" } },
 )
 ```
+
+**Tested TES implementations:** CI tested this release against Funnel
+0.12.3 (TES 1.1, by the label `tes.version` and from its service info; also
+with `tes.metrics.usage` and `tes.cache.tasks`), TESP-API 0.2.0 with Pulsar
+0.14.16 (TES 1.0) and tesk-api 1.1.0 with the taskmaster and filer v0.10.6
+(TES 1.0), as in [Notes on TES
+implementations](configuration.md#notes-on-tes-implementations). Not tested
+in CI: tesk-api 2.x (TES 1.1) and Poiesis, and the two plugins on TES
+instances other than Funnel.
 
 ## To version 0.11.0
 
