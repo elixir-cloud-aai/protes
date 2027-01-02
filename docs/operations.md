@@ -564,7 +564,9 @@ when a poll is retried): a task that has not finished, or whose final poll
 is retried, gets a record with the user it holds. To erase a named user,
 clear `acting_for` in the tasks too, as above; the user was already passed
 on to the TES instances that get the identity of submitters (see [Acting
-for users](access-control.md#acting-for-users)). Likewise, the records of a
+for users](access-control.md#acting-for-users)). A poll that read a task just
+before may still write a record with the user and with notes: run the same
+commands again once the polls that were under way have ended. Likewise, the records of a
 user who still has unfinished tasks come back when those tasks finish:
 delete the user's tasks first (see [Task owners](#task-owners)), or delete
 the records again later.
