@@ -20,6 +20,8 @@ import yaml
 from pro_tes.config_models import CustomConfig
 from pro_tes.events import (
     HOOK,
+    MEASURED_EXECUTOR_FIELDS,
+    MEASURED_FIELDS,
     RESOURCE_FIELDS,
     TaskEvents,
     TaskFinished,
@@ -168,6 +170,7 @@ def test_event_fields() -> None:
         "plugins",
         "footprint",
         "tool",
+        "measured",
     ]
 
 
@@ -230,6 +233,71 @@ def test_event_data_copied() -> None:
     assert event.footprint is not None
     assert event.footprint["a"][1]["b"] == 2
     assert event.footprint["c"] == "text"
+
+
+def test_event_measured_fields() -> None:
+    """Measured usage is limited to its fields, and a read-only copy.
+
+    Values that an executor lacks stay unknown: they aren't added as `None`.
+    """
+    measured: dict[str, Any] = {
+        "source": "task",
+        "complete": False,
+        "via": "marker",
+        "collector": "1.0.0",
+        "cpu_seconds": 90.0,
+        "executors": [
+            {
+                "executor": 1,
+                "checked": True,
+                "method": "cgroup2",
+                "exit_code": 0,
+                "wall_seconds": 60.5,
+                "cpu_seconds": 90.0,
+                "memory_peak_bytes": 2**33,
+                "max_rss_bytes": 2**32,
+                "oom_kills": 0,
+                "log_index": 0,
+                "io_read_bytes": 4096,
+                "stdout": "secret",
+            },
+            {"executor": 2, "checked": False, "method": "rusage", "exit_code": 1},
+        ],
+    }
+    event = make_event(measured=measured)
+    measured["executors"][0]["cpu_seconds"] = 1.0
+    assert event.measured is not None
+    assert set(event.measured) == set(MEASURED_FIELDS)
+    assert event.measured["source"] == "task"
+    assert event.measured["complete"] is False
+    first, second = event.measured["executors"]
+    assert dict(first) == {
+        "executor": 1,
+        "checked": True,
+        "method": "cgroup2",
+        "exit_code": 0,
+        "wall_seconds": 60.5,
+        "cpu_seconds": 90.0,
+        "memory_peak_bytes": 2**33,
+        "max_rss_bytes": 2**32,
+        "oom_kills": 0,
+    }
+    assert tuple(first) == MEASURED_EXECUTOR_FIELDS
+    assert dict(second) == {
+        "executor": 2,
+        "checked": False,
+        "method": "rusage",
+        "exit_code": 1,
+    }
+    with pytest.raises(TypeError):
+        first["cpu_seconds"] = 1.0
+
+
+@pytest.mark.parametrize("measured", [None, "x", {}, {"executors": None}])
+def test_event_without_measured(measured: Any) -> None:
+    """Without values of executors, the event has no measured usage."""
+    assert make_event(measured=measured).measured is None
+    assert make_event().measured is None
 
 
 def test_event_fields_checked() -> None:

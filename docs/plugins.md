@@ -143,10 +143,26 @@ logs or tags; only the tool that proTES derived from them):
 | `plugins` | Identifiers of the plugins that ran when the task was created, from its provenance (sorted; empty if unknown). |
 | `footprint` | The recorded estimate of energy and emissions (see [Energy and emissions](configuration.md#energy-and-emissions)), as in `GET /tasks/{id}/usage`; `None` without accounting or estimate. |
 | `tool` | The tool that the task ran, as in execution reports (see [Execution reports](configuration.md#execution-reports)): `name`, `repository`, `version`, `package_version` and `identifiers` (a bio.tools or RRID IRI from the task's tags listed in `custom.accounting.reports.tags` first, then the image repository); only for images in the trusted namespaces of `custom.accounting.reports.images` (for example, BioContainers), and of tasks that completed, as names and tags of images in other namespaces, or of images that don't exist, may name users; `None` otherwise. |
+| `measured` | The [measured usage](configuration.md#measured-usage) that proTES kept in the task's usage record: `source` (`task` or `backend`), `complete` (whether all expected executors have values) and `executors`, for each its position (`executor`), `checked`, `method`, `exit_code`, `wall_seconds`, `cpu_seconds`, `memory_peak_bytes`, `max_rss_bytes` and `oom_kills`, as in `GET /tasks/{id}/usage` (see [Usage of a task](api.md#usage-of-a-task)). Values that are missing or failed a check are left out. `None` without measured usage, accounting or a stored record; if MongoDB refused the record, it may be stored after the event, and only an event sent again would have the values. |
 
 Only the owner of a task may see its details (see [Access
 control](access-control.md)): plugins must not serve what they learn from
 events to anyone else, for example, cache hits only to the same owner.
+
+This holds for `measured`, too. Every plugin that defines the hook gets these
+values, as all fields of the event. Over the API, only the task's owner gets
+them (`GET /tasks/{id}/usage`); proTES neither sends them to TES instances nor
+logs them. The values are
+reported, not verified: use them for advice to the owner only, never for
+billing, quotas or comparisons between users. `checked` covers the wall and
+CPU times only; exit codes, memory and OOM kills aren't checked against
+anything. A plugin that stores data derived from them declares it in
+`data_stored`.
+
+Advice to the owner can go into a [note](#notes-for-the-owner) on the finished
+task, or into the provenance of a later task of the same owner, as an
+annotation (see [Personal data in
+annotations](operations.md#personal-data-in-annotations) for the limits).
 
 The plugins are called in turn. Each call runs in a thread of its own (not
 in FOCA's bounded pool of the pipeline, which a hanging hook would use up),
@@ -748,11 +764,14 @@ users' directories is lost, too: URLs at a Node's storage reach the TES
 instance as the client wrote them, so any user who may choose such a
 pipeline or preset can read, overwrite or delete the objects in the
 directories of others, as far as the backends' storage credentials allow.
-proTES doesn't check this at startup. With client pipelines enabled, always
-put the step into `plugins.client_pipelines.prepend` too (it runs before
-every chosen pipeline, and clients can't remove it), and set
-`client_selectable: false` in the plugin's entry of `plugins.available`,
-so that clients can't add it a second time.
+If the default pipeline has the step, the app logs a warning at startup if that
+pipeline, or one that clients can choose (presets) or write (`inline`), doesn't
+always run it: because the step is missing, has alternatives of the phase
+`forward`, or has `on_failure: skip`. It starts nevertheless. With client
+pipelines enabled, always put the step into `plugins.client_pipelines.prepend`
+too (it runs before every chosen pipeline, and clients can't remove it), and set
+`client_selectable: false` in the plugin's entry of `plugins.available`, so that
+clients can't add it a second time.
 
 **Switching it on:** during a rolling update, pods that still run the old
 config forward logical URLs unchanged and index nothing. Let clients use
@@ -1106,8 +1125,10 @@ other tasks are sent as before and aren't counted.
 
 - **`max_task_bytes` of the plugin at most
   `custom.controllers.post_task.max_inline_content`** (both 128 KiB by
-  default). Otherwise proTES may refuse a task that only the hash step made
-  too large, with `503`, and doesn't send it without the step.
+  default). Otherwise proTES could refuse a task that only the hash step made
+  too large, with `503`, and not send it without the step. So the app refuses to
+  start if the value of a TES instance in `backends`, set or by default, is
+  larger, even if no pipeline has the plugin.
 
 **Which tasks are counted:** mainly those that
 
@@ -1161,14 +1182,27 @@ These points hold for both `tes.metrics.usage` and `tes.cache.tasks`:
   must run for every task into `client_pipelines.prepend`, above all
   `tes.data.placement`: without it, users who choose the preset can read,
   overwrite or delete the objects of others at a Node's storage (see "Security
-  requirement" in [Data placement](#data-placement-opt-in)).
+  requirement" in [Data placement](#data-placement-opt-in)). The app logs a
+  warning at startup that names the presets that lose `tes.data.placement`, and
+  a general one (of FOCA) with the steps of the default pipeline that clients
+  can skip.
 - **Never use both in one pipeline.** When a task finishes, proTES takes the
   answer of only one of them (see [Finished stages](#finished-stages)), so the
   logs of the executors that the other one added would be shown to the owner,
-  and the rerun of `tes.cache.tasks` could be lost. proTES doesn't check
-  this. Separate presets are fine: a task has one pipeline. If you offer
-  `tes.metrics.usage`, don't put `tes.cache.tasks` into the steps that are
-  added to every pipeline (`client_pipelines.prepend`).
+  and the rerun of `tes.cache.tasks` could be lost. The app refuses to start if
+  the default pipeline or a preset that clients can choose has both, also as
+  alternatives of one step, or with the steps that are added to every preset
+  (`client_pipelines.prepend` and `append`). It also refuses if clients may write
+  pipelines (`inline`) and these added steps alone have both. Separate presets
+  are fine: a task has one pipeline. The steps that clients write aren't checked
+  when a task is created: if you allow them, set `client_selectable: false` in
+  the entries of both plugins.
+- **Forks:** the app knows the plugins by their names in `plugins.available`
+  (`tes.metrics.usage`, `tes.cache.tasks`, `tes.data.placement`), which are
+  those of their entry points, whatever distribution provides them. It checks a
+  fork that keeps the name like the plugin itself, but not one with a name of
+  its own: then follow these rules yourself. A fork that has no `max_task_bytes`
+  in the settings of its `backends` isn't checked for it.
 - **All new tasks get stages** once one of them is available, also those that
   don't choose the preset: proTES stores more with each task (see [Task
   stages](operations.md#task-stages)).

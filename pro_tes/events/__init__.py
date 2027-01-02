@@ -12,8 +12,8 @@ reading proTES' database:
   plain, read-only data with exactly the owner, the user acted for, the task
   identifier, the TES instance, the final state, start, end and run time, the
   requested resources, the plugins that ran, the recorded estimate of
-  energy and emissions and the tool of the task; nothing of inputs,
-  outputs, commands or logs;
+  energy and emissions, the tool of the task and its recorded measured
+  usage; nothing of inputs, outputs, commands or logs;
 - :py:mod:`pro_tes.events.delivery`: calls of the hooks, each in a
   thread of its own with the plugin's store and a timeout
   (`custom.task_events.timeout`); errors and timeouts are logged only;
@@ -40,10 +40,17 @@ from pro_tes.events.delivery import (
     deliver,
     note_json,
 )
-from pro_tes.events.event import RESOURCE_FIELDS, TaskFinished
+from pro_tes.events.event import (
+    MEASURED_EXECUTOR_FIELDS,
+    MEASURED_FIELDS,
+    RESOURCE_FIELDS,
+    TaskFinished,
+)
 
 __all__ = [
     "HOOK",
+    "MEASURED_EXECUTOR_FIELDS",
+    "MEASURED_FIELDS",
     "RESOURCE_FIELDS",
     "TaskEvents",
     "TaskFinished",
