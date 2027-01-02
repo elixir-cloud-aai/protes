@@ -39,6 +39,44 @@ the totals of their own tasks (`users`), and execution reports (`GET
 - **Rolling upgrades:** instances of 0.12.0 give admins these totals until
   they are stopped.
 
+**Plugins get measured usage:** the event of the hook `on_task_finished` has a
+new field `measured`, with [measured
+usage](configuration.md#measured-usage) that proTES kept in the task's usage
+record (see [Finished tasks](plugins.md#finished-tasks)). Plugins that don't
+use it work as before. All plugins with this hook get the values, so check what
+your own plugins do with the event (for example, whether they store or log all
+of it). Tests that create `pro_tes.events.TaskFinished` need no change.
+
+**Plugins may annotate data about the owner:** the rule for plugins that they
+must not annotate personal data has an exception for data derived only from
+earlier tasks of the same owner (see [Personal data in
+annotations](operations.md#personal-data-in-annotations)). Check its limits
+when you review plugins. Such data is kept as long as the task; the commands
+that erase a user named by service clients now remove annotations too.
+
+**Checks of pipelines with `tes.metrics.usage` and `tes.cache.tasks` (breaking
+change):** the app now checks rules for these plugins that the docs of 0.12.0
+only describe. Setups that don't list them in `plugins.available`, or that offer
+them as the docs show, need no change. The app **refuses to start** if:
+
+- the default pipeline or a preset that clients can choose has both plugins,
+  also with the steps of `client_pipelines.prepend` and `append`, or these steps
+  alone have both and clients may write pipelines: offer each in a preset of its
+  own;
+- `max_task_bytes` of `tes.cache.tasks` is above
+  `custom.controllers.post_task.max_inline_content` (both 131072 by default) for
+  a TES instance in the plugin's `backends`: lower the former, or raise the
+  latter.
+
+It **logs a warning** if the default pipeline has `tes.data.placement`, but
+clients can choose a preset (or write a pipeline) that doesn't always run it, as
+they can then reach the files of others: add the step to
+`client_pipelines.prepend` too. It also warns if the step in the default
+pipeline has alternatives of the phase `forward` or `on_failure: skip`. The
+Celery worker checks none of this. Forks of the plugins are checked if they keep
+the plugins' names (see [Plugins that add
+executors](plugins.md#plugins-that-add-executors)).
+
 ## To version 0.12.0
 
 **In this order** (the details are in the paragraphs below):
