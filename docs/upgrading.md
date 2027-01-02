@@ -47,6 +47,13 @@ use it work as before. All plugins with this hook get the values, so check what
 your own plugins do with the event (for example, whether they store or log all
 of it). Tests that create `pro_tes.events.TaskFinished` need no change.
 
+**Plugins may annotate data about the owner:** the rule for plugins that they
+must not annotate personal data has an exception for data derived only from
+earlier tasks of the same owner (see [Personal data in
+annotations](operations.md#personal-data-in-annotations)). Check its limits
+when you review plugins. Such data is kept as long as the task; the commands
+that erase a user named by service clients now remove annotations too.
+
 ## To version 0.12.0
 
 **In this order** (the details are in the paragraphs below):

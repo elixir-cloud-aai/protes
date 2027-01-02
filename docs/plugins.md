@@ -143,15 +143,16 @@ logs or tags; only the tool that proTES derived from them):
 | `plugins` | Identifiers of the plugins that ran when the task was created, from its provenance (sorted; empty if unknown). |
 | `footprint` | The recorded estimate of energy and emissions (see [Energy and emissions](configuration.md#energy-and-emissions)), as in `GET /tasks/{id}/usage`; `None` without accounting or estimate. |
 | `tool` | The tool that the task ran, as in execution reports (see [Execution reports](configuration.md#execution-reports)): `name`, `repository`, `version`, `package_version` and `identifiers` (a bio.tools or RRID IRI from the task's tags listed in `custom.accounting.reports.tags` first, then the image repository); only for images in the trusted namespaces of `custom.accounting.reports.images` (for example, BioContainers), and of tasks that completed, as names and tags of images in other namespaces, or of images that don't exist, may name users; `None` otherwise. |
-| `measured` | The [measured usage](configuration.md#measured-usage) that proTES kept in the task's usage record: `source` (`task` or `backend`), `complete` (whether all expected executors have values) and `executors`, for each its position (`executor`), `checked`, `method`, `exit_code`, `wall_seconds`, `cpu_seconds`, `memory_peak_bytes`, `max_rss_bytes` and `oom_kills`, as in `GET /tasks/{id}/usage` (see [Usage of a task](api.md#usage-of-a-task)). Values that are missing or failed a check are left out. `None` without measured usage, accounting or a stored record. |
+| `measured` | The [measured usage](configuration.md#measured-usage) that proTES kept in the task's usage record: `source` (`task` or `backend`), `complete` (whether all expected executors have values) and `executors`, for each its position (`executor`), `checked`, `method`, `exit_code`, `wall_seconds`, `cpu_seconds`, `memory_peak_bytes`, `max_rss_bytes` and `oom_kills`, as in `GET /tasks/{id}/usage` (see [Usage of a task](api.md#usage-of-a-task)). Values that are missing or failed a check are left out. `None` without measured usage, accounting or a stored record; if MongoDB refused the record, it may be stored after the event, and only an event sent again would have the values. |
 
 Only the owner of a task may see its details (see [Access
 control](access-control.md)): plugins must not serve what they learn from
 events to anyone else, for example, cache hits only to the same owner.
 
 This holds for `measured`, too. Every plugin that defines the hook gets these
-values, as all fields of the event; clients, other users and TES instances
-don't get them from proTES, and proTES doesn't log them. The values are
+values, as all fields of the event. Over the API, only the task's owner gets
+them (`GET /tasks/{id}/usage`); proTES neither sends them to TES instances nor
+logs them. The values are
 reported, not verified: use them for advice to the owner only, never for
 billing, quotas or comparisons between users. `checked` covers the wall and
 CPU times only; exit codes, memory and OOM kills aren't checked against
