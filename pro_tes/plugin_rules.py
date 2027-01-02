@@ -43,8 +43,8 @@ def check_plugin_rules() -> None:
     accepts tasks and chooses their pipelines: a worker with such a config, which
     runs the phase `forward` again for later stages, keeps tracking the tasks.
 
-    Logs a warning if the default pipeline has `tes.data.placement`, but
-    clients can choose a pipeline that may not run it, as its tasks can then reach the
+    Logs a warning if the default pipeline has `tes.data.placement`, but it or a
+    pipeline that clients can choose may not run it, as its tasks can then reach the
     files of other users.
 
     Raises:
@@ -186,12 +186,12 @@ def _check_task_size(host: PluginHost) -> None:
 def _warn_without_placement(
     host: PluginHost, pipelines: Mapping[str, list[StepConfig]]
 ) -> None:
-    """Warn about choices of clients that can lose data placement.
+    """Warn about pipelines that can lose data placement.
 
     FOCA warns about all steps of the default pipeline that clients can skip;
     this warning names the pipelines, and says what is at stake. It also covers
-    steps that don't always run the plugin: those with other alternatives, or
-    with `on_failure: skip`.
+    steps that don't always run the plugin, those with other alternatives or with
+    `on_failure: skip`, also in the default pipeline.
 
     Args:
         host: Plugin host of the app.
@@ -202,20 +202,18 @@ def _warn_without_placement(
     without = [
         name
         for name, steps in pipelines.items()
-        if name != "plugins.pipeline"
-        and not any(
+        if not any(
             _plugins(host, [step]) == {PLACEMENT} and step.on_failure == "fail"
             for step in steps
         )
     ]
     if without:
         logger.warning(
-            "Clients can choose pipelines that don't always run the plugin %s: %s."
-            " Their tasks can read, overwrite or delete the files of other users at"
+            "Tasks can run pipelines that don't always run the plugin %s: %s."
+            " They can then read, overwrite or delete the files of other users at"
             " the storage of the plugin's nodes, as far as the TES instances can."
-            " Add its step to plugins.client_pipelines.prepend too (and keep it in"
-            " plugins.pipeline), without other alternatives and with `on_failure:"
-            " fail`",
+            " Put its step into plugins.pipeline and plugins.client_pipelines.prepend,"
+            " without other alternatives and with `on_failure: fail`",
             PLACEMENT,
             ", ".join(without),
         )

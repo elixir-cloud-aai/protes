@@ -71,7 +71,8 @@ them as the docs show, need no change. The app **refuses to start** if:
 It **logs a warning** if the default pipeline has `tes.data.placement`, but
 clients can choose a preset (or write a pipeline) that doesn't always run it, as
 they can then reach the files of others: add the step to
-`client_pipelines.prepend` too. The Celery worker checks none of this. Forks of
+`client_pipelines.prepend` too. It also warns if the step in the default pipeline
+has other alternatives or `on_failure: skip`. The Celery worker checks none of this. Forks of
 the plugins are checked if they keep the plugins' names (see [Plugins that add
 executors](plugins.md#plugins-that-add-executors)).
 

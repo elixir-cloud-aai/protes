@@ -283,6 +283,22 @@ PLACED = [step(PLACEMENT), ROUTE]
             },
             "plugins.presets.count-repeats",
         ),
+        # the default pipeline may not run it, whatever clients can choose
+        (
+            {
+                "pipeline": [step(PLACEMENT, on_failure="skip"), ROUTE],
+                "client_pipelines": {"prepend": [step(PLACEMENT)]},
+                "presets": {"measured": [ROUTE], "count-repeats": [ROUTE]},
+            },
+            "plugins.pipeline",
+        ),
+        (
+            {
+                "pipeline": [step(PLACEMENT, "foca.routing.ordered")],
+                "client_pipelines": {"enabled": False},
+            },
+            "plugins.pipeline",
+        ),
         # clients can drop the step
         (
             {
