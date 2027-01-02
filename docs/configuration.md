@@ -775,7 +775,8 @@ custom:
   limit](#request-size-limit)); tasks with larger contents are rejected
   with `413 Content Too Large`, also if plugins added the contents. With
   `tes.cache.tasks`, don't set it below the plugin's `max_task_bytes` (by
-  default the same), or tasks can be refused because of the plugin's step;
+  default the same), or the app refuses to start, as tasks could be refused
+  because of the plugin's step;
 - `post_task.max_log_size`: the maximum size of the logs of a TES instance
   that are stored per task, i.e., of the standard output and error of executors
   and the system logs together (not of the system logs that proTES adds

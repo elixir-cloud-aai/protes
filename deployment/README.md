@@ -354,7 +354,7 @@ plugins:
 
 The image contains two plugins of foca-plugins that add executors to tasks,
 which are not enabled. Offer each in a preset of its own, never both in one
-pipeline (see [Plugins that add
+pipeline: the app refuses to start otherwise (see [Plugins that add
 executors](https://protes.readthedocs.io/en/latest/plugins/#plugins-that-add-executors)).
 A preset replaces the default pipeline, so first put the steps that must run
 for every task into `plugins.clientPipelines.prepend`, above all
