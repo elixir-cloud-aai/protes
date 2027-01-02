@@ -73,9 +73,9 @@ def _pipelines(host: PluginHost) -> Iterator[tuple[str, list[StepConfig]]]:
     Yields:
         Name and steps of the default pipeline; if clients may choose presets,
         of each available one with the steps added to it; and, if clients may
-        write pipelines, the added steps alone. Steps of `append` with
-        `if_missing_phase` count for presets without a plugin of that phase
-        only, and not for the pipelines of clients, who can make them drop.
+        write pipelines, all added steps, which an empty pipeline runs. Steps of
+        `append` with `if_missing_phase` count for presets without a plugin of
+        that phase only.
     """
     conf = host.conf
     frame = conf.client_pipelines
@@ -96,8 +96,7 @@ def _pipelines(host: PluginHost) -> Iterator[tuple[str, list[StepConfig]]]:
             composed = [*frame.prepend, *steps, *append]
             yield f"plugins.presets.{name}", _enabled(host, composed)
     if "inline" in frame.allowed:
-        append = [s for s in frame.append if s.if_missing_phase is None]
-        yield INLINE, _enabled(host, [*frame.prepend, *append])
+        yield INLINE, _enabled(host, [*frame.prepend, *frame.append])
 
 
 def _enabled(host: PluginHost, steps: Iterable[StepConfig]) -> list[StepConfig]:
@@ -193,6 +192,25 @@ def _check_task_size(host: PluginHost) -> None:
         )
 
 
+def _always_places(host: PluginHost, step: StepConfig) -> bool:
+    """Check whether a step maps the URLs of each task, or fails.
+
+    Args:
+        host: Plugin host of the app.
+        step: The step.
+
+    Returns:
+        Whether `tes.data.placement` is its only enabled plugin of the phase
+        `forward`, in which the URLs are mapped, and the step can't be skipped.
+    """
+    forward = {
+        plugin
+        for plugin in _plugins(host, [step])
+        if "forward" in host.plugins[plugin].cls.phases()
+    }
+    return forward == {PLACEMENT} and step.on_failure == "fail"
+
+
 def _warn_without_placement(
     host: PluginHost, pipelines: Mapping[str, list[StepConfig]]
 ) -> None:
@@ -200,8 +218,9 @@ def _warn_without_placement(
 
     FOCA warns about all steps of the default pipeline that clients can skip;
     this warning names the pipelines, and says what is at stake. It also covers
-    steps that don't always run the plugin, those with other alternatives or with
-    `on_failure: skip`, also in the default pipeline.
+    steps that don't always run the plugin, those with alternatives that also
+    change the requests to TES instances or with `on_failure: skip`, also in the
+    default pipeline.
 
     Args:
         host: Plugin host of the app.
@@ -213,7 +232,9 @@ def _warn_without_placement(
         name
         for name, steps in pipelines.items()
         if not any(
-            _plugins(host, [step]) == {PLACEMENT} and step.on_failure == "fail"
+            _always_places(host, step)
+            # clients can make these steps drop
+            and (name != INLINE or step.if_missing_phase is None)
             for step in steps
         )
     ]

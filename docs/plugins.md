@@ -766,12 +766,12 @@ pipeline or preset can read, overwrite or delete the objects in the
 directories of others, as far as the backends' storage credentials allow.
 If the default pipeline has the step, the app logs a warning at startup if that
 pipeline, or one that clients can choose (presets) or write (`inline`), doesn't
-always run it: because the step is missing, has other alternatives, or has
-`on_failure: skip`. It starts nevertheless. With client pipelines enabled, always
-put the step into `plugins.client_pipelines.prepend` too (it runs before
-every chosen pipeline, and clients can't remove it), and set
-`client_selectable: false` in the plugin's entry of `plugins.available`,
-so that clients can't add it a second time.
+always run it: because the step is missing, has alternatives of the phase
+`forward`, or has `on_failure: skip`. It starts nevertheless. With client
+pipelines enabled, always put the step into `plugins.client_pipelines.prepend`
+too (it runs before every chosen pipeline, and clients can't remove it), and set
+`client_selectable: false` in the plugin's entry of `plugins.available`, so that
+clients can't add it a second time.
 
 **Switching it on:** during a rolling update, pods that still run the old
 config forward logical URLs unchanged and index nothing. Let clients use

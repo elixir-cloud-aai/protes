@@ -295,10 +295,18 @@ PLACED = [step(PLACEMENT), ROUTE]
         ),
         (
             {
-                "pipeline": [step(PLACEMENT, "foca.routing.ordered")],
+                "pipeline": [step(PLACEMENT, CACHE), ROUTE],
                 "client_pipelines": {"enabled": False},
             },
             "plugins.pipeline",
+        ),
+        # an alternative without the phase `forward` can't take its place there
+        (
+            {
+                "pipeline": [step(PLACEMENT, "foca.routing.ordered")],
+                "client_pipelines": {"enabled": False},
+            },
+            None,
         ),
         # clients can drop the step
         (
@@ -374,3 +382,16 @@ def test_presets_composed_as_by_foca(
         framed, _ = host._framed(steps)
         expected[f"plugins.presets.{name}"] = [step.id for step in framed]
     assert composed == expected
+
+
+@pytest.mark.parametrize("phase", ["request", "route", "forward", "response"])
+def test_both_plugins_around_empty_pipeline(start: Any, phase: str) -> None:
+    """Clients can keep appended steps with `if_missing_phase`, by writing none."""
+    with pytest.raises(RuntimeError, match="finishes: pipelines that clients write"):
+        start(
+            client_pipelines={
+                "allowed": ["inline"],
+                "prepend": [step(USAGE)],
+                "append": [step(CACHE, if_missing_phase=phase)],
+            }
+        )
