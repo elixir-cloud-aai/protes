@@ -39,6 +39,14 @@ the totals of their own tasks (`users`), and execution reports (`GET
 - **Rolling upgrades:** instances of 0.12.0 give admins these totals until
   they are stopped.
 
+**Plugins get measured usage:** the event of the hook `on_task_finished` has a
+new field `measured`, with [measured
+usage](configuration.md#measured-usage) that proTES kept in the task's usage
+record (see [Finished tasks](plugins.md#finished-tasks)). Plugins that don't
+use it work as before. All plugins with this hook get the values, so check what
+your own plugins do with the event (for example, whether they store or log all
+of it). Tests that create `pro_tes.events.TaskFinished` need no change.
+
 ## To version 0.12.0
 
 **In this order** (the details are in the paragraphs below):

@@ -15,6 +15,22 @@ from foca.plugins import FrozenMapping
 RESOURCE_FIELDS = ("cpu_cores", "ram_gb", "disk_gb", "preemptible")
 """Requested resources that events hold (`TaskFinished.resources`)."""
 
+MEASURED_FIELDS = ("source", "complete", "executors")
+"""Fields of the measured usage that events hold (`TaskFinished.measured`)."""
+
+MEASURED_EXECUTOR_FIELDS = (
+    "executor",
+    "checked",
+    "method",
+    "exit_code",
+    "wall_seconds",
+    "cpu_seconds",
+    "memory_peak_bytes",
+    "max_rss_bytes",
+    "oom_kills",
+)
+"""Fields that `TaskFinished.measured` holds per executor, each only if known."""
+
 
 def _utc(value: datetime | None) -> datetime | None:
     """Get a time in UTC, with time zone.
@@ -46,6 +62,28 @@ def _freeze(value: Any) -> Any:
     if isinstance(value, list | tuple):
         return tuple(_freeze(item) for item in value)
     return value
+
+
+def _measured(value: Any) -> FrozenMapping | None:
+    """Get a read-only copy of measured usage, limited to the fields of events.
+
+    Args:
+        value: Measured usage, as recorded by the gateway, if any.
+
+    Returns:
+        The fields of `MEASURED_FIELDS`, and per executor those of
+        `MEASURED_EXECUTOR_FIELDS` that it has; `None` without executors.
+    """
+    if not isinstance(value, Mapping) or not value.get("executors"):
+        return None
+    executors = [
+        {key: executor[key] for key in MEASURED_EXECUTOR_FIELDS if key in executor}
+        for executor in value["executors"]
+    ]
+    return FrozenMapping(
+        {key: _freeze(value.get(key)) for key in MEASURED_FIELDS}
+        | {"executors": _freeze(executors)}
+    )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -85,6 +123,13 @@ class TaskFinished:
             e.g., a bio.tools or RRID IRI first, then the image repository):
             only of completed tasks of images in trusted namespaces, whose
             names can't name users; `None` otherwise.
+        measured: Usage that the task or its backend reported, as far as the
+            gateway kept it in its record (keys of `MEASURED_FIELDS`): who
+            measured (`source`), whether all expected executors have values
+            (`complete`), and per executor the keys of
+            `MEASURED_EXECUTOR_FIELDS`, without those that are unknown or
+            failed a check. Reported, not verified: for advice to the owner
+            only. `None` if nothing was measured or recorded.
     """
 
     task_id: str
@@ -99,6 +144,7 @@ class TaskFinished:
     plugins: tuple[str, ...]
     footprint: Mapping[str, Any] | None
     tool: Mapping[str, Any] | None = None
+    measured: Mapping[str, Any] | None = None
 
     def __post_init__(self) -> None:
         """Replace the data by normalized, read-only copies."""
@@ -111,6 +157,7 @@ class TaskFinished:
             "plugins": tuple(sorted(set(self.plugins))),
             "footprint": None if self.footprint is None else _freeze(self.footprint),
             "tool": _freeze(self.tool) if isinstance(self.tool, Mapping) else None,
+            "measured": _measured(self.measured),
         }
         for name, value in values.items():
             # as the class is frozen
@@ -132,6 +179,7 @@ class TaskFinished:
         plugins: Iterable[str],
         footprint: Mapping[str, Any] | None,
         tool: Mapping[str, Any] | None = None,
+        measured: Mapping[str, Any] | None = None,
     ) -> "TaskFinished":
         """Create an event, with read-only copies of the data.
 
@@ -151,6 +199,9 @@ class TaskFinished:
             plugins: Identifiers of the plugins that ran.
             footprint: Estimate of energy and emissions, if any.
             tool: The tool that the task ran, if known.
+            measured: Usage that the task or its backend reported, if
+                recorded; keys other than those of `MEASURED_FIELDS` and
+                `MEASURED_EXECUTOR_FIELDS` are left out.
 
         Returns:
             The event.
@@ -168,4 +219,5 @@ class TaskFinished:
             plugins=tuple(plugins),
             footprint=footprint,
             tool=tool,
+            measured=measured,
         )
