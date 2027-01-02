@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from foca.config.config_parser import deep_merge
+from foca.plugins.runtime import get_host
 import pytest
 import yaml
 
@@ -325,3 +326,51 @@ def test_presets_without_data_placement(
     (message,) = warnings
     assert f"{PLACEMENT}: {names}. " in message
     assert "plugins.client_pipelines.prepend" in message
+
+
+@pytest.mark.parametrize("phase", ["request", "route", "forward", "response"])
+@pytest.mark.parametrize(
+    "prepend",
+    [[], [step(CACHE)], [step(PLACEMENT)], [step("foca.routing.ordered")]],
+    ids=["none", "cache", "placement", "routing"],
+)
+def test_presets_composed_as_by_foca(
+    start: Any, prepend: list[dict[str, Any]], phase: str
+) -> None:
+    """The checks see the steps that FOCA runs for a preset, in its order.
+
+    FOCA's `if_missing_phase` of appended steps counts the phases of the
+    preset's own plugins only, not those of prepended ones. Steps without an
+    enabled plugin are dropped.
+    """
+    start(
+        available={USAGE: {"enabled": False}},
+        pipeline=[step(USAGE, on_failure="skip"), ROUTE],
+        presets={
+            "count-repeats": [ROUTE],
+            "measured": [step(USAGE, on_failure="skip"), {**ROUTE, "id": "own"}],
+            "placed": [{**step(PLACEMENT), "id": "own"}],
+            "cached": [{**step(CACHE), "id": "own"}],
+        },
+        client_pipelines={
+            "prepend": prepend,
+            "append": [
+                {
+                    **step("foca.routing.ordered"),
+                    "id": "last",
+                    "if_missing_phase": phase,
+                },
+                {**step("generic.routing.random"), "id": "always"},
+            ],
+        },
+    )
+    host = get_host()
+    composed = {
+        name: [step.id for step in steps]
+        for name, steps in plugin_rules._pipelines(host)
+    }
+    expected = {"plugins.pipeline": [step.id for step in host.default_pipeline.steps]}
+    for name, steps in host.presets.items():
+        framed, _ = host._framed(steps)
+        expected[f"plugins.presets.{name}"] = [step.id for step in framed]
+    assert composed == expected

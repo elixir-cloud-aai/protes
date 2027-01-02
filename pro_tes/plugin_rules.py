@@ -79,28 +79,38 @@ def _pipelines(host: PluginHost) -> Iterator[tuple[str, list[StepConfig]]]:
     """
     conf = host.conf
     frame = conf.client_pipelines
-    yield "plugins.pipeline", conf.pipeline
+    yield "plugins.pipeline", _enabled(host, conf.pipeline)
     if not frame.enabled:
         return
-    always = [*frame.prepend, *(s for s in frame.append if s.if_missing_phase is None)]
     if "presets" in frame.allowed:
         for name, steps in sorted(conf.presets.items()):
             if name not in host.presets:  # a step has no enabled plugin left
                 continue
+            # as FOCA does, without the phases of prepended plugins
             phases = {
                 phase
                 for plugin in _plugins(host, steps)
                 for phase in host.plugins[plugin].cls.phases()
             }
-            missing = [
-                step
-                for step in frame.append
-                if step.if_missing_phase is not None
-                and step.if_missing_phase not in phases
-            ]
-            yield f"plugins.presets.{name}", [*always, *steps, *missing]
+            append = [s for s in frame.append if s.if_missing_phase not in phases]
+            composed = [*frame.prepend, *steps, *append]
+            yield f"plugins.presets.{name}", _enabled(host, composed)
     if "inline" in frame.allowed:
-        yield INLINE, always
+        append = [s for s in frame.append if s.if_missing_phase is None]
+        yield INLINE, _enabled(host, [*frame.prepend, *append])
+
+
+def _enabled(host: PluginHost, steps: Iterable[StepConfig]) -> list[StepConfig]:
+    """Get the steps that have an enabled plugin; FOCA drops the others.
+
+    Args:
+        host: Plugin host of the app.
+        steps: The steps.
+
+    Returns:
+        The steps, in order.
+    """
+    return [step for step in steps if _plugins(host, [step])]
 
 
 def _plugins(host: PluginHost, steps: Iterable[StepConfig]) -> set[str]:
