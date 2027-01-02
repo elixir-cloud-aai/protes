@@ -6,8 +6,9 @@ state of a task that finished at its TES instance (cf.
 stored task (owner, the user acted for, identifier, requested resources,
 the plugins of its provenance) and its usage record (cf.
 :py:mod:`pro_tes.accounting`): the stored one with accounting, so that the
-event has the recorded estimate of energy and emissions, else one computed
-from the task logs of the TES instance, without estimate; both cover all
+event has the recorded estimate of energy and emissions and the measured
+usage that was kept, else one computed from the task logs of the TES
+instance, whose estimate and measured usage the event leaves out; both cover all
 stages of a task that had several (cf. :py:mod:`pro_tes.stages`).
 
 Delivery is at least once: the stored task is marked once all plugins were
@@ -37,6 +38,7 @@ from pymongo.collection import Collection
 from pymongo.errors import ConnectionFailure, PyMongoError
 
 from pro_tes.accounting import usage_record
+from pro_tes.accounting.measured import FIELD as MEASURED_FIELD
 from pro_tes.accounting.notes import store_notes
 from pro_tes.accounting.reports import shared_tool
 from pro_tes.accounting.tool import TAG_KEYS
@@ -119,7 +121,7 @@ def _plugins(document: dict[str, Any]) -> list[str]:
 
 
 def task_finished(
-    document: dict[str, Any], record: dict[str, Any], footprint: bool
+    document: dict[str, Any], record: dict[str, Any], recorded: bool
 ) -> TaskFinished:
     """Build the event of a finished task.
 
@@ -127,14 +129,14 @@ def task_finished(
         document: Stored task (fields of `PROJECTION`).
         record: Usage record of the task (cf.
             :py:func:`pro_tes.accounting.usage_record`).
-        footprint: Whether the event gets the estimate of the record (only
-            if it was recorded).
+        recorded: Whether the record is the stored one; only then the event
+            gets its estimate and its measured usage.
 
     Returns:
         The event.
     """
     task = document.get("task") or {}
-    estimate = record.get("footprint") if footprint else None
+    estimate = record.get("footprint") if recorded else None
     return TaskFinished.create(
         task_id=task["id"],
         user_id=document.get("user_id"),
@@ -154,6 +156,8 @@ def task_finished(
         )
         if record["state"] == "COMPLETE"
         else None,
+        # only values that were kept: a computed record may have others
+        measured=record.get(MEASURED_FIELD) if recorded else None,
     )
 
 
@@ -318,7 +322,7 @@ def notify_finished(
             logger.warning("[%s] Plugins not told: task not found", worker_id)
             return
         record, recorded = _record(collection, worker_id, document, response, backend)
-        event = task_finished(document, record, footprint=recorded)
+        event = task_finished(document, record, recorded=recorded)
         conf = get_custom_config(CustomConfig).task_events
         # counted only while one is left, as several runs may get here at once
         counted = collection.update_one(

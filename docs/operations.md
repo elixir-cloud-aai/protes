@@ -541,17 +541,32 @@ db.usage.deleteMany({ finished_at: { $lt: ISODate("2026-01-01T00:00:00Z") } })
 // records of a user (e.g., on request)
 db.usage.deleteMany({ user_id: "<sub>" })
 // a user named by service clients (e.g., on request): removed from the
-// records, which the clients' totals keep, and from the tasks
-db.usage.updateMany({ acting_for: "<sub>" }, { $set: { acting_for: null } })
+// records (with the notes of plugins), which the clients' totals keep, and
+// from the tasks
+db.usage.updateMany(
+  { acting_for: "<sub>" },
+  { $set: { acting_for: null }, $unset: { plugin_notes: "" } },
+)
+// first what plugins annotated, which may derive from the user's tasks: it
+// can't be found anymore once the user is removed
+db.tasks.updateMany(
+  { acting_for: "<sub>", "provenance.executions.0": { $exists: true } },
+  { $unset: { "provenance.executions.$[].annotations": "" } },
+)
 db.tasks.updateMany({ acting_for: "<sub>" }, { $set: { acting_for: null } })
 ```
+
+What plugins keep about the user in their stores expires by itself (see
+[Plugin store](#plugin-store)).
 
 Records are written from the task documents when tasks finish (also again,
 when a poll is retried): a task that has not finished, or whose final poll
 is retried, gets a record with the user it holds. To erase a named user,
 clear `acting_for` in the tasks too, as above; the user was already passed
 on to the TES instances that get the identity of submitters (see [Acting
-for users](access-control.md#acting-for-users)). Likewise, the records of a
+for users](access-control.md#acting-for-users)). A poll that read a task just
+before may still write a record with the user and with notes: run the same
+commands again once the polls that were under way have ended. Likewise, the records of a
 user who still has unfinished tasks come back when those tasks finish:
 delete the user's tasks first (see [Task owners](#task-owners)), or delete
 the records again later.
@@ -702,7 +717,8 @@ records hold the resolved pipeline with the parameters of each plugin
 (`pipeline.resolved`, also for pipelines chosen by clients) and what plugins
 annotate. Plugins must declare secret parameters as `pydantic.SecretStr`
 (shown as `**********` in the records) and must not annotate personal
-data; check this when you review a plugin (see FOCA's
+data, with [one exception](#personal-data-in-annotations); check this when you
+review a plugin (see FOCA's
 [documentation](https://foca.readthedocs.io/en/latest/plugins/)), and
 don't put secrets in parameters of presets or the default pipeline
 otherwise. Only the owner of the task gets the records, with the
@@ -763,6 +779,41 @@ db.plugin_builds.find({ _id: { $in: Object.keys(record.plugins) } })
 db.failed_runs.find({ failed_at: { $gt: new Date(Date.now() - 864e5) } })
 ```
 
+### Personal data in annotations
+
+Plugins may annotate data that they derived only from earlier tasks of the
+same owner (for example, advice on the resources to request), as only the
+owner gets the record. The limits:
+
+- **Only the owner's own tasks.** Data derived from tasks of other users must
+  not be annotated, not even as totals or averages over several users.
+- **Tasks of service clients** count as the same owner's only if they also name
+  the same user (`acting_for`, see [Acting for
+  users](access-control.md#acting-for-users)). Tasks that name no user may
+  be of several users, whom the client may give the record: don't derive data
+  from them, unless you know that the client serves a single user.
+- **Tasks without owner** (`user_id` is `None`, from early versions) never
+  count as the same owner's.
+- **As little as possible:** the result (for example, the advised number of
+  cores), not the tasks, values or counts that it comes from.
+- **Nothing else:** any other personal data stays forbidden (for example,
+  names, email addresses or user identifiers), also of the owner.
+
+Such annotations are personal data of the owner or, for tasks of service
+clients, of the user they name. They are kept as long as the task, also after
+the plugin's own entries expired; to erase them for a named user, see [Usage
+records](#usage-records). Plugins name them in `data_stored`, and say that they
+are in the provenance (for example, "advice in the provenance of the owner's
+tasks").
+
+With `plugins.provenance.record_failed: true` (off by default), the
+annotations of requests that gave no task also go to `failed_runs`, which
+only operators can read, until they expire there (30 days by default).
+Deleting a user's tasks doesn't remove them, so leave the setting off with
+plugins that annotate such data, or shorten that time. The general rule in FOCA's documentation (no personal data in
+annotations) doesn't know who may read an app's records, and has no such
+exception: it applies to other apps.
+
 ## Plugin store
 
 Plugins may keep small data across requests in FOCA's key-value store
@@ -796,7 +847,9 @@ What each plugin keeps there is listed in the plugin listing (`data_stored`,
 with the mode of its store, `storage`: `shared` in the database, `local` in
 the memory of each process, or `off`; see [Choices of
 clients](plugins.md#choices-of-clients)). Entries keyed by users are
-personal data, kept at most `max_ttl`. To remove the entries of a plugin
+personal data, kept at most `max_ttl`; what the listing names as [annotations
+in the provenance](#personal-data-in-annotations) is kept as long as the
+task instead. To remove the entries of a plugin
 distribution earlier (e.g., one that is no longer installed), delete them
 in the database of the tasks:
 

@@ -1553,7 +1553,10 @@ The values come from inside a container that the user controls: they are
 plausibility checks or suppress them. Use them as advice for the owner
 (for example, to right-size requests), never for billing, quotas,
 scheduling that affects other users, or comparisons between users. They
-are task detail, for the owner only (`GET /tasks/{id}/usage`). Totals hold
+are task detail, for the owner only (`GET /tasks/{id}/usage`). Plugins that
+define the hook `on_task_finished` get some of them with the event, for
+advice to the owner (`measured`, see [Finished
+tasks](plugins.md#finished-tasks)). Totals hold
 the number of tasks with measured usage (`measured_tasks`), of those with
 checked CPU time (`measured_cpu_tasks`), and the sum of that time
 (`measured_cpu_seconds`).
