@@ -702,7 +702,8 @@ records hold the resolved pipeline with the parameters of each plugin
 (`pipeline.resolved`, also for pipelines chosen by clients) and what plugins
 annotate. Plugins must declare secret parameters as `pydantic.SecretStr`
 (shown as `**********` in the records) and must not annotate personal
-data; check this when you review a plugin (see FOCA's
+data, with [one exception](#personal-data-in-annotations); check this when you
+review a plugin (see FOCA's
 [documentation](https://foca.readthedocs.io/en/latest/plugins/)), and
 don't put secrets in parameters of presets or the default pipeline
 otherwise. Only the owner of the task gets the records, with the
@@ -762,6 +763,30 @@ db.plugin_builds.find({ _id: { $in: Object.keys(record.plugins) } })
 // failed runs of the last day
 db.failed_runs.find({ failed_at: { $gt: new Date(Date.now() - 864e5) } })
 ```
+
+### Personal data in annotations
+
+Plugins may annotate data that they derived only from earlier tasks of the
+same owner (for example, advice on the resources to request), as only the
+owner gets the record. The limits:
+
+- **Only the owner's own tasks.** Data derived from tasks of other users must
+  not be annotated, not even as totals or averages over several users.
+- **Tasks of service clients** count as the same owner's only if they also name
+  the same user (`acting_for`, see [Acting for
+  users](access-control.md#acting-for-users)). Tasks that name no user may
+  be of several users, whom the client may give the record: don't derive data
+  from them, unless you know that the client serves a single user.
+- **As little as possible:** the result (for example, the advised number of
+  cores), not the tasks, values or counts that it comes from.
+- **Nothing else:** any other personal data stays forbidden (for example,
+  names, email addresses or user identifiers), also of the owner.
+
+Such annotations are personal data of the owner, and are kept as long as the
+task, also after the plugin's own entries expired. Plugins list them in
+`data_stored`. The general rule in FOCA's documentation (no personal data in
+annotations) doesn't know who may read an app's records, and has no such
+exception: it applies to other apps.
 
 ## Plugin store
 
