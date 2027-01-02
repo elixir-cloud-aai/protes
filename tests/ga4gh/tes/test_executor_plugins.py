@@ -26,6 +26,7 @@ from foca import get_config, get_custom_config
 from foca.config.config_parser import deep_merge
 from foca.plugins.config import PluginsConfig
 from foca_plugins.tes.cache.tasks import TasksConfig
+from foca_plugins.tes.data.placement import Placement
 from foca_plugins.tes.metrics.usage import UsageConfig
 from packaging.requirements import Requirement
 from pydantic import BaseModel
@@ -561,10 +562,26 @@ def test_placement_with_presets(
 
     In the URLs of the first stage, of the retry without the hash step after
     the TES instance refused the task (`400`), and of the rerun without it after
-    a `SYSTEM_ERROR`. The plugin `tes.metrics.usage` asks for neither.
+    a `SYSTEM_ERROR`. The plugin `tes.metrics.usage` asks for neither. Each time,
+    the placement plugin gets the URLs as the client wrote them, and maps them: it
+    isn't the mapping of an earlier attempt that is sent again.
     """
     use_docs_backend(app, monkeypatch, backend)
     sent: list[tes.Task] = []
+    placed: list[tuple[list[str], list[str]]] = []
+    place = Placement.on_forward
+
+    def on_forward(self: Placement, outbound: Any, ctx: Any) -> None:
+        """Record the URLs that the placement plugin gets, and run it."""
+        placed.append(
+            (
+                [i["url"] for i in outbound.payload["inputs"] if i.get("url")],
+                [o["url"] for o in outbound.payload["outputs"]],
+            )
+        )
+        place(self, outbound, ctx)
+
+    monkeypatch.setattr(Placement, "on_forward", on_forward)
     forward = backend.forward
     response = requests.Response()
     response.status_code = 400
@@ -591,6 +608,8 @@ def test_placement_with_presets(
     own = directory(USER)
     expected = ([f"s3://node-a-work/{own}/run/in"], [f"s3://node-b-work/{own}/run/out"])
     assert [urls(task) for task in sent] == [expected] * (2 if retried else 1)
+    written = (["s3://node-a-work/run/in"], ["s3://node-b-work/run/out"])
+    assert placed == [written] * len(sent)
     assert opt_in.image in {executor.image for executor in sent[0].executors}
     if retried:
         assert [executor.image for executor in sent[1].executors] == [IMAGE]
@@ -615,8 +634,10 @@ def test_placement_with_presets(
     content = next(i.content for i in sent[0].inputs if i.content)
     line = f"TESCACHE1 {json.loads(content)['nonce']} in={'a' * 64} stop=0\n"
     task_id = created.get_json()["id"]
+    placed.clear()
     finish(app, mongo_client, client_class, task_id, [line])
     assert [urls(task) for task in rerun] == [expected]
+    assert placed == [written]
     assert [executor.image for executor in rerun[0].executors] == [IMAGE]
     assert len(polls) == 1
     document = stored(mongo_client, task_id)
