@@ -775,7 +775,8 @@ custom:
   limit](#request-size-limit)); tasks with larger contents are rejected
   with `413 Content Too Large`, also if plugins added the contents. With
   `tes.cache.tasks`, don't set it below the plugin's `max_task_bytes` (by
-  default the same), or tasks can be refused because of the plugin's step;
+  default the same), or the app refuses to start, as tasks could be refused
+  because of the plugin's step;
 - `post_task.max_log_size`: the maximum size of the logs of a TES instance
   that are stored per task, i.e., of the standard output and error of executors
   and the system logs together (not of the system logs that proTES adds
@@ -1553,7 +1554,10 @@ The values come from inside a container that the user controls: they are
 plausibility checks or suppress them. Use them as advice for the owner
 (for example, to right-size requests), never for billing, quotas,
 scheduling that affects other users, or comparisons between users. They
-are task detail, for the owner only (`GET /tasks/{id}/usage`). Totals hold
+are task detail, for the owner only (`GET /tasks/{id}/usage`). Plugins that
+define the hook `on_task_finished` get some of them with the event, for
+advice to the owner (`measured`, see [Finished
+tasks](plugins.md#finished-tasks)). Totals hold
 the number of tasks with measured usage (`measured_tasks`), of those with
 checked CPU time (`measured_cpu_tasks`), and the sum of that time
 (`measured_cpu_seconds`).

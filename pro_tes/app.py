@@ -9,6 +9,7 @@ from foca import Foca, get_collection, get_config
 from pro_tes.events.source import check_task_event_stores
 from pro_tes.ga4gh.tes.single_attempt import check_single_attempt
 from pro_tes.gateway import GATEWAY, add_plugin_listing
+from pro_tes.plugin_rules import check_plugin_rules
 from pro_tes.security import (
     check_backends,
     check_permissions_api,
@@ -46,7 +47,9 @@ def init_app() -> FlaskApp:
     :py:func:`pro_tes.security.check_provenance_rules`), checks the credentials
     of the TES backends and that plugins learning from the finished tasks (or
     stages) of all users have a keyed store (cf.
-    :py:func:`pro_tes.events.source.check_task_event_stores`), removes
+    :py:func:`pro_tes.events.source.check_task_event_stores`), checks the
+    pipelines with plugins that add executors (cf.
+    :py:func:`pro_tes.plugin_rules.check_plugin_rules`), removes
     credentials of callers from tasks stored by earlier versions, and drops the
     index of earlier versions on the tasks. FOCA validates the config, e.g.,
     that groups are only mapped with a group claim, refuses to start without
@@ -65,9 +68,9 @@ def init_app() -> FlaskApp:
             clients are configured that proTES doesn't support (e.g., acting
             for users), credentials of TES backends are missing, the
             plugin store has no key secret although a plugin that learns
-            from finished tasks or stages keeps data in it, or stored tasks
-            share identifiers (cf.
-            :py:func:`pro_tes.utils.db.check_unique_task_ids`).
+            from finished tasks or stages keeps data in it, a pipeline breaks
+            a rule for plugins that add executors, or stored tasks share
+            identifiers (cf. :py:func:`pro_tes.utils.db.check_unique_task_ids`).
         pydantic.ValidationError: The config is invalid, e.g., access control
             is enabled without trusted token issuers, or issuers are trusted
             without audience.
@@ -104,6 +107,7 @@ def init_app() -> FlaskApp:
         check_permissions_api()
         check_backends()
         check_task_event_stores()
+        check_plugin_rules()
         collection = get_collection(TASK_DB, TASK_COLLECTION)
         remove_stored_credentials(collection=collection)
         drop_legacy_task_index(collection=collection)
