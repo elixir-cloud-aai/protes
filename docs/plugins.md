@@ -764,9 +764,9 @@ users' directories is lost, too: URLs at a Node's storage reach the TES
 instance as the client wrote them, so any user who may choose such a
 pipeline or preset can read, overwrite or delete the objects in the
 directories of others, as far as the backends' storage credentials allow.
-If the default pipeline has the step, the app logs a warning at startup that
-names the presets without it, and one if clients may write pipelines without it
-(`inline`). It starts nevertheless. With client pipelines enabled, always
+If the default pipeline has the step, the app logs a warning at startup if
+clients can choose presets, or write pipelines (`inline`), that don't always run
+it. It starts nevertheless. With client pipelines enabled, always
 put the step into `plugins.client_pipelines.prepend` too (it runs before
 every chosen pipeline, and clients can't remove it), and set
 `client_selectable: false` in the plugin's entry of `plugins.available`,
@@ -1182,17 +1182,20 @@ These points hold for both `tes.metrics.usage` and `tes.cache.tasks`:
   `tes.data.placement`: without it, users who choose the preset can read,
   overwrite or delete the objects of others at a Node's storage (see "Security
   requirement" in [Data placement](#data-placement-opt-in)). The app logs a
-  warning at startup for presets that lose `tes.data.placement`, but not for
-  other steps of yours.
+  warning at startup that names the presets that lose `tes.data.placement`, and
+  a general one (of FOCA) with the steps of the default pipeline that clients
+  can skip.
 - **Never use both in one pipeline.** When a task finishes, proTES takes the
   answer of only one of them (see [Finished stages](#finished-stages)), so the
   logs of the executors that the other one added would be shown to the owner,
   and the rerun of `tes.cache.tasks` could be lost. The app refuses to start if
-  the default pipeline or a preset has both, also as alternatives of one step,
-  or with the steps that are added to every preset (`client_pipelines.prepend`
-  and `append`). Separate presets are fine: a task has one pipeline. Pipelines
-  that clients write (`inline`) aren't checked when a task is created: if you
-  allow them, set `client_selectable: false` in the entries of both plugins.
+  the default pipeline or a preset that clients can choose has both, also as
+  alternatives of one step, or with the steps that are added to every preset
+  (`client_pipelines.prepend` and `append`). It also refuses if clients may write
+  pipelines (`inline`) and these added steps alone have both. Separate presets
+  are fine: a task has one pipeline. The steps that clients write aren't checked
+  when a task is created: if you allow them, set `client_selectable: false` in
+  the entries of both plugins.
 - **Forks:** the app knows the plugins by their names in `plugins.available`
   (`tes.metrics.usage`, `tes.cache.tasks`, `tes.data.placement`), which are
   those of their entry points, whatever distribution provides them. It checks a

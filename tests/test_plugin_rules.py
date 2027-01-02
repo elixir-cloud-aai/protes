@@ -147,7 +147,7 @@ def test_presets_of_their_own(start: Any, warnings: list[str]) -> None:
                 },
                 "presets": {"measured": [ROUTE], "count-repeats": [ROUTE]},
             },
-            "plugins.presets.count-repeats",
+            "pipelines that clients write",
         ),
     ],
     ids=[
@@ -174,7 +174,8 @@ def test_both_plugins_in_one_pipeline(
         return
     with pytest.raises(RuntimeError, match=f"{CACHE}.*{USAGE}") as error:
         start(**plugins)
-    assert f"{name}:" in str(error.value) or f"{name}," in str(error.value)
+    names = str(error.value).split("finishes: ")[1].split(" (")[0]
+    assert names.split(", ") == [name]
 
 
 @pytest.mark.parametrize("plugin", [CACHE, USAGE])
@@ -232,6 +233,12 @@ def test_max_task_bytes_of_disabled_plugin(start: Any) -> None:
     )
 
 
+@pytest.mark.parametrize("clients", [{"enabled": False}, {"allowed": ["inline"]}])
+def test_presets_not_offered(start: Any, clients: dict[str, Any]) -> None:
+    """Presets that no client can choose aren't checked."""
+    start(presets={"both": [step(CACHE), step(USAGE)]}, client_pipelines=clients)
+
+
 PLACED = [step(PLACEMENT), ROUTE]
 
 
@@ -262,6 +269,20 @@ PLACED = [step(PLACEMENT), ROUTE]
             {"client_pipelines": {"allowed": ["inline"], "prepend": [step(PLACEMENT)]}},
             None,
         ),
+        # the step may not run the plugin
+        (
+            {"client_pipelines": {"prepend": [step(PLACEMENT, on_failure="skip")]}},
+            "plugins.presets.count-repeats, plugins.presets.measured",
+        ),
+        (
+            {
+                "presets": {
+                    "measured": PLACED,
+                    "count-repeats": [step(CACHE, PLACEMENT)],
+                }
+            },
+            "plugins.presets.count-repeats",
+        ),
         # clients can drop the step
         (
             {
@@ -286,5 +307,5 @@ def test_presets_without_data_placement(
         assert warnings == []
         return
     (message,) = warnings
-    assert f"{PLACEMENT}: {names}." in message
+    assert f"{PLACEMENT}: {names}. " in message
     assert "plugins.client_pipelines.prepend" in message

@@ -54,23 +54,25 @@ annotations](operations.md#personal-data-in-annotations)). Check its limits
 when you review plugins. Such data is kept as long as the task; the commands
 that erase a user named by service clients now remove annotations too.
 
-**Checks of pipelines with `tes.metrics.usage` and `tes.cache.tasks`:** the app
-now checks rules for these plugins that the docs of 0.12.0 only describe. Setups
-that don't list them in `plugins.available`, or that offer them as the docs show,
-need no change. The app **refuses to start** if:
+**Checks of pipelines with `tes.metrics.usage` and `tes.cache.tasks` (breaking
+change):** the app now checks rules for these plugins that the docs of 0.12.0
+only describe. Setups that don't list them in `plugins.available`, or that offer
+them as the docs show, need no change. The app **refuses to start** if:
 
-- the default pipeline or a preset has both plugins, also with the steps of
-  `client_pipelines.prepend` and `append`: offer each in a preset of its own;
+- the default pipeline or a preset that clients can choose has both plugins,
+  also with the steps of `client_pipelines.prepend` and `append`, or these steps
+  alone have both and clients may write pipelines: offer each in a preset of its
+  own;
 - `max_task_bytes` of `tes.cache.tasks` is above
   `custom.controllers.post_task.max_inline_content` (both 131072 by default) for
   a TES instance in the plugin's `backends`: lower the former, or raise the
   latter.
 
 It **logs a warning** if the default pipeline has `tes.data.placement`, but
-clients can choose a preset (or write a pipeline) without it, as they can then
-reach the files of others: add the step to `client_pipelines.prepend`. The
-Celery worker checks none of this. Forks of the plugins are checked if they keep
-the plugins' names (see [Plugins that add
+clients can choose a preset (or write a pipeline) that doesn't always run it, as
+they can then reach the files of others: add the step to
+`client_pipelines.prepend` too. The Celery worker checks none of this. Forks of
+the plugins are checked if they keep the plugins' names (see [Plugins that add
 executors](plugins.md#plugins-that-add-executors)).
 
 ## To version 0.12.0
